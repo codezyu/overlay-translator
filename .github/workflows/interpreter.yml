@@ -1,0 +1,51 @@
+name: Interpreter APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['interpreter/**', '.github/workflows/interpreter.yml']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            interpreter
+            gradle
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test and compile Rust timeline
+        working-directory: interpreter/core
+        run: |
+          set -eu
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo test
+          ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          export PATH="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          for pair in aarch64:arm64-v8a x86_64:x86_64; do
+            target="${pair%:*}-linux-android"
+            out="../android/src/main/jniLibs/${pair#*:}"
+            mkdir -p "$out"
+            RUSTFLAGS="-C linker=${target}29-clang -C link-arg=-Wl,-z,max-page-size=16384" cargo build --release --target "$target"
+            cp "target/$target/release/libtimeline.so" "$out/"
+          done
+      - name: Build debug APK
+        run: bash gradlew -p interpreter --no-daemon :android:assembleDebug
+      - name: Verify APK
+        run: |
+          apk=interpreter/android/build/outputs/apk/debug/android-debug.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify "$apk"
+          unzip -l "$apk" | grep libtimeline
+          cp "$apk" Interpreter-v1.apk
+          sha256sum Interpreter-v1.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Interpreter-v1
+          path: Interpreter-v1.apk
+          if-no-files-found: error
