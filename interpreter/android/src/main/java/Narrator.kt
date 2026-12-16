@@ -52,7 +52,10 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
             val job = pending ?: return@post
             if (id != job.file.name) return@post
             pending = null
-            if (ok && job.file.length()>0) ready[job.index] = job.file
+            if (ok && job.file.length()>0) {
+                if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
+                ready[job.index] = job.file
+            }
             else {
                 job.file.delete()
                 failed.add(job.index)
@@ -95,6 +98,7 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
             return
         }
         pending = Job(i,file)
+        if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
         if (engine.synthesizeToFile(t.lines[i],android.os.Bundle(),file,file.name) != TextToSpeech.SUCCESS)
             finish(file.name,false)
     }
@@ -151,6 +155,7 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
             if (!p.isPlaying || kotlin.math.abs(p.playbackParams.speed-plan.speed)>0.01f) {
                 p.playbackParams=android.media.PlaybackParams().setPitch(1f).setSpeed(plan.speed)
                 p.start()
+                status("已启动第 ${current+1} 条中文配音")
             }
         } catch (_:RuntimeException) { failPlayback() }
     }

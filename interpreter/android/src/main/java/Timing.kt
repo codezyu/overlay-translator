@@ -17,3 +17,9 @@ fun align(duration: Int, start: Long, end: Long, now: Long, rate: Double): Align
     if (offset >= duration) return null
     return Alignment((factor*rate).coerceIn(0.5,2.0).toFloat(),offset)
 }
+
+fun isPlayerPage(url: String?): Boolean {
+    val page = url?.substringBefore('?')?.substringBefore('#')
+    return page == "https://player.bilibili.com/player.html" ||
+        page == "https://www.bilibili.com/blackboard/webplayer/mbplayer.html"
+}
