@@ -42,10 +42,10 @@ jobs:
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify "$apk"
           unzip -l "$apk" | grep libtimeline
-          cp "$apk" Interpreter-v3.apk
-          sha256sum Interpreter-v3.apk
+          cp "$apk" Interpreter-v4.apk
+          sha256sum Interpreter-v4.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Interpreter-v3
-          path: Interpreter-v3.apk
+          name: Interpreter-v4
+          path: Interpreter-v4.apk
           if-no-files-found: error

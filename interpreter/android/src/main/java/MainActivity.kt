@@ -3,7 +3,7 @@ package app.interpreter.bili
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
+import android.view.inputmethod.EditorInfo
 import android.os.*
 import android.view.*
 import android.webkit.*
@@ -35,40 +35,43 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         System.loadLibrary("timeline")
-        val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(241,245,249)) }
-        fun dp(n:Int)=(resources.displayMetrics.density*n).toInt()
-        root.setPadding(dp(14),dp(12),dp(14),dp(18))
-        val scroll=ScrollView(this).apply { addView(root) }
-        scroll.setOnApplyWindowInsetsListener { v,i ->
+        setContentView(R.layout.player)
+        val screen = findViewById<ScrollView>(R.id.screen)
+        screen.setOnApplyWindowInsetsListener { v,i ->
             @Suppress("DEPRECATION")
             v.setPadding(0,i.systemWindowInsetTop,0,i.systemWindowInsetBottom)
             i
         }
-        setContentView(scroll)
-        fun label(s:String,size:Float=15f)=TextView(this).apply {
-            text=s;textSize=size;setTextColor(Color.rgb(25,45,74));setPadding(0,dp(6),0,dp(6));root.addView(this)
-        }
-        fun row()=LinearLayout(this).also { root.addView(it) }
-        fun LinearLayout.action(s:String,click:()->Unit) {
-            addView(Button(this@MainActivity).apply { text=s;isAllCaps=false;setOnClickListener { click() } }, LinearLayout.LayoutParams(0,-2,1f))
-        }
-        label("同传   /   中文配音",23f)
-        input=EditText(this).apply {
-            hint="粘贴 B 站链接或 BV 号";setSingleLine()
-            setText(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty());root.addView(this)
-        }
-        row().apply {
-            action("载入"){ load() }
-            action("TED 示例"){ input.setText("https://b23.tv/NvwAroa");load() }
-            action("登录 B站"){
-                voice.reset();generation++;login=true;track=null
-                titleView.text="在 B 站页面登录，完成后点下方返回"
-                web.layoutParams=web.layoutParams.apply { height=dp(520) }
-                web.loadUrl("https://passport.bilibili.com/login")
+        input = findViewById(R.id.link)
+        titleView = findViewById(R.id.video_title)
+        playback = findViewById(R.id.playback)
+        caption = findViewById(R.id.caption)
+        findViewById<View>(R.id.stage).apply {
+            clipToOutline = true
+            addOnLayoutChangeListener { _,l,_,r,_,oldL,_,oldR,_ ->
+                if (r-l != oldR-oldL) resizeStage()
             }
         }
-        titleView=label("从 B 站分享视频到本应用，或点击示例")
-        web=WebView(this).apply {
+        input.setText(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+        input.setOnEditorActionListener { _,action,_ ->
+            if (action == EditorInfo.IME_ACTION_GO) load()
+            false
+        }
+        fun action(id: Int, click: () -> Unit) {
+            findViewById<Button>(id).setOnClickListener { click() }
+        }
+        action(R.id.load) { load() }
+        action(R.id.demo) { input.setText("https://b23.tv/NvwAroa"); load() }
+        action(R.id.login) {
+            voice.reset()
+            generation++
+            track = null
+            clip = null
+            showLogin(true)
+            titleView.text = "请在 B 站页面登录，完成后返回播放器"
+            web.loadUrl("https://passport.bilibili.com/login")
+        }
+        web=findViewById<WebView>(R.id.web).apply {
             settings.javaScriptEnabled=true
             settings.domStorageEnabled=true
             settings.mediaPlaybackRequiresUserGesture=false
@@ -80,50 +83,61 @@ class MainActivity : Activity() {
                     return request.url.scheme!="https" || !(host=="bilibili.com" || host.endsWith(".bilibili.com"))
                 }
             }
-            root.addView(this,-1,dp(237))
         }
-        row().action("登录完成 / 返回播放器"){
+        action(R.id.back_to_player) {
             CookieManager.getInstance().flush()
-            if(input.text.isNotBlank()) load() else {login=false;web.loadUrl("about:blank");titleView.text="请选择视频"}
+            if (input.text.isNotBlank()) load() else {
+                showLogin(false)
+                web.loadUrl("about:blank")
+                titleView.text="请选择视频"
+            }
         }
-        row().apply {
-            action("播放"){ js("v.dataset.playError='';v.play().catch(e=>v.dataset.playError=e.name)") }
-            action("暂停"){ voice.pause();js("v.pause()") }
-            action("+30 秒"){ voice.pause();js("v.currentTime=Math.min(v.duration,v.currentTime+30)") }
-        }
-        val vol=label("原声音量 20%")
-        root.addView(SeekBar(this).apply {
-            max=100;progress=20
+        action(R.id.play) { js("v.dataset.playError='';v.play().catch(e=>v.dataset.playError=e.name)") }
+        action(R.id.pause) { voice.pause();js("v.pause()") }
+        action(R.id.forward) { voice.pause();js("v.currentTime=Math.min(v.duration,v.currentTime+30)") }
+        val vol=findViewById<TextView>(R.id.volume_label)
+        findViewById<SeekBar>(R.id.volume).apply {
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onStartTrackingTouch(s:SeekBar){}
                 override fun onStopTrackingTouch(s:SeekBar){}
                 override fun onProgressChanged(s:SeekBar,i:Int,user:Boolean){
-                    volume=i/100.0;vol.text="原声音量 $i%";js("v.volume=$volume;v.muted=${i==0}")
+                    volume=i/100.0;vol.text="视频原声    $i%";js("v.volume=$volume;v.muted=${i==0}")
                 }
             })
-        })
-        playback=label("等待播放")
-        caption=label("字幕时间轴尚未加载")
-        val voiceState=label("正在连接系统中文语音…",13f)
+        }
+        val voiceState=findViewById<TextView>(R.id.voice_state)
         voice=Narrator(this) { voiceState.text=it }
-        root.addView(CheckBox(this).apply {
-            text="自动朗读 B 站中文字幕"
-            isChecked=true
-            setOnCheckedChangeListener { _,checked ->
-                enabledVoice=checked
-                if (!checked) voice.reset()
-            }
-        })
+        findViewById<Switch>(R.id.auto_voice).setOnCheckedChangeListener { _,checked ->
+            enabledVoice=checked
+            voiceState.visibility=if(checked) View.VISIBLE else View.GONE
+            if (!checked) voice.reset()
+        }
         if(input.text.isNotBlank()) load()
         timer.post(tick)
+    }
+
+    private fun resizeStage() {
+        val stage = findViewById<View>(R.id.stage)
+        if (stage.width == 0) return
+        val h = if (login) (resources.displayMetrics.density*520).toInt() else stage.width*9/16
+        if (stage.layoutParams.height != h) stage.layoutParams=stage.layoutParams.apply { height=h }
+    }
+
+    private fun showLogin(visible: Boolean) {
+        login=visible
+        findViewById<View>(R.id.back_to_player).visibility=if (visible) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.controls).visibility=if (visible) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.empty).visibility=if (visible) View.GONE else View.VISIBLE
+        resizeStage()
     }
 
     private fun load(){
         val text=input.text.toString()
         val id=++generation
         voice.reset()
-        login=false;clip=null;track=null;seekCount=0
-        web.layoutParams=web.layoutParams.apply { height=(resources.displayMetrics.density*237).toInt() }
+        showLogin(false)
+        clip=null;track=null;seekCount=0
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
         web.loadUrl("about:blank")
         titleView.text="正在解析分享链接…";caption.text="";playback.text="等待载入"
         val cookie=CookieManager.getInstance().getCookie(Bili.api+"/x/player/wbi/v2")
@@ -132,6 +146,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if(id!=generation)return@runOnUiThread
                 result.onFailure { titleView.text=it.message ?: "解析失败" }.onSuccess {
+                    findViewById<View>(R.id.empty).visibility=View.GONE
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
                     web.loadUrl("https://player.bilibili.com/player.html?${it.params}&autoplay=0&danmaku=0")
                 }
