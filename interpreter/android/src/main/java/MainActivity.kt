@@ -26,6 +26,9 @@ class MainActivity : Activity() {
     private var login = false
     private var seekCount = 0
     private var volume = 0.2
+    private lateinit var voice: Narrator
+    private var enabledVoice = true
+    private var foreground = false
     private external fun active(bounds: LongArray,time: Long): Int
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -49,7 +52,7 @@ class MainActivity : Activity() {
         fun LinearLayout.action(s:String,click:()->Unit) {
             addView(Button(this@MainActivity).apply { text=s;isAllCaps=false;setOnClickListener { click() } }, LinearLayout.LayoutParams(0,-2,1f))
         }
-        label("同传   /   播放验证",23f)
+        label("同传   /   中文配音",23f)
         input=EditText(this).apply {
             hint="粘贴 B 站链接或 BV 号";setSingleLine()
             setText(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty());root.addView(this)
@@ -58,7 +61,7 @@ class MainActivity : Activity() {
             action("载入"){ load() }
             action("TED 示例"){ input.setText("https://b23.tv/NvwAroa");load() }
             action("登录 B站"){
-                generation++;login=true;track=null
+                voice.reset();generation++;login=true;track=null
                 titleView.text="在 B 站页面登录，完成后点下方返回"
                 web.layoutParams=web.layoutParams.apply { height=dp(520) }
                 web.loadUrl("https://passport.bilibili.com/login")
@@ -84,8 +87,8 @@ class MainActivity : Activity() {
         }
         row().apply {
             action("播放"){ js("v.play().catch(()=>{})") }
-            action("暂停"){ js("v.pause()") }
-            action("+30 秒"){ js("v.currentTime=Math.min(v.duration,v.currentTime+30)") }
+            action("暂停"){ voice.pause();js("v.pause()") }
+            action("+30 秒"){ voice.pause();js("v.currentTime=Math.min(v.duration,v.currentTime+30)") }
         }
         val vol=label("原声音量 20%")
         root.addView(SeekBar(this).apply {
@@ -100,7 +103,16 @@ class MainActivity : Activity() {
         })
         playback=label("等待播放")
         caption=label("字幕时间轴尚未加载")
-        label("本版仅验证播放和字幕定位。拖动播放器进度条可查看跳转次数。",13f)
+        val voiceState=label("正在连接系统中文语音…",13f)
+        voice=Narrator(this) { voiceState.text=it }
+        root.addView(CheckBox(this).apply {
+            text="自动朗读 B 站中文字幕"
+            isChecked=true
+            setOnCheckedChangeListener { _,checked ->
+                enabledVoice=checked
+                if (!checked) voice.reset()
+            }
+        })
         if(input.text.isNotBlank()) load()
         timer.post(tick)
     }
@@ -108,6 +120,7 @@ class MainActivity : Activity() {
     private fun load(){
         val text=input.text.toString()
         val id=++generation
+        voice.reset()
         login=false;clip=null;track=null;seekCount=0
         web.layoutParams=web.layoutParams.apply { height=(resources.displayMetrics.density*237).toInt() }
         web.loadUrl("about:blank")
@@ -136,32 +149,50 @@ class MainActivity : Activity() {
     private fun js(cmd:String, callback: ((String)->Unit)?=null){
         if(login || clip==null || web.url?.startsWith("https://player.bilibili.com/player.html?")!=true)return
         val id=generation
-        web.evaluateJavascript("""(()=>{const v=document.querySelector('video');if(!v)return null;
+        web.evaluateJavascript("""(()=>{const v=document.querySelector('video');if(!v)return JSON.stringify({missing:true});
             if(!v.dataset.timeline){v.dataset.timeline='1';v.volume=$volume;v.dataset.jumps='0';
             v.addEventListener('seeked',()=>v.dataset.jumps=String(+v.dataset.jumps+1))}
             $cmd;
-            return JSON.stringify({t:v.currentTime,p:v.paused,n:+v.dataset.jumps,a:v.muted?0:v.volume})
+            return JSON.stringify({t:v.currentTime,p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume})
         })()"""){ if(id==generation && it!="null")callback?.invoke(it) }
     }
     private val tick=object:Runnable{
         override fun run(){
-            js(""){ raw ->
+            if (foreground) js(""){ raw ->
+                if (!foreground) return@js
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
+                if (data.optBoolean("missing")) {
+                    voice.pause()
+                    return@js
+                }
                 val time=(data.getDouble("t")*1000).toLong()
                 seekCount=data.getInt("n")
                 val phase=if(data.getBoolean("p"))"暂停" else "播放"
                 playback.text="$phase · ${time/1000} 秒 · 跳转 $seekCount 次 · 实际音量 ${(100*data.getDouble("a")).toInt()}%"
                 track?.let {
                     val i=active(it.bounds,time)
+                    if (enabledVoice) voice.sync(it,i,time,!data.getBoolean("p"),seekCount,data.getDouble("r"))
                     val pos=if(i<0)"间隔" else "第 ${i+1} 条"
                     caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos"
                 }
             }
-            timer.postDelayed(this,300)
+            timer.postDelayed(this,100)
         }
     }
+    override fun onResume() {
+        super.onResume()
+        foreground=true
+    }
+
+    override fun onPause() {
+        foreground=false
+        voice.pause()
+        super.onPause()
+    }
+
     override fun onDestroy(){
+        voice.close()
         generation++;timer.removeCallbacksAndMessages(null);worker.shutdownNow()
         web.stopLoading();web.destroy();super.onDestroy()
     }

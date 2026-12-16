@@ -35,17 +35,17 @@ jobs:
             cp "target/$target/release/libtimeline.so" "$out/"
           done
       - name: Build debug APK
-        run: bash gradlew -p interpreter --no-daemon :android:assembleDebug
+        run: bash gradlew -p interpreter --no-daemon :android:testDebugUnitTest :android:assembleDebug
       - name: Verify APK
         run: |
           apk=interpreter/android/build/outputs/apk/debug/android-debug.apk
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify "$apk"
           unzip -l "$apk" | grep libtimeline
-          cp "$apk" Interpreter-v1.apk
-          sha256sum Interpreter-v1.apk
+          cp "$apk" Interpreter-v2.apk
+          sha256sum Interpreter-v2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Interpreter-v1
-          path: Interpreter-v1.apk
+          name: Interpreter-v2
+          path: Interpreter-v2.apk
           if-no-files-found: error

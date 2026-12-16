@@ -8,7 +8,7 @@ import org.json.JSONObject
 data class Clip(val id: String, val cid: Long, val title: String) {
     val params get() = "bvid=$id&cid=$cid"
 }
-data class Track(val language: String, val bounds: LongArray)
+data class Track(val language: String, val bounds: LongArray, val lines: List<String>)
 
 object Bili {
     const val api = "https://api.bilibili.com"
@@ -50,10 +50,15 @@ object Bili {
     fun subtitles(clip: Clip, cookie: String?): Track {
         val data = json("$api/x/player/wbi/v2?${clip.params}",cookie)
         val tracks = data.optJSONObject("subtitle")?.optJSONArray("subtitles")
-        val track = (0 until (tracks?.length() ?: 0)).map { tracks!!.getJSONObject(it) }
+        val available = (0 until (tracks?.length() ?: 0)).map { tracks!!.getJSONObject(it) }
             .filter { it.optString("subtitle_url").isNotEmpty() }
-            .minByOrNull { listOf("zh-CN","zh-Hans","ai-zh","zh-Hant","en-US","en","ai-en").indexOf(it.optString("lan")).let { rank -> if(rank<0) 99 else rank } }
-            ?: error(if(data.optBoolean("need_login_subtitle") || data.optLong("login_mid")==0L) "请先登录 B 站后重试" else "未返回可用字幕轨")
+        check(available.isNotEmpty()) {
+            if (data.optBoolean("need_login_subtitle") || data.optLong("login_mid")==0L)
+                "请先登录 B 站后重试" else "未返回可用字幕轨"
+        }
+        val track = available.filter { chineseRank(it.optString("lan")) != null }
+            .minByOrNull { chineseRank(it.optString("lan"))!! }
+            ?: error("当前分 P 没有独立中文字幕")
         val path = track.getString("subtitle_url")
         val url = Uri.parse(if(path.startsWith("//")) "https:$path" else path)
         check(url.scheme=="https" && url.host in setOf("aisubtitle.hdslb.com","subtitle.bilibili.com","i0.hdslb.com")) { "未支持的字幕来源" }
@@ -64,6 +69,6 @@ object Bili {
         check(segments.isNotEmpty()) { "字幕为空" }
         return Track(track.optString("lan_doc"),LongArray(segments.size*2) { i ->
             (segments[i/2].getDouble(if(i%2==0)"from" else "to")*1000).toLong()
-        })
+        }, segments.map { it.getString("content").trim() })
     }
 }
