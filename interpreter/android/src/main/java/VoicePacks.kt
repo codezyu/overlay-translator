@@ -169,7 +169,7 @@ class VoicePackStore(context: Context) {
         }
         try {
             val code = conn.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_SATISFIABLE_RANGE) {
+            if (code == 416) {
                 conn.disconnect()
                 dest.delete()
                 return download(url, dest, expected, cancelled, progress)
