@@ -1,0 +1,242 @@
+package app.interpreter.bili
+
+import android.content.Context
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+enum class VoicePackKind { MATCHA, VITS }
+
+data class VoicePackFile(val name: String, val url: String, val bytes: Long, val archive: Boolean)
+
+data class VoicePack(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val kind: VoicePackKind,
+    val speakers: Int,
+    val license: String,
+    val files: List<VoicePackFile>,
+    val required: List<String>,
+) {
+    val bytes: Long get() = files.sumOf { it.bytes }
+}
+
+// 模型和 vocoder 来自 sherpa-onnx 的官方发布资产；只在用户点下载时才取。
+object VoicePackCatalog {
+    private const val RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+    val packs: List<VoicePack> = listOf(
+        VoicePack(
+            id = "matcha-zh-baker",
+            title = "中文女声 · Matcha Baker",
+            summary = "单个中文女声，韵律自然，适合旁白",
+            kind = VoicePackKind.MATCHA,
+            speakers = 1,
+            license = "开源模型，许可见 sherpa-onnx 发布页",
+            files = listOf(
+                VoicePackFile(
+                    "matcha-icefall-zh-baker.tar.bz2",
+                    "$RELEASES/tts-models/matcha-icefall-zh-baker.tar.bz2",
+                    75448024L, true,
+                ),
+                VoicePackFile(
+                    "vocos-22khz-univ.onnx",
+                    "$RELEASES/vocoder-models/vocos-22khz-univ.onnx",
+                    53884024L, false,
+                ),
+            ),
+            required = listOf("model-steps-3.onnx", "vocos-22khz-univ.onnx", "lexicon.txt", "tokens.txt"),
+        ),
+        VoicePack(
+            id = "vits-aishell3",
+            title = "多说话人 · VITS AISHELL-3",
+            summary = "174 个中文说话人，体积小、合成最快，适合分角色配音",
+            kind = VoicePackKind.VITS,
+            speakers = 174,
+            license = "开源模型，许可见 sherpa-onnx 发布页",
+            files = listOf(
+                VoicePackFile(
+                    "vits-icefall-zh-aishell3.tar.bz2",
+                    "$RELEASES/tts-models/vits-icefall-zh-aishell3.tar.bz2",
+                    31559701L, true,
+                ),
+            ),
+            required = listOf("model.onnx", "lexicon.txt", "tokens.txt"),
+        ),
+    )
+
+    fun byId(id: String): VoicePack? = packs.firstOrNull { it.id == id }
+}
+
+class VoicePackCancelled : Exception("已取消")
+
+// 音色包存在应用私有目录 filesDir/voices/<id>/：覆盖升级会保留，卸载或清除数据才会删除。
+// 不校验 SHA-256：按固定字节数检查下载完整性，并用 .ready 清单检查关键文件的大小。
+class VoicePackStore(context: Context) {
+    private val app = context.applicationContext
+    private val voicesDir = File(app.filesDir, "voices")
+    private val partsDir = File(app.cacheDir, "voice-packs")
+
+    fun installedDir(pack: VoicePack): File? {
+        val dir = File(voicesDir, pack.id)
+        val marker = File(dir, ".ready")
+        if (!marker.isFile) return null
+        val lines = runCatching { marker.readLines() }.getOrNull() ?: return null
+        if (lines.isEmpty()) return null
+        for (line in lines) {
+            val tab = line.indexOf('\t')
+            if (tab <= 0) return null
+            val size = line.substring(tab + 1).toLongOrNull() ?: return null
+            val file = File(dir, line.substring(0, tab))
+            if (!file.isFile || file.length() != size) return null
+        }
+        return dir
+    }
+
+    fun invalidate(pack: VoicePack) {
+        File(voicesDir, pack.id).deleteRecursively()
+    }
+
+    fun delete(pack: VoicePack) {
+        File(voicesDir, pack.id).deleteRecursively()
+        for (file in pack.files) File(partsDir, file.name).delete()
+    }
+
+    fun install(pack: VoicePack, onProgress: (Long, Long) -> Unit, cancelled: () -> Boolean) {
+        voicesDir.mkdirs()
+        partsDir.mkdirs()
+        val total = pack.bytes
+        var done = 0L
+        for (file in pack.files) {
+            val base = done
+            download(file.url, File(partsDir, file.name), file.bytes, cancelled) { got ->
+                onProgress(base + got.coerceAtMost(file.bytes), total)
+            }
+            done += file.bytes
+        }
+        val staging = File(voicesDir, ".${pack.id}.tmp")
+        staging.deleteRecursively()
+        if (!staging.mkdirs()) throw IOException("无法创建音色目录")
+        try {
+            for (file in pack.files) {
+                if (file.archive) extractTarBz2(File(partsDir, file.name), staging)
+            }
+            flatten(staging)
+            for (file in pack.files) {
+                if (!file.archive) File(partsDir, file.name).copyTo(File(staging, file.name), overwrite = true)
+            }
+            val entries = pack.required.map { relative ->
+                val file = File(staging, relative)
+                check(file.isFile && file.length() > 0) { "音色包缺少文件 $relative" }
+                "$relative\t${file.length()}"
+            }
+            File(staging, ".ready").writeText(entries.joinToString("\n"))
+            val dest = File(voicesDir, pack.id)
+            dest.deleteRecursively()
+            check(staging.renameTo(dest)) { "无法保存音色包" }
+            for (file in pack.files) File(partsDir, file.name).delete()
+            onProgress(total, total)
+        } catch (error: Throwable) {
+            staging.deleteRecursively()
+            throw error
+        }
+    }
+
+    private fun download(url: String, dest: File, expected: Long, cancelled: () -> Boolean, progress: (Long) -> Unit) {
+        dest.parentFile?.mkdirs()
+        var have = if (dest.isFile) dest.length() else 0L
+        if (have > expected) {
+            dest.delete()
+            have = 0L
+        }
+        if (have == expected) {
+            progress(have)
+            return
+        }
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 30000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "overlay-translator-interpreter")
+            setRequestProperty("Accept-Encoding", "identity")
+            if (have > 0) setRequestProperty("Range", "bytes=$have-")
+        }
+        try {
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_SATISFIABLE_RANGE) {
+                conn.disconnect()
+                dest.delete()
+                return download(url, dest, expected, cancelled, progress)
+            }
+            val append = code == HttpURLConnection.HTTP_PARTIAL && have > 0
+            if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                throw IOException("下载失败 HTTP $code")
+            }
+            if (!append) have = 0L
+            conn.inputStream.use { input ->
+                FileOutputStream(dest, append).use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        if (cancelled()) throw VoicePackCancelled()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        have += read
+                        progress(have)
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        if (dest.length() != expected) {
+            if (cancelled()) throw VoicePackCancelled()
+            throw IOException("下载不完整（${dest.length()}/$expected 字节），请重试")
+        }
+        progress(dest.length())
+    }
+
+    private fun extractTarBz2(archive: File, dest: File) {
+        val root = dest.canonicalFile
+        BZip2CompressorInputStream(BufferedInputStream(FileInputStream(archive))).use { bz ->
+            TarArchiveInputStream(bz).use { tar ->
+                while (true) {
+                    val entry = tar.nextEntry ?: break
+                    val target = File(dest, entry.name).canonicalFile
+                    if (target != root && !target.path.startsWith(root.path + File.separator)) {
+                        throw IOException("压缩包包含非法路径: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        target.mkdirs()
+                        continue
+                    }
+                    if (!entry.isFile) continue
+                    target.parentFile?.mkdirs()
+                    FileOutputStream(target).use { out -> tar.copyTo(out) }
+                }
+            }
+        }
+    }
+
+    // 模型压缩包通常把所有文件放在一个顶层目录里；摊平后直接放在音色包目录下。
+    private fun flatten(dir: File) {
+        val entries = dir.listFiles().orEmpty()
+        if (entries.size != 1 || !entries[0].isDirectory) return
+        val root = entries[0]
+        for (child in root.listFiles().orEmpty()) {
+            val target = File(dir, child.name)
+            if (target.exists()) target.deleteRecursively()
+            if (!child.renameTo(target)) {
+                child.copyRecursively(target, overwrite = true)
+                child.deleteRecursively()
+            }
+        }
+        root.deleteRecursively()
+    }
+}

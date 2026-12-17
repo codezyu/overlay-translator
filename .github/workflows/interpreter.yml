@@ -57,6 +57,7 @@ jobs:
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify --print-certs "$apk"
           unzip -l "$apk" | grep libtimeline
+          unzip -l "$apk" | grep libsherpa-onnx-jni
           cp "$apk" Interpreter-v4.apk
           sha256sum Interpreter-v4.apk
       - uses: actions/upload-artifact@v4

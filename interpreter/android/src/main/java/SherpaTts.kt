@@ -1,0 +1,61 @@
+package app.interpreter.bili
+
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsMatchaModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
+
+// 本地 ONNX 语音：直接用 sherpa-onnx OfflineTts。同一实例每句传不同 sid 即可换说话人。
+// 合成是同步阻塞的，只允许在 Narrator 的单线程 worker 上调用；close 也排在同一队列里。
+class SherpaTts(pack: VoicePack, dir: File) {
+    private val tts: OfflineTts
+    val speakers: Int
+
+    init {
+        val rules = listOf("phone.fst", "date.fst", "number.fst", "new_heteronym.fst")
+            .map { File(dir, it) }
+            .filter { it.isFile }
+            .joinToString(",") { it.absolutePath }
+        val model = when (pack.kind) {
+            VoicePackKind.MATCHA -> OfflineTtsModelConfig(
+                matcha = OfflineTtsMatchaModelConfig(
+                    acousticModel = File(dir, "model-steps-3.onnx").absolutePath,
+                    vocoder = File(dir, "vocos-22khz-univ.onnx").absolutePath,
+                    lexicon = File(dir, "lexicon.txt").absolutePath,
+                    tokens = File(dir, "tokens.txt").absolutePath,
+                ),
+                numThreads = 2,
+            )
+            VoicePackKind.VITS -> OfflineTtsModelConfig(
+                vits = OfflineTtsVitsModelConfig(
+                    model = File(dir, "model.onnx").absolutePath,
+                    lexicon = File(dir, "lexicon.txt").absolutePath,
+                    tokens = File(dir, "tokens.txt").absolutePath,
+                ),
+                numThreads = 2,
+            )
+        }
+        val config = OfflineTtsConfig(
+            model = model,
+            ruleFsts = rules,
+            maxNumSentences = 1,
+            silenceScale = 0.0f,
+        )
+        tts = OfflineTts(null, config)
+        speakers = tts.numSpeakers()
+    }
+
+    // 生成一行配音并写成 WAV（MediaPlayer 直接可播）。语速由 Narrator 播放端统一调整。
+    fun synthesize(text: String, sid: Int, out: File): Boolean {
+        val audio = tts.generate(text, sid, 1.0f)
+        if (audio.samples.isEmpty()) return false
+        audio.save(out.absolutePath)
+        return out.isFile && out.length() > 44
+    }
+
+    fun close() {
+        runCatching { tts.release() }
+    }
+}

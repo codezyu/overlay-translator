@@ -7,6 +7,7 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.io.File
+import java.util.concurrent.Executors
 
 class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                private val status: (String) -> Unit) {
@@ -28,16 +29,37 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private var rate = 1.0
     private var now = 0L
     private val app = context.applicationContext
-    private lateinit var speech: ChineseSpeech
-    private val engine get() = speech.engine
+    private var speech: ChineseSpeech? = null
+    private var local: SherpaTts? = null
+    private var localSid = 0
+    private var localToken = 0
+
+    // 本地音色的加载、合成、释放都排在这一个线程上，避免并发使用同一个原生 OfflineTts。
+    private val localWork = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "interpreter-tts").apply { isDaemon = true }
+    }
 
     init {
         val saved = app.savedVoice()
-        val installed = saved.engine == null || app.speechEngines().containsKey(saved.engine)
-        connect(if (installed) saved else VoiceChoice())
+        val packId = localPackId(saved.engine)
+        if (packId != null) {
+            val pack = VoicePackCatalog.byId(packId)
+            if (pack != null && VoicePackStore(app).installedDir(pack) != null) {
+                connectLocal(saved, packId)
+            } else {
+                status("本地音色包不可用，已切回系统语音")
+                connect(VoiceChoice())
+            }
+        } else {
+            val installed = saved.engine == null || app.speechEngines().containsKey(saved.engine)
+            connect(if (installed) saved else VoiceChoice())
+        }
     }
 
     private fun connect(requested: VoiceChoice) {
+        localToken++
+        engineReady = false
+        speech?.close()
         speech = ChineseSpeech(app, requested.engine) { session, ok ->
             if (closed || session !== speech) return@ChineseSpeech
             val choice = requested.availableIn(session.options.map { it.name })
@@ -55,15 +77,68 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     fun use(choice: VoiceChoice, session: ChineseSpeech) {
         reset()
-        speech.close()
+        localToken++
+        engineReady = false
+        local?.let { old ->
+            local = null
+            localWork.execute { old.close() }
+        }
+        speech?.close()
         speech = session
         app.saveVoice(choice)
         initialize(choice)
     }
 
+    fun useLocal(pack: VoicePack, sid: Int) {
+        if (closed) return
+        val choice = VoiceChoice(localEngine(pack.id), sid.toString())
+        connectLocal(choice, pack.id)
+    }
+
+    private fun connectLocal(requested: VoiceChoice, packId: String) {
+        reset()
+        engineReady = false
+        speech?.close()
+        speech = null
+        local?.let { old ->
+            local = null
+            localWork.execute { old.close() }
+        }
+        val token = ++localToken
+        val sid = requested.name?.toIntOrNull() ?: 0
+        status("正在加载本地音色…")
+        localWork.execute {
+            val pack = VoicePackCatalog.byId(packId)
+            val store = VoicePackStore(app)
+            val loaded = pack?.let { p ->
+                store.installedDir(p)?.let { dir -> runCatching { SherpaTts(p, dir) } }
+            }
+            main.post {
+                if (closed || token != localToken) {
+                    loaded?.getOrNull()?.let { stale -> localWork.execute { stale.close() } }
+                    return@post
+                }
+                val tts = loaded?.getOrNull()
+                if (tts == null) {
+                    if (pack != null) store.invalidate(pack)
+                    status("本地音色包不可用，已切回系统语音，请重新下载")
+                    connect(VoiceChoice())
+                    return@post
+                }
+                local = tts
+                localSid = sid.coerceIn(0, maxOf(0, tts.speakers - 1))
+                engineReady = true
+                val choice = VoiceChoice(localEngine(packId), localSid.toString())
+                app.saveVoice(choice)
+                onChoice(choice)
+                status(if (tts.speakers > 1) "本地音色已就绪 · 说话人 ${localSid + 1}" else "本地音色已就绪")
+            }
+        }
+    }
+
     private fun initialize(choice: VoiceChoice) {
         onChoice(choice)
-        engine.setOnUtteranceProgressListener(object: UtteranceProgressListener() {
+        speech?.engine?.setOnUtteranceProgressListener(object: UtteranceProgressListener() {
             override fun onStart(id: String) {}
             override fun onDone(id: String) = finish(id,true)
             override fun onError(id: String) = finish(id,false)
@@ -74,8 +149,11 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     private fun finish(id: String, ok: Boolean) {
         main.post {
-            val job = pending ?: return@post
-            if (id != job.file.name) return@post
+            val job = pending
+            if (job == null || id != job.file.name) {
+                File(cache, id).delete()
+                return@post
+            }
             pending = null
             if (ok && job.file.length()>0) {
                 if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
@@ -84,7 +162,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             else {
                 job.file.delete()
                 failed.add(job.index)
-                status("第 ${job.index+1} 条合成失败，请检查系统中文语音")
+                status("第 ${job.index+1} 条合成失败，请检查中文语音")
             }
         }
     }
@@ -97,7 +175,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     fun reset() {
         releaseLine()
-        if (engineReady) engine.stop()
+        if (engineReady) speech?.engine?.stop()
         pending?.file?.delete()
         pending = null
         ready.values.forEach { it.delete() }
@@ -123,7 +201,18 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         }
         pending = Job(i,file)
         if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
-        if (engine.synthesizeToFile(t.lines[i],android.os.Bundle(),file,file.name) != TextToSpeech.SUCCESS)
+        val line = t.lines[i]
+        val localTts = local
+        if (localTts != null) {
+            val sid = localSid
+            localWork.execute {
+                val ok = runCatching { localTts.synthesize(line, sid, file) }.getOrDefault(false)
+                finish(file.name, ok)
+            }
+            return
+        }
+        val system = speech
+        if (system == null || system.engine.synthesizeToFile(line,android.os.Bundle(),file,file.name) != TextToSpeech.SUCCESS)
             finish(file.name,false)
     }
 
@@ -218,7 +307,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     fun close() {
         closed=true
+        localToken++
         reset()
-        speech.close()
+        speech?.close()
+        speech = null
+        local?.let { old ->
+            local = null
+            localWork.execute { old.close() }
+        }
+        localWork.shutdown()
     }
 }

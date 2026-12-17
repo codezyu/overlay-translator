@@ -87,6 +87,7 @@ class MainActivity : Activity() {
             findViewById<Button>(id).setOnClickListener { click() }
         }
         action(R.id.load) { load() }
+        action(R.id.packs) { showVoicePacks() }
         action(R.id.login) {
             resetSession()
             generation++
@@ -138,7 +139,14 @@ class MainActivity : Activity() {
         val voiceButton = findViewById<Button>(R.id.voice_options)
         voice = Narrator(this, { choice ->
             selectedVoice = choice
-            voiceButton.text = "音色与试听  ·  " + (choice.name ?: "默认中文")
+            val packId = localPackId(choice.engine)
+            val label = if (packId != null) {
+                val pack = VoicePackCatalog.byId(packId)
+                val sid = choice.name?.toIntOrNull() ?: 0
+                val title = pack?.title ?: packId
+                if ((pack?.speakers ?: 1) > 1) "$title · 说话人 ${sid + 1}" else title
+            } else choice.name ?: "默认中文"
+            voiceButton.text = "音色与试听  ·  $label"
         }) { voiceState.text = it }
         action(R.id.voice_options) { chooseVoice() }
         findViewById<Switch>(R.id.auto_voice).setOnCheckedChangeListener { _,checked ->
@@ -154,12 +162,19 @@ class MainActivity : Activity() {
         timer.post(tick)
     }
 
+    private fun showVoicePacks() {
+        VoicePackDialog(this) { pack, sid ->
+            voice.useLocal(pack, sid)
+        }.show()
+    }
+
     private fun chooseVoice() {
         val session = generation
         commandVersion++
         voice.pause()
         js("if (!v.paused) { v.dataset.preview='1'; v.pause() }")
-        val picker = VoicePicker(this, selectedVoice, { choice, speech ->
+        val initial = if (localPackId(selectedVoice.engine) != null) VoiceChoice() else selectedVoice
+        val picker = VoicePicker(this, initial, { choice, speech ->
             voice.use(choice, speech)
         }) {
             voicePicker = null

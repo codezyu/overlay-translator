@@ -16,6 +16,14 @@ class VoiceChoiceTest {
         assertEquals(VoiceChoice(),old.inEngine(null))
     }
 
+    @Test fun localPackEngineRoundTrips() {
+        val engine = localEngine("matcha-zh-baker")
+        assertEquals("local:matcha-zh-baker", engine)
+        assertEquals("matcha-zh-baker", localPackId(engine))
+        assertNull(localPackId("com.example.tts"))
+        assertNull(localPackId(null))
+    }
+
     @Test fun missingVoiceFallsBackWithinSelectedEngine() {
         val old = VoiceChoice("one","voice1")
         assertEquals(old,old.availableIn(listOf("voice1","voice2")))
