@@ -7,9 +7,9 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.io.File
-import java.util.Locale
 
-class Narrator(context: Context, private val status: (String) -> Unit) {
+class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
+               private val status: (String) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val cache = context.cacheDir
     private val ready = mutableMapOf<Int, File>()
@@ -19,25 +19,50 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
     private var engineReady = false
     private var closed = false
     private var track: Track? = null
-    private var current = -1
+    private var queue: SpeechQueue? = null
     private var player: MediaPlayer? = null
     private var prepared = false
-    private var completed = false
     private var jumps = -1
-    private var cursor = 0
     private var playing = false
-    private var time = 0L
+    private var pace = VoicePace()
     private var rate = 1.0
-    private val engine: TextToSpeech = TextToSpeech(context.applicationContext) { code ->
-        main.post { initialize(code) }
+    private var now = 0L
+    private val app = context.applicationContext
+    private lateinit var speech: ChineseSpeech
+    private val engine get() = speech.engine
+
+    init {
+        val saved = app.savedVoice()
+        val installed = saved.engine == null || app.speechEngines().containsKey(saved.engine)
+        connect(if (installed) saved else VoiceChoice())
     }
 
-    private fun initialize(code: Int) {
-        if (closed) return
-        if (code != TextToSpeech.SUCCESS || engine.setLanguage(Locale.SIMPLIFIED_CHINESE)<0) {
-            status("系统中文语音不可用，请在系统 TTS 设置中安装中文语音")
-            return
+    private fun connect(requested: VoiceChoice) {
+        speech = ChineseSpeech(app, requested.engine) { session, ok ->
+            if (closed || session !== speech) return@ChineseSpeech
+            val choice = requested.availableIn(session.options.map { it.name })
+            when {
+                ok && session.select(choice.name) -> initialize(choice)
+                ok && choice.name != null && session.select(null) -> initialize(VoiceChoice(choice.engine))
+                choice.engine != null -> {
+                    session.close()
+                    connect(VoiceChoice())
+                }
+                else -> status("系统中文语音不可用，请选择其他引擎或安装中文语音包")
+            }
         }
+    }
+
+    fun use(choice: VoiceChoice, session: ChineseSpeech) {
+        reset()
+        speech.close()
+        speech = session
+        app.saveVoice(choice)
+        initialize(choice)
+    }
+
+    private fun initialize(choice: VoiceChoice) {
+        onChoice(choice)
         engine.setOnUtteranceProgressListener(object: UtteranceProgressListener() {
             override fun onStart(id: String) {}
             override fun onDone(id: String) = finish(id,true)
@@ -68,7 +93,6 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
         player?.release()
         player = null
         prepared = false
-        completed = false
     }
 
     fun reset() {
@@ -79,13 +103,13 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
         ready.values.forEach { it.delete() }
         ready.clear()
         failed.clear()
-        current = -1
-        cursor = 0
+        pace = VoicePace()
+        queue = null
         track = null
         jumps = -1
     }
 
-    private fun prepareAhead(t: Track) {
+    private fun prepareAhead(t: Track, cursor: Int) {
         if (pending != null) return
         val i = (cursor until minOf(t.lines.size,cursor+4)).firstOrNull {
             it !in ready && it !in failed
@@ -103,67 +127,88 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
             finish(file.name,false)
     }
 
-    fun sync(t: Track, index: Int, ms: Long, running: Boolean, seeks: Int, speed: Double) {
+    fun sync(t: Track, index: Int, ms: Long, running: Boolean, seeks: Int,
+             speed: Double, ended: Boolean) {
         if (!engineReady || closed) return
         if (track !== t || seeks != jumps) {
             reset()
             track = t
             jumps = seeks
+            queue = SpeechQueue(t.bounds, index, ms)
         }
-        time = ms
+        val q = queue ?: return
+        now = ms
         rate = speed
-        playing = running
-        if (current != index) {
-            releaseLine()
-            current = index
-        }
-        if (index >= 0) cursor = index
-        while (cursor<t.lines.size && t.bounds[cursor*2+1]<=ms) cursor++
-        ready.keys.filter { it !in cursor-1..cursor+3 }.forEach { ready.remove(it)?.delete() }
-        prepareAhead(t)
+        playing = running || ended
+        while (q.next in failed) q.advance()
+        ready.keys.filter { it < q.next }.forEach { ready.remove(it)?.delete() }
+        prepareAhead(t, q.next)
         if (!playing) {
             pause()
             return
         }
-        if (index < 0 || completed) return
-        val file = ready[index] ?: return
-        if (player == null) {
-            val p = MediaPlayer()
-            player = p
-            p.setOnPreparedListener { if (player===it) { prepared=true; if (playing) follow(it,t) } }
-            p.setOnCompletionListener { if (player===it) completed=true }
-            p.setOnErrorListener { mp,_,_ ->
-                if (player===mp) failPlayback()
-                true
+        if (!q.due(ms)) return
+        val file = ready[q.next] ?: return
+        val existing = player
+        if (existing != null) {
+            if (prepared) follow(existing, q)
+            return
+        }
+        val p = MediaPlayer()
+        player = p
+        p.setOnPreparedListener {
+            if (player === it) {
+                prepared = true
+                if (playing) follow(it, q)
             }
-            try {
-                p.setDataSource(file.absolutePath)
-                p.prepareAsync()
-            } catch (_:Exception) { failPlayback() }
-        } else if (prepared) follow(player!!,t)
-    }
-
-    private fun follow(p: MediaPlayer,t: Track) {
+        }
+        p.setOnCompletionListener {
+            if (player === it) {
+                releaseLine()
+                q.advance()
+            }
+        }
+        p.setOnErrorListener { mp,_,_ ->
+            if (player === mp) failPlayback(q)
+            true
+        }
         try {
-            val plan=align(p.duration,t.bounds[current*2],t.bounds[current*2+1],time,rate)
-            if (plan==null) {
-                if (p.isPlaying) p.pause()
-                completed=true
-                return
-            }
-            if (kotlin.math.abs(p.currentPosition-plan.offset)>220) p.seekTo(plan.offset.toLong(),MediaPlayer.SEEK_CLOSEST)
-            if (!p.isPlaying || kotlin.math.abs(p.playbackParams.speed-plan.speed)>0.01f) {
-                p.playbackParams=android.media.PlaybackParams().setPitch(1f).setSpeed(plan.speed)
-                p.start()
-                status("已启动第 ${current+1} 条中文配音")
-            }
-        } catch (_:RuntimeException) { failPlayback() }
+            p.setDataSource(file.absolutePath)
+            p.prepareAsync()
+        } catch (_:Exception) { failPlayback(q) }
     }
 
-    private fun failPlayback() {
+    fun finishing(ms: Long): Boolean = queue?.due(ms) == true
+
+    fun lag(): Long {
+        val p = player
+        // Do not freeze the video for a missing TTS callback or a failed engine.
+        if (p == null || !prepared) return queue?.let {
+            if (it.next in ready) it.lag(now,0,0) else 0L
+        } ?: 0L
+        return queue?.lag(now, p.currentPosition, p.duration) ?: 0L
+    }
+
+    private fun follow(p: MediaPlayer, q: SpeechQueue) {
+        try {
+            val lag = q.lag(now, p.currentPosition, p.duration)
+            val multiplier = pace.approach(q.speed(p.duration, 1.0, lag), android.os.SystemClock.elapsedRealtime())
+            val speed = (multiplier * rate).coerceIn(0.5, 2.0).toFloat()
+            if (!p.isPlaying || kotlin.math.abs(p.playbackParams.speed-speed)>0.01f) {
+                val starting = !p.isPlaying
+                p.playbackParams=android.media.PlaybackParams().setPitch(1f).setSpeed(speed)
+                if (starting) {
+                    p.start()
+                    status("正在朗读第 ${q.next+1} 条中文配音")
+                }
+            }
+        } catch (_:RuntimeException) { failPlayback(q) }
+    }
+
+    private fun failPlayback(q: SpeechQueue) {
         releaseLine()
-        completed=true
-        status("第 ${current+1} 条配音播放失败")
+        status("第 ${q.next+1} 条配音播放失败")
+        q.advance()
     }
 
     fun pause() {
@@ -174,6 +219,6 @@ class Narrator(context: Context, private val status: (String) -> Unit) {
     fun close() {
         closed=true
         reset()
-        engine.shutdown()
+        speech.close()
     }
 }

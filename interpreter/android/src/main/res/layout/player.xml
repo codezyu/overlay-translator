@@ -31,6 +31,7 @@
             </LinearLayout>
             <LinearLayout style="@style/Line" android:orientation="vertical" android:layout_marginTop="16dp" android:background="@drawable/panel" android:paddingHorizontal="18dp" android:paddingVertical="10dp">
                 <Switch android:id="@+id/auto_voice" style="@style/Line" android:minHeight="48dp" android:text="中文配音" android:textSize="18sp" android:textColor="#FFFFFF" android:textStyle="bold" android:checked="true"/>
+                <Button android:id="@+id/voice_options" style="@style/Action" android:layout_width="match_parent" android:layout_weight="0" android:layout_marginBottom="10dp" android:gravity="center_vertical|start" android:paddingHorizontal="14dp" android:maxLines="2" android:ellipsize="end" android:text="音色与试听"/>
                 <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="#6DE3C5" android:text="正在连接系统中文语音…"/>
                 <TextView android:id="@+id/caption" style="@style/Line" android:layout_marginTop="5dp" android:text="等待加载字幕时间轴"/>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginVertical="14dp" android:background="#334054"/>

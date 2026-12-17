@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:paddingHorizontal="22dp" android:paddingTop="14dp">
+    <TextView style="@style/Line" android:text="语音引擎" android:labelFor="@+id/choose_engine"/>
+    <Button style="@style/Action" android:id="@id/choose_engine"
+        android:layout_width="match_parent" android:layout_weight="0" android:layout_marginTop="6dp"/>
+    <TextView style="@style/Line" android:text="中文音色" android:layout_marginTop="16dp" android:labelFor="@+id/choose_voice"/>
+    <Button style="@style/Action" android:id="@id/choose_voice"
+        android:layout_width="match_parent" android:layout_weight="0" android:layout_marginTop="6dp"/>
+    <TextView style="@style/Line" android:id="@+id/voice_hint" android:layout_marginVertical="12dp"
+        android:accessibilityLiveRegion="polite"/>
+    <Button style="@style/Action.Primary" android:id="@+id/preview_voice"
+        android:layout_width="match_parent" android:layout_weight="0" android:text="试听中文"/>
+</LinearLayout>

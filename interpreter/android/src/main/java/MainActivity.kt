@@ -28,7 +28,33 @@ class MainActivity : Activity() {
     private var volume = 0.2
     private lateinit var voice: Narrator
     private var enabledVoice = true
+    private var selectedVoice = VoiceChoice()
+    private var voicePicker: VoicePicker? = null
     private var foreground = false
+    private var serviceActive = false
+    private val catchUp = CatchUp()
+    private var commandVersion = 0
+    private val serviceIntent by lazy { Intent(this,PlaybackService::class.java) }
+
+    private fun backgroundPlayback(active: Boolean) {
+        if (active == serviceActive) return
+        if (active) {
+            if (!foreground) return
+            startForegroundService(serviceIntent)
+        } else stopService(serviceIntent)
+        serviceActive = active
+    }
+
+    private fun cancelHold() {
+        commandVersion++
+        catchUp.cancel()
+    }
+
+    private fun resetSession() {
+        cancelHold()
+        backgroundPlayback(false)
+        voice.reset()
+    }
     private external fun active(bounds: LongArray,time: Long): Int
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -63,7 +89,7 @@ class MainActivity : Activity() {
         action(R.id.load) { load() }
         action(R.id.demo) { input.setText("https://b23.tv/NvwAroa"); load() }
         action(R.id.login) {
-            voice.reset()
+            resetSession()
             generation++
             track = null
             clip = null
@@ -92,9 +118,13 @@ class MainActivity : Activity() {
                 titleView.text="请选择视频"
             }
         }
-        action(R.id.play) { js("v.dataset.playError='';v.play().catch(e=>v.dataset.playError=e.name)") }
-        action(R.id.pause) { voice.pause();js("v.pause()") }
-        action(R.id.forward) { voice.pause();js("v.currentTime=Math.min(v.duration,v.currentTime+30)") }
+        action(R.id.play) { cancelHold();js("delete v.dataset.hold;v.dataset.playError='';v.play().catch(e=>v.dataset.playError=e.name)") }
+        action(R.id.pause) {
+            cancelHold()
+            voice.pause()
+            js("delete v.dataset.hold;v.pause()")
+        }
+        action(R.id.forward) { cancelHold();voice.pause();js("delete v.dataset.hold;v.currentTime=Math.min(v.duration,v.currentTime+30)") }
         val vol=findViewById<TextView>(R.id.volume_label)
         findViewById<SeekBar>(R.id.volume).apply {
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
@@ -106,14 +136,43 @@ class MainActivity : Activity() {
             })
         }
         val voiceState=findViewById<TextView>(R.id.voice_state)
-        voice=Narrator(this) { voiceState.text=it }
+        val voiceButton = findViewById<Button>(R.id.voice_options)
+        voice = Narrator(this, { choice ->
+            selectedVoice = choice
+            voiceButton.text = "音色与试听  ·  " + (choice.name ?: "默认中文")
+        }) { voiceState.text = it }
+        action(R.id.voice_options) { chooseVoice() }
         findViewById<Switch>(R.id.auto_voice).setOnCheckedChangeListener { _,checked ->
             enabledVoice=checked
             voiceState.visibility=if(checked) View.VISIBLE else View.GONE
-            if (!checked) voice.reset()
+            if (!checked) {
+                voice.reset()
+                if (catchUp.holding) resumeHeldVideo()
+                cancelHold()
+            }
         }
         if(input.text.isNotBlank()) load()
         timer.post(tick)
+    }
+
+    private fun chooseVoice() {
+        val session = generation
+        commandVersion++
+        voice.pause()
+        js("if (!v.paused) { v.dataset.preview='1'; v.pause() }")
+        val picker = VoicePicker(this, selectedVoice, { choice, speech ->
+            voice.use(choice, speech)
+        }) {
+            voicePicker = null
+            if (session == generation && !isFinishing && !isDestroyed) {
+                js("""if (v.dataset.preview) {
+                    delete v.dataset.preview;
+                    if (v.paused && !v.ended) v.play().catch(e=>v.dataset.playError=e.name)
+                }""")
+            }
+        }
+        voicePicker = picker
+        picker.show()
     }
 
     private fun resizeStage() {
@@ -134,7 +193,8 @@ class MainActivity : Activity() {
     private fun load(){
         val text=input.text.toString()
         val id=++generation
-        voice.reset()
+        voicePicker?.dismiss()
+        resetSession()
         showLogin(false)
         clip=null;track=null;seekCount=0
         getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
@@ -162,35 +222,49 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun resumeHeldVideo() {
+        js("""if(v.dataset.hold && v.paused && !v.seeking && !v.ended){
+            delete v.dataset.hold;v.play().catch(e=>v.dataset.playError=e.name)
+        }""")
+    }
+
     private fun js(cmd:String, callback: ((String)->Unit)?=null){
         if (login || clip == null) return
         if (!isPlayerPage(web.url)) {
+            backgroundPlayback(false)
             voice.pause()
             playback.text = "等待 B 站播放器页面，配音尚未同步"
             return
         }
         val id=generation
+        val version=commandVersion
         web.evaluateJavascript("""(()=>{const v=document.querySelector('video');if(!v)return JSON.stringify({missing:true});
             if(!v.dataset.timeline){v.dataset.timeline='1';v.volume=$volume;v.dataset.jumps='0';
+            for(const event of ['play','seeking','ended'])v.addEventListener(event,()=>delete v.dataset.hold);
             v.addEventListener('seeked',()=>v.dataset.jumps=String(+v.dataset.jumps+1))}
             $cmd;
-            return JSON.stringify({t:v.currentTime,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume})
-        })()"""){ if(id==generation && it!="null")callback?.invoke(it) }
+            return JSON.stringify({t:v.currentTime,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume})
+        })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
     }
     private val tick=object:Runnable{
         override fun run(){
-            if (foreground) js(""){ raw ->
-                if (!foreground) return@js
+            if (voicePicker == null && (foreground || serviceActive)) js(""){ raw ->
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
+                    backgroundPlayback(false)
                     playback.text = "等待视频加载，配音尚未同步"
                     voice.pause()
                     return@js
                 }
                 val time=(data.getDouble("t")*1000).toLong()
                 seekCount=data.getInt("n")
+                val ended = data.getBoolean("ended")
+                val held = data.getBoolean("held") && catchUp.holding
+                val running = !data.getBoolean("p")
                 val phase = when {
+                    held -> "等待配音"
+                    ended -> "已结束"
                     data.optString("error").isNotEmpty() -> "请点视频画面播放"
                     data.getBoolean("p") -> "暂停"
                     else -> "播放"
@@ -198,14 +272,39 @@ class MainActivity : Activity() {
                 playback.text="$phase · ${time/1000} 秒 · 跳转 $seekCount 次 · 实际音量 ${(100*data.getDouble("a")).toInt()}%"
                 track?.let {
                     val i=active(it.bounds,time)
-                    if (enabledVoice) voice.sync(it,i,time,!data.getBoolean("p"),seekCount,data.getDouble("r"))
+                    if (enabledVoice) {
+                        voice.sync(it,i,time,running || held,seekCount,data.getDouble("r"),ended)
+                        when (catchUp.update(voice.lag(),running,held)) {
+                            VideoAction.HOLD -> {
+                                commandVersion++
+                                js("if(!v.paused && !v.seeking && !v.ended){v.dataset.hold='1';v.pause()}")
+                            }
+                            VideoAction.RESUME -> {
+                                commandVersion++
+                                resumeHeldVideo()
+                            }
+                            VideoAction.NONE -> Unit
+                        }
+                    }
                     val pos=if(i<0)"间隔" else "第 ${i+1} 条"
                     caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos"
                 }
+                backgroundPlayback(!data.getBoolean("paused") || held ||
+                    (ended && enabledVoice && voice.finishing(time)))
             }
             timer.postDelayed(this,100)
         }
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_SEND) {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
+                input.setText(it)
+                load()
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         foreground=true
@@ -213,13 +312,17 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         foreground=false
-        voice.pause()
+        voicePicker?.stopPreview()
+        if (!serviceActive) voice.pause()
         super.onPause()
     }
 
     override fun onDestroy(){
+        backgroundPlayback(false)
+        generation++
+        voicePicker?.dismiss()
         voice.close()
-        generation++;timer.removeCallbacksAndMessages(null);worker.shutdownNow()
+        timer.removeCallbacksAndMessages(null);worker.shutdownNow()
         web.stopLoading();web.destroy();super.onDestroy()
     }
 }
