@@ -120,8 +120,12 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                 }
                 val tts = loaded?.getOrNull()
                 if (tts == null) {
-                    if (pack != null) store.invalidate(pack)
-                    status("本地音色包不可用，已切回系统语音，请重新下载")
+                    val reason = loaded?.exceptionOrNull()?.message
+                    if (pack == null) status("本地音色包不存在，已切回系统语音")
+                    else if (store.installedDir(pack) == null) {
+                        store.invalidate(pack)
+                        status("本地音色包文件不完整，请重新下载")
+                    } else status("本地音色包加载失败：${reason ?: "未知错误"}，已切回系统语音")
                     connect(VoiceChoice())
                     return@post
                 }
