@@ -19,6 +19,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret RELEASE_KEYSTORE_BASE64 is not set. The Interpreter APK must be signed with a fixed key so upgrades keep the Bilibili login."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/keystore"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore/release.p12"
+          echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/keystore/release.p12" >> "$GITHUB_ENV"
       - name: Test and compile Rust timeline
         working-directory: interpreter/core
         run: |
@@ -35,12 +46,16 @@ jobs:
             cp "target/$target/release/libtimeline.so" "$out/"
           done
       - name: Build debug APK
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: bash gradlew -p interpreter --no-daemon :android:testDebugUnitTest :android:assembleDebug
       - name: Verify APK
         run: |
           apk=interpreter/android/build/outputs/apk/debug/android-debug.apk
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
           unzip -l "$apk" | grep libtimeline
           cp "$apk" Interpreter-v4.apk
           sha256sum Interpreter-v4.apk

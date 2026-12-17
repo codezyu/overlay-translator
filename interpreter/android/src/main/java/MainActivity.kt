@@ -87,7 +87,6 @@ class MainActivity : Activity() {
             findViewById<Button>(id).setOnClickListener { click() }
         }
         action(R.id.load) { load() }
-        action(R.id.demo) { input.setText("https://b23.tv/NvwAroa"); load() }
         action(R.id.login) {
             resetSession()
             generation++
@@ -312,6 +311,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         foreground=false
+        CookieManager.getInstance().flush()
         voicePicker?.stopPreview()
         if (!serviceActive) voice.pause()
         super.onPause()
