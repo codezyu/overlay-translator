@@ -130,20 +130,25 @@ fun combinedInstruction(splitPrompt: String) = """
     同时标注句末。$splitPrompt
     gapMs 是该条与下一条之间的毫秒数。只标出断句位置，不合并或移动字幕内容。每个值都必须是对象。
     输出示例 {"0":{"text":"我想说","end":false},"1":{"text":"我用 ChatGPT","end":true,"punct":"。","read":{"ChatGPT":"恰特吉皮提"}}}。
-    end 为布尔值，最后一条必须为 true。句末 punct 用中文标点或空串。非句末不要补句号。
+    end 为布尔值，批次边界不是句末，最后一条没说完就填 false。第 0 条用 continues 布尔值说明是否承接 before 末尾未完的话。结合前文翻译，禁止重复前文。句末 punct 用中文标点或空串。非句末不要补句号。
     保留英文专名和缩写，同时在 read 中返回其汉字读音。没有英文时可省略 read。
 """.trimIndent()
 
 data class RenderedCue(val text: String, val spoken: String, val end: Boolean? = null, val punct: String = "",
-                       val cast: List<CastHint> = emptyList())
+                       val cast: List<CastHint> = emptyList(), val continues: Boolean? = null)
 
-fun combinedPlan(lines: List<Cue>, rendered: List<RenderedCue>): List<Cue>? {
+fun combinedPlan(lines: List<Cue>, rendered: List<RenderedCue>, allowOpen: Boolean = false): List<Cue>? {
     if (lines.isEmpty() || rendered.size != lines.size || rendered.any { it.end == null }) return null
     val ends = JSONArray()
     rendered.forEachIndexed { i,r ->
         if (r.end == true) ends.put(JSONObject().put("end",i).put("punct",r.punct))
     }
-    return runCatching { sentencePlan(lines,ends) }.getOrNull()
+    return runCatching {
+        sentencePlan(lines,ends,allowOpen).mapIndexed { i,cue ->
+            val link = rendered[i].continues
+            if (link == null) cue else cue.copy(reading=cue.reading.copy(continues=link))
+        }
+    }.getOrNull()
 }
 fun parseTranslation(lines: List<String>, raw: String, chinese: Boolean) =
     parseRendered(lines,raw,chinese).map { it.text }
@@ -167,7 +172,7 @@ fun parseRendered(lines: List<String>, raw: String, chinese: Boolean): List<Rend
                 CastHint(row.getInt(0)-1,row.getInt(1),row.optString(2).trim().take(16))
             }
         }.getOrDefault(emptyList())
-        RenderedCue(display,speech,obj?.opt("end") as? Boolean,obj?.optString("punct").orEmpty(),cast)
+        RenderedCue(display,speech,obj?.opt("end") as? Boolean,obj?.optString("punct").orEmpty(),cast,obj?.opt("continues") as? Boolean)
     }
 }
 

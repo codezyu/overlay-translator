@@ -4,11 +4,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Reading(val join: Boolean = false, val tone: String = "neutral",
-                   val speed: Double = 1.0, val pause: Int = 0)
+                   val speed: Double = 1.0, val pause: Int = 0, val openEnd: Boolean = false, val continues: Boolean? = null)
 
 fun Track.sentenceEnd(start: Int, speakers: IntArray?): Int {
     var last = start
-    while (last < lines.lastIndex && readings.getOrNull(last)?.join == true) {
+    var size = lines.getOrNull(start)?.length ?: return start
+    while (last < lines.lastIndex) {
+        val reading = readings.getOrNull(last) ?: break
+        val next = readings.getOrNull(last+1)
+        if (next?.continues == false || (!reading.join && !reading.openEnd && next?.continues != true)) break
+        if (lines[last].trimEnd().lastOrNull()?.let { it in stops } == true ||
+            bounds[2*last+2] - bounds[2*last+1] !in 0L..1200L ||
+            bounds[2*last+3] - bounds[2*start] > 8000 || size + lines[last+1].length > 45 ||
+            lines[last+1].startsWith("-") || lines[last+1].startsWith("—")) break
+        size += lines[last+1].length
         if (speakers != null) {
             val id = speakers.getOrNull(last) ?: break
             if (id < 0 || speakers.getOrNull(last+1) != id) break
@@ -23,7 +32,7 @@ private val marks = "。！？；，、："
 private val tones = setOf("neutral","question","excited","serious","gentle","emphasis")
 
 // A model supplies boundaries only. It cannot replace dialogue, timestamps or cue order.
-fun sentencePlan(lines: List<Cue>, ends: JSONArray? = null): List<Cue> {
+fun sentencePlan(lines: List<Cue>, ends: JSONArray? = null, allowOpen: Boolean = false): List<Cue> {
     val boundaries = mutableMapOf<Int,String>()
     if (ends != null) {
         var previous = -1
@@ -36,7 +45,7 @@ fun sentencePlan(lines: List<Cue>, ends: JSONArray? = null): List<Cue> {
             boundaries[i] = mark
             previous = i
         }
-        require(previous == lines.lastIndex)
+        require(allowOpen || previous == lines.lastIndex)
     }
     var first = 0
     var length = 0
@@ -49,7 +58,7 @@ fun sentencePlan(lines: List<Cue>, ends: JSONArray? = null): List<Cue> {
             (ends != null || next.start - cue.end <= 450)
         if (!join) { first = i+1; length = 0 }
         val mark = if (cue.text.last() in stops + marks) "" else boundaries[i].orEmpty()
-        cue.copy(text = cue.text + mark, spoken = cue.spoken + mark, reading = Reading(join))
+        cue.copy(text = cue.text + mark, spoken = cue.spoken + mark, reading = Reading(join,openEnd=allowOpen && next == null && i !in boundaries && cue.text.last() !in stops))
     }
 }
 

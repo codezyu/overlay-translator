@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CombinedTranslationTest {
+    @Test fun carryAcrossMinutesOnceAndRespectSpeakerAndGap() {
+        val first = combinedPlan(listOf(Cue(58900,60000,"我们可以")),listOf(RenderedCue("我们可以","我们可以",false)),true)!!
+        assertTrue(first.single().reading.openEnd)
+        val timeline = ScriptTimeline(120000)
+        timeline.publish(0,first)
+        assertEquals(0,timeline.view(59000)!!.sentenceEnd(0,null))
+        timeline.publish(1,listOf(Cue(60100,61500,"一起完成。",Reading(continues=true))))
+        val track = timeline.view(59000)!!
+        assertEquals(listOf("我们可以","一起完成。"),track.lines)
+        assertEquals(1,track.sentenceEnd(0,intArrayOf(1,1)))
+        assertEquals(0,track.sentenceEnd(0,intArrayOf(0,1)))
+        assertEquals(0,track.copy(bounds=longArrayOf(58900,60000,62000,63500)).sentenceEnd(0,null))
+        assertEquals(0,track.copy(readings=listOf(first.single().reading,Reading(continues=false))).sentenceEnd(0,null))
+    }
+
     @Test fun sameModelAndActualTranslationOnly() {
         val options = DubbingOptions(service=TextService.GO,model="one",split=AnalysisMode.GO)
         assertTrue(options.combineSplit(false))

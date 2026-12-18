@@ -66,7 +66,7 @@ private class ScriptStore(private val dir: File) {
                 return@runCatching null
             Cue(row.getLong(0),row.getLong(1),row.getString(2),
                 Reading(row.optBoolean(3,false), row.optString(4,"neutral"),
-                    row.optDouble(5,1.0),row.optInt(6,0)),row.optString(7,row.getString(2))).also {
+                    row.optDouble(5,1.0),row.optInt(6,0),row.optBoolean(8,false),row.opt(9) as? Boolean),row.optString(7,row.getString(2))).also {
                 require(it.start >= 0 && it.end > it.start && it.text.isNotBlank())
             }
         }
@@ -77,7 +77,7 @@ private class ScriptStore(private val dir: File) {
         lines.forEach {
             val r = it.reading
             rows.put(JSONArray().put(it.start).put(it.end).put(it.text)
-                .put(r.join).put(r.tone).put(r.speed).put(r.pause).put(it.spoken))
+                .put(r.join).put(r.tone).put(r.speed).put(r.pause).put(it.spoken).put(r.openEnd).put(r.continues ?: JSONObject.NULL))
         }
         val data = rows.toString()
         val bytes = JSONObject().put("hash",digestKey(data)).put("data",data).toString().toByteArray()
@@ -157,6 +157,7 @@ class DubbingPipeline(
             .takeIf { options.service == TextService.GO && (!chinese || options.polish) &&
                 prefs.getBoolean("multi_speaker_enabled",true) && it.mode != CastMode.LOCAL &&
                 it.max > 1 && it.model.ifBlank { options.model } == options.model }
+        val tails = mutableMapOf<Int,List<String>>()
         fun accept(i: Int, lines: List<Cue>, sourceLines: List<Cue>?,
                    cfg: CastConfig? = null, batchResults: List<RenderedCue> = emptyList()) {
             val turns = lines.flatMap(::dialogueTurns)
@@ -175,6 +176,7 @@ class DubbingPipeline(
                     }
                 }
             }
+            tails[i] = turns.takeLast(4).map { it.text }
             originalReady(castLines)
             done[i] = true
             finished++
@@ -269,7 +271,7 @@ class DubbingPipeline(
                     "已识别出英文，请在 AI 配音中选择翻译服务并重新打开"
                 }
                 status(if (chinese) "处理中文字幕 · 第 ${i+1} 段" else "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段")
-                val previous = (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
+                val previous = tails[i-1] ?: (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
                 val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
                 val joint = options.combineSplit(chinese)
                 val cast = castSettings()
@@ -278,7 +280,8 @@ class DubbingPipeline(
                     val key = "b$i-$batch" + suffix[i].orEmpty()
                     translations.checked(key) ?: run {
                         val offset = batch * 24
-                        val before = previous + lines.subList(maxOf(0,offset-4),offset).map { it.text }
+                        val before = previous + if (boundaries.size == offset) boundaries.takeLast(4).map { it.text }
+                            else lines.subList(maxOf(0,offset-4),offset).map { it.text }
                         val tail = offset + group.size
                         val after = lines.subList(tail,minOf(lines.size,tail+4)).map { it.text } + following
                         if (cast != null) status("批量翻译${if (joint) "、断句" else ""}与分角色 · 第 ${i+1} 段")
@@ -300,12 +303,16 @@ class DubbingPipeline(
                 val planned = sentences.checked(key(i)) ?: when (options.split) {
                     AnalysisMode.OFF -> translated
                     AnalysisMode.RULE -> sentencePlan(translated)
-                    AnalysisMode.GO -> (if (joint) combinedPlan(translated,boundaries) else null) ?: run {
+                    AnalysisMode.GO -> (if (joint) combinedPlan(translated,boundaries,i < done.lastIndex) else null) ?: run {
                         status("正在断句 · 第 ${i+1} 段")
                         val result = optionalAnalysis(options.sentenceId,
-                            """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，必须以最后一条结束。格式 {"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
+                            """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，批次末没说完不要强行断句。continues 表示首条是否接续 before 最后一句。格式 {"continues":false,"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
                             analysisInput(translated,before,following))
-                        try { sentencePlan(translated,result.getJSONArray("sentences")) }
+                        try {
+                            sentencePlan(translated,result.getJSONArray("sentences"),i < done.lastIndex).mapIndexed { n,cue ->
+                                if (n == 0) cue.copy(reading=cue.reading.copy(continues=result.opt("continues") as? Boolean)) else cue
+                            }
+                        }
                         catch (_: Exception) { valid = false; sentencePlan(translated) }
                     }
                 }.also { if (valid) sentences.save(key(i),it) }
