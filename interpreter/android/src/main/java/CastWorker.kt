@@ -115,7 +115,14 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                     runCatching { dir.mkdirs(); file.writeText(json.toString()) }
                     parsed
                 }
-                identities.learn(classified,lines)
+                identities.learn(classified,lines) { profiles ->
+                    main.post {
+                        if (generation == token && names != profiles) {
+                            names.putAll(profiles)
+                            changed()
+                        }
+                    }
+                }
             }
             main.post {
                 if (generation != token) return@post
@@ -123,7 +130,8 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                 result.onSuccess { data ->
                     done.add(key)
                     hints.putAll(data)
-                    names.putAll(CastRoster(app,current,cfg).read())
+                    for (h in data.values) if (h.id >= 0 && h.name.isNotBlank())
+                        names.putIfAbsent(h.id,h.name)
                     state = "AI 已分析 ${hints.size} 条"
                 }.onFailure {
                     failed = true

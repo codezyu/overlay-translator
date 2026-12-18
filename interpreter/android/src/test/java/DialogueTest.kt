@@ -47,8 +47,17 @@ class DialogueTest {
         assertEquals("",reopened.profile(1,null).getString("identity"))
     }
 
+    @Test fun interviewRequestWithoutQuestionMark() {
+        val text = "再给我举一个例子。健康之外积极愿景的例子。我会举其他例子。但让我先多强调一下健康，因为我觉得这是一个"
+        val turns = dialogueTurns(Cue(1572070,1584316,text))
+        assertEquals(4,turns.size)
+        assertEquals("我会举其他例子。",turns[2].text)
+        assertEquals(text,turns.joinToString("") { it.text })
+        assertFalse(text in profileExamples(listOf(text)))
+    }
+
     @Test fun leavesPlainOrUnalignedSpeechIntact() {
-        for (cue in listOf(Cue(0,5000,"一句。两句。"),Cue(0,5000,"你呢？我也是。",spoken="我也是。"),Cue(0,300,"谁？我。"))) {
+        for (cue in listOf(Cue(0,5000,"这是一句话。"),Cue(0,5000,"你呢？我也是。",spoken="我也是。"),Cue(0,300,"谁？我。"))) {
             assertEquals(listOf(cue),dialogueTurns(cue))
         }
     }

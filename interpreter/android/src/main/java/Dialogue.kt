@@ -7,9 +7,9 @@ private fun String.question() = endsWith('？') || endsWith('?')
 // aligned, and let the cast worker classify each part independently.
 fun dialogueTurns(cue: Cue): List<Cue> {
     val duration = cue.end - cue.start
-    if (duration < 800 || cue.text.none { it == '？' || it == '?' }) return listOf(cue)
+    if (duration < 800) return listOf(cue)
     val parts = cue.text.split(turnBreak)
-    if (parts.size < 2 || parts.none { it.trim().question() }) return listOf(cue)
+    if (parts.size < 2) return listOf(cue)
     val speech = cue.spoken.split(turnBreak)
     if (parts.size != speech.size || parts.indices.any { !speakable(parts[it]) || !speakable(speech[it]) ||
             parts[it].trim().question() != speech[it].trim().question() }) return listOf(cue)
@@ -34,13 +34,13 @@ fun jointCastPrompt(cfg: CastConfig, prompt: String): String {
         同批判断说话人。$prompt $IDENTITY_RULE
         人物设置 $roles
         每个编号的值必须为对象，保留 text、读音和断句字段，追加 cast 数组。每项为 [角色编号,置信度0到100,姓名或身份]，编号从1到${cfg.max}，必须选最可能的角色。
-        同一条内不同人的问答要用中文问号和句号分开。含问号时按。！？分句，每小句按顺序各一项，例如「你读书吗？我常读。」对应 "cast":[[1,96,"采访者"],[2,96,"受访者"]]。其余字幕每条一项。
+        同一条内不同人的问答要用中文问号和句号分开。无论是否有问号，均按。！？分句，每小句按顺序各一项，例如「你读书吗？我常读。」对应 "cast":[[1,96,"采访者"],[2,96,"受访者"]]。同一个人的多句话也逐句重复编号。
         结合上下文保持身份一致，区分采访和自问自答，勿机械轮换。不得添加对白。
     """.trimIndent()
 }
 
 fun jointCastFile(dir: java.io.File, scope: String, cfg: CastConfig, opts: DubbingOptions, lines: List<Cue>): java.io.File {
-    val key = digestKey("joint-v2|$scope|${opts.model}|${opts.prompt(PromptTask.CAST)}|" +
+    val key = digestKey("joint-v3|$scope|${opts.model}|${opts.prompt(PromptTask.CAST)}|" +
         castRequest(cfg,lines,emptyMap(),emptyList()))
     return java.io.File(dir,"joint-$key.json")
 }
