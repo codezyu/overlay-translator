@@ -2,7 +2,9 @@ package app.interpreter.bili
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.Context
+import android.view.View
+import android.graphics.Typeface
+import android.view.ViewGroup.LayoutParams.*
 import android.text.InputType
 import android.widget.*
 
@@ -10,7 +12,7 @@ enum class Recognition(val label: String) {
     OFF("关闭 · 只用字幕"), SENSE("本机 SenseVoice"), WHISPER("本机 Whisper Tiny"), CLOUD("阿里云 Qwen3-ASR-Flash")
 }
 enum class TextService(val label: String) {
-    OFF("关闭 · 仅中文音轨或中文字幕"), GO("OpenCode Go"), LOCAL("本机服务 · Qwen / MNN-Pocket"), CUSTOM("自定义 OpenAI 兼容服务")
+    OFF("不翻译"), GO("OpenCode Go"), LOCAL("本机模型服务"), CUSTOM("自定义接口")
 }
 
 data class DubbingOptions(
@@ -39,16 +41,28 @@ data class DubbingOptions(
 
 // Each service owns a separate key. Changing a custom destination clears its old token.
 fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit) {
-    val content = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        val p = (20 * resources.displayMetrics.density).toInt()
-        setPadding(p, p/2, p, p)
+    val page = PlayerPage(this,"字幕与配音")
+    val content = page.content
+    fun dp(n: Int) = page.dp(n)
+    var group = content
+    fun section(title: String, note: String) {
+        group = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.panel)
+            setPadding(dp(16),dp(16),dp(16),dp(14))
+        }
+        content.addView(group,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(14) })
+        group.addView(page.text(title,17f,"#F5F8FF").apply { setTypeface(null,Typeface.BOLD) })
+        group.addView(page.text(note,13f).apply { setPadding(0,dp(6),0,dp(8)) })
     }
-    fun label(value: String) = TextView(this).apply { text = value; content.addView(this) }
+    fun label(value: String) = page.text(value,13f).apply {
+        setPadding(0,dp(8),0,dp(4)); group.addView(this)
+    }
     fun select(items: List<String>, index: Int) = Spinner(this).apply {
         adapter = ArrayAdapter(this@dubbingSettings, android.R.layout.simple_spinner_dropdown_item, items)
         setSelection(index)
-        content.addView(this)
+        minimumHeight = dp(52)
+        group.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
     fun field(title: String, initial: String, secret: Boolean = false) = EditText(this).apply {
         hint = title
@@ -59,20 +73,30 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             isSaveEnabled = false
         }
         setText(initial)
-        content.addView(this)
+        group.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
-    label("快速选择 · 仍可单独调整各项，保存后生效")
-    val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; content.addView(this) }
-    label("优先中文字幕，其次外语字幕。确认无字幕时才识别音轨。")
+    val presets = page.action("选择常用方案  ▾").apply {
+        setBackgroundResource(R.drawable.button)
+        content.addView(this,MATCH_PARENT,WRAP_CONTENT)
+    }
+    section("外语字幕怎么读？","有中文字幕时直接朗读。只有外语字幕时，用这里的服务翻译成中文。")
+    val translation = group
+    section("没有字幕怎么办？","选一个语音识别方式。已有字幕的视频会自动跳过这一步。")
     val asr = select(Recognition.values().map { it.label }, old.recognition.ordinal)
-    val workspace = field("阿里云北京 Workspace ID", old.workspace)
+    val cloudInfo = label("阿里云北京工作空间 ID 和密钥")
+    val workspace = field("Workspace ID", old.workspace)
     val audioKey = field("阿里云 API Key", old.audioKey, true)
-    label("所有识别方式需 Silero 检测人声。本机识别另需对应模型。")
+    val required = label("")
+    val manage = page.action("管理全部识别模型").apply { group.addView(this) }
+    var showAll = false
     val downloads = SpeakerModelDownloads.get(this)
     val store = SpeakerModelStore(this)
     val updates = AsrModels.all.map { model ->
-        val button = Button(this)
-        content.addView(button)
+        val button = page.action("").apply {
+            setBackgroundResource(R.drawable.button)
+            textSize = 14f
+        }
+        group.addView(button,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(6) })
         button.setOnClickListener {
             when {
                 downloads.state(model).downloading -> downloads.cancel(model)
@@ -84,23 +108,58 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             }
         }
         fun refresh() {
+            val mode = Recognition.values()[asr.selectedItemPosition]
+            val relevant = when (model) {
+                AsrModels.vad -> mode != Recognition.OFF
+                AsrModels.sense -> mode == Recognition.SENSE
+                else -> mode == Recognition.WHISPER
+            }
             val s = downloads.state(model)
+            button.visibility = if (showAll || relevant || s.downloading) View.VISIBLE else View.GONE
             val action = when {
                 s.downloading -> "取消 · ${s.done * 100 / model.bytes}%"
-                store.installedDir(model) != null -> "已安装 · 删除"
+                store.installedDir(model) != null -> "已安装 · 管理"
                 else -> "下载 ${(model.bytes + 999999)/1000000} MB " + s.notice.orEmpty()
             }
             button.text = "${model.title} · $action"
         }
         ::refresh
     }
-    val refresh: () -> Unit = { updates.forEach { it() } }
+    val refresh: () -> Unit = {
+        val mode = Recognition.values()[asr.selectedItemPosition]
+        val cloud = mode == Recognition.CLOUD
+        listOf(cloudInfo,workspace,audioKey).forEach { it.visibility = if (cloud) View.VISIBLE else View.GONE }
+        val models = when(mode) {
+            Recognition.OFF -> emptyList()
+            Recognition.CLOUD -> listOf(AsrModels.vad)
+            Recognition.SENSE -> listOf(AsrModels.vad,AsrModels.sense)
+            Recognition.WHISPER -> listOf(AsrModels.vad,AsrModels.whisper)
+        }
+        val missing = models.filter { store.installedDir(it) == null }
+        required.text = when {
+            models.isEmpty() -> "无字幕时只播放原视频。"
+            missing.isNotEmpty() -> "还需下载 " + missing.joinToString("、") { it.title }
+            cloud -> "人声检测已就绪。识别时会上传人声音频。"
+            else -> "识别模型已就绪，可在手机上离线识别。"
+        }
+        manage.text = if (showAll) "收起其他模型" else "管理全部识别模型"
+        updates.forEach { it() }
+    }
+    manage.setOnClickListener { showAll = !showAll; refresh() }
+    asr.onItemSelectedListener = object: AdapterView.OnItemSelectedListener {
+        override fun onNothingSelected(parent: AdapterView<*>?) {}
+        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = refresh()
+    }
     refresh()
-    label("外语翻译 · 本机服务需自行启动在 127.0.0.1:8080")
+    group = translation
     val text = select(TextService.values().map { it.label }, old.service.ordinal)
     val profiles = old.profiles + (old.service to ServiceProfile(old.model,old.textKey))
     val fields = listOf(TextService.GO,TextService.LOCAL,TextService.CUSTOM).associateWith { service ->
-        val title = label(service.label)
+        val title = label(when (service) {
+            TextService.GO -> "填写 OpenCode Go 账号可用的模型 ID 和密钥。"
+            TextService.LOCAL -> "需在手机上自行启动兼容服务，地址为 127.0.0.1:8080。"
+            else -> "填写兼容 OpenAI 的模型名、密钥和完整请求地址。"
+        })
         val model = field("模型 ID", profiles[service]?.model.orEmpty())
         val key = field("API Key", profiles[service]?.key.orEmpty(),true)
         Triple(title,model,key)
@@ -123,48 +182,81 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         url.visibility = if (service == TextService.CUSTOM) android.view.View.VISIBLE else android.view.View.GONE
     }
     showService(old.service)
+    presets.setOnClickListener {
+        val choices = listOf(
+            Recognition.OFF to TextService.OFF,
+            Recognition.SENSE to TextService.LOCAL,
+            Recognition.SENSE to TextService.GO,
+            Recognition.CLOUD to TextService.GO
+        )
+        AlertDialog.Builder(this).setTitle("选择常用方案").setItems(arrayOf(
+            "只读中文字幕，免配置", "纯本地 · SenseVoice + 本机翻译服务",
+            "混合 · 本地识别 + OpenCode Go", "云端 · 阿里云识别 + OpenCode Go"
+        )) { _, i ->
+            val (a,t) = choices[i]
+            asr.setSelection(a.ordinal)
+            text.setSelection(t.ordinal)
+            showService(t)
+            refresh()
+        }.show()
+    }
+    val polish = CheckBox(this).apply {
+        this.text = "也为中文字幕补标点"
+        isChecked = old.polish
+        minHeight = dp(48)
+        group.addView(this)
+    }
     text.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
         override fun onNothingSelected(parent: AdapterView<*>?) {}
-        override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, index: Int, id: Long) {
+        override fun onItemSelected(parent: AdapterView<*>?, view: View?, index: Int, id: Long) {
             showService(TextService.values()[index])
+            polish.visibility = if (index == TextService.OFF.ordinal) View.GONE else View.VISIBLE
         }
     }
-    fun preset(title: String, recognition: Recognition, service: TextService) {
-        val button = Button(this).apply {
-            this.text = title
-            setOnClickListener {
-                asr.setSelection(recognition.ordinal)
-                text.setSelection(service.ordinal)
-                showService(service)
-            }
+    polish.visibility = if (old.service == TextService.OFF) View.GONE else View.VISIBLE
+    section("什么时候开始配音？","边分析边播放能更早开播。等待全片可减少中途停顿。")
+    val wait = select(listOf("边分析边播放","等待全片分析完成"),if (old.waitAll) 1 else 0)
+    group = content
+    label("启用云端后，打开视频会按需发送音频或字幕，可能计费。保存后重新打开视频生效。")
+    val dialog = page.dialog
+    content.addView(page.action("恢复默认设置").apply {
+        setTextColor(android.graphics.Color.parseColor("#B3C0D4"))
+        setOnClickListener {
+            AlertDialog.Builder(this@dubbingSettings).setMessage("清除 AI 配音配置和全部 API 密钥？已下载的模型和脚本会保留。")
+                .setNegativeButton("取消",null).setPositiveButton("清除") { _, _ -> save(DubbingOptions()); dialog.dismiss() }.show()
         }
-        presets.addView(button,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+    })
+    page.end.apply {
+        visibility = View.VISIBLE
+        this.text = "保存"
     }
-    preset("纯本地", Recognition.SENSE, TextService.LOCAL)
-    preset("混合", Recognition.SENSE, TextService.GO)
-    preset("云端优先", Recognition.CLOUD, TextService.GO)
-    val polish = CheckBox(this).apply { this.text = "同时为中文字幕补标点"; isChecked = old.polish; content.addView(this) }
-    val wait = CheckBox(this).apply { this.text = "等待全片脚本完成后再配音"; isChecked = old.waitAll; content.addView(this) }
-    label("云端默认关闭。启用后，分享或载入视频会按设置自动发送人声音频或字幕，可能计费。配置与密钥保存在本机，恢复默认会清除所有服务密钥。保存后重新载入视频生效。")
-    val dialog = AlertDialog.Builder(this).setTitle("AI 配音")
-        .setView(ScrollView(this).apply { addView(content) })
-        .setNegativeButton("取消", null)
-        .setNeutralButton("恢复默认") { _, _ ->
-            AlertDialog.Builder(this).setMessage("清除 AI 配音配置和全部 API 密钥？已下载的模型和脚本会保留。")
-                .setNegativeButton("取消",null).setPositiveButton("清除") { _, _ -> save(DubbingOptions()) }.show()
+    page.end.setOnClickListener {
+        val service = TextService.values()[text.selectedItemPosition]
+        val endpoint = url.text.toString().trim()
+        val saved = fields.mapValues { (_, controls) ->
+            ServiceProfile(controls.second.text.toString().trim(),controls.third.text.toString().trim())
         }
-        .setPositiveButton("保存") { _, _ ->
-            val service = TextService.values()[text.selectedItemPosition]
-            val endpoint = url.text.toString().trim()
-            val saved = fields.mapValues { (_, controls) ->
-                ServiceProfile(controls.second.text.toString().trim(),controls.third.text.toString().trim())
-            }
-            val active = saved[service] ?: ServiceProfile("","")
-            save(DubbingOptions(Recognition.values()[asr.selectedItemPosition], service,
-                active.model, endpoint, workspace.text.toString().trim(),
-                polish.isChecked, wait.isChecked, audioKey.text.toString().trim(), active.key, saved))
-        }.create()
+        val active = saved[service] ?: ServiceProfile("","")
+        val choice = DubbingOptions(Recognition.values()[asr.selectedItemPosition], service,
+            active.model, endpoint, workspace.text.toString().trim(),
+            service != TextService.OFF && polish.isChecked, wait.selectedItemPosition == 1,
+            audioKey.text.toString().trim(), active.key, saved)
+        fun missing(field: EditText, message: String) {
+            field.requestFocus()
+            field.error = message
+        }
+        when {
+            service != TextService.OFF && active.model.isBlank() -> missing(fields.getValue(service).second,"请填写模型 ID")
+            service in listOf(TextService.GO,TextService.CUSTOM) && active.key.isBlank() ->
+                missing(fields.getValue(service).third,"请填写 API Key")
+            service == TextService.CUSTOM && runCatching { choice.textUrl() }.isFailure -> missing(url,"请输入完整 HTTPS 地址")
+            choice.recognition == Recognition.CLOUD && !choice.workspace.matches(Regex("[a-zA-Z0-9-]{1,63}")) ->
+                missing(workspace,"请填写北京工作空间 ID")
+            choice.recognition == Recognition.CLOUD && choice.audioKey.isBlank() -> missing(audioKey,"请填写阿里云 API Key")
+            else -> { save(choice); dialog.dismiss() }
+        }
+    }
     downloads.addListener(refresh)
     dialog.setOnDismissListener { downloads.removeListener(refresh) }
-    dialog.show()
+    page.show()
 }
