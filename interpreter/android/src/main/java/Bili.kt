@@ -75,7 +75,7 @@ object Bili {
         return SubtitleInput(Track(track.optString("lan_doc"),LongArray(segments.size*2) { i ->
             (segments[i/2].getDouble(if(i%2==0)"from" else "to")*1000).toLong()
         }, segments.map { it.getString("content").trim() }),
-            chineseRank(track.getString("lan")) != null, track.optString("id_str") + ":" + track.getString("lan"))
+            chineseRank(track.getString("lan")) != null && !englishScript(segments.map { it.getString("content") }), track.optString("id_str") + ":" + track.getString("lan"))
     }
 
     const val PLAYER_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"

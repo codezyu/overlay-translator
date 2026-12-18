@@ -115,6 +115,9 @@ class DubbingPipeline(
         val translations = ScriptStore(File(base,translationKey))
         val sentences = ScriptStore(File(base,splitKey))
         val script = if (!options.analyzing) translations else ScriptStore(File(base,outputKey))
+        fun ScriptStore.checked(key: String) = read(key)?.takeUnless { cues ->
+            englishScript(cues.map { it.text })
+        }
         var degraded = false
         val done = BooleanArray(((duration + WINDOW_MS - 1) / WINDOW_MS).toInt())
         var finished = 0
@@ -132,7 +135,7 @@ class DubbingPipeline(
         try {
             for (i in done.indices) {
                 if (cancelled()) throw TaskCancelled()
-                script.read("m$i")?.let { accept(i,it) }
+                script.checked("m$i")?.let { accept(i,it) }
             }
             while (finished < done.size) {
                 if (cancelled()) throw TaskCancelled()
@@ -154,12 +157,15 @@ class DubbingPipeline(
                     raw.save("m$i",cues)
                 }
                 if (cancelled()) throw TaskCancelled()
-                status("处理字幕 · 第 ${i+1} / ${done.size} 段")
+                check(!chinese || !englishScript(lines.map { it.text }) || options.service != TextService.OFF) {
+                    "已识别出英文，请在 AI 配音中选择翻译服务并重新打开"
+                }
+                status(if (chinese) "处理中文字幕 · 第 ${i+1} 段" else "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段")
                 val previous = (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
                 val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
-                val translated = translations.read("m$i") ?: lines.chunked(24).flatMapIndexed { batch, group ->
+                val translated = translations.checked("m$i") ?: lines.chunked(24).flatMapIndexed { batch, group ->
                     val key = "b$i-$batch"
-                    translations.read(key) ?: run {
+                    translations.checked(key) ?: run {
                         val offset = batch * 24
                         val before = previous + lines.subList(maxOf(0,offset-4),offset).map { it.text }
                         val tail = offset + group.size
@@ -172,9 +178,9 @@ class DubbingPipeline(
                     accept(i,if (options.analyzing) script.save("m$i",translated) else translated)
                     continue
                 }
-                val before = translations.read("m${i-1}")?.takeLast(4)?.map { it.text } ?: previous
+                val before = translations.checked("m${i-1}")?.takeLast(4)?.map { it.text } ?: previous
                 var valid = true
-                val planned = sentences.read("m$i") ?: when (options.split) {
+                val planned = sentences.checked("m$i") ?: when (options.split) {
                     AnalysisMode.OFF -> translated
                     AnalysisMode.RULE -> sentencePlan(translated)
                     AnalysisMode.GO -> {

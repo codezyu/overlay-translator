@@ -6,6 +6,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class DubbingTest {
+    @Test fun englishOutputCannotPassAsChineseScript() {
+        assertTrue(englishScript(listOf("What are you", "doing here today?")))
+        assertTrue(englishScript(listOf("Okay, let's get started with this new project.", "嗯")))
+        assertFalse(englishScript(listOf("今天我们学习 Android Studio 和 OpenCode Go。")))
+        assertFalse(englishScript(listOf("OpenAI", "GPT-4", "123")))
+        assertFalse(englishScript(emptyList()))
+    }
+
     @Test fun seekingDoesNotMarkMissingMinutesComplete() {
         val done = BooleanArray(60) { it < 12 }
         assertEquals(40,nextMinute(done,2400000))
