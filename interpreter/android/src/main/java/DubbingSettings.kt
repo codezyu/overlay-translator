@@ -22,8 +22,10 @@ data class DubbingOptions(
     val polish: Boolean = false,
     val waitAll: Boolean = false,
     val audioKey: String = "",
-    val textKey: String = ""
+    val textKey: String = "",
+    val profiles: Map<TextService,ServiceProfile> = emptyMap()
 ) {
+    override fun toString() = "DubbingOptions($recognition, $service, <redacted>)"
     fun textUrl(): String = when (service) {
         TextService.GO -> "https://opencode.ai/inference/go/openai/v1/chat/completions"
         TextService.LOCAL -> "http://127.0.0.1:8080/v1/chat/completions"
@@ -35,7 +37,7 @@ data class DubbingOptions(
     }
 }
 
-// Secrets stay in memory for the activity lifetime. Never reuse a token across providers.
+// Each service owns a separate key. Changing a custom destination clears its old token.
 fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit) {
     val content = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -96,17 +98,44 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     refresh()
     label("外语翻译 · 本机服务需自行启动在 127.0.0.1:8080")
     val text = select(TextService.values().map { it.label }, old.service.ordinal)
-    val model = field("模型 ID（按账号可用型号填写）", old.model)
+    val profiles = old.profiles + (old.service to ServiceProfile(old.model,old.textKey))
+    val fields = listOf(TextService.GO,TextService.LOCAL,TextService.CUSTOM).associateWith { service ->
+        val title = label(service.label)
+        val model = field("模型 ID", profiles[service]?.model.orEmpty())
+        val key = field("API Key", profiles[service]?.key.orEmpty(),true)
+        Triple(title,model,key)
+    }
     val url = field("自定义 HTTPS 完整对话地址", old.endpoint)
-    val key = field("文本 API Key（切换服务需重新填写）", "", true)
+    url.addTextChangedListener(object: android.text.TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            fields.getValue(TextService.CUSTOM).third.text.clear()
+        }
+        override fun afterTextChanged(s: android.text.Editable?) {}
+    })
+    fun showService(service: TextService) {
+        for ((type, controls) in fields) {
+            val visibility = if (service == type) android.view.View.VISIBLE else android.view.View.GONE
+            controls.first.visibility = visibility
+            controls.second.visibility = visibility
+            controls.third.visibility = if (type == TextService.LOCAL) android.view.View.GONE else visibility
+        }
+        url.visibility = if (service == TextService.CUSTOM) android.view.View.VISIBLE else android.view.View.GONE
+    }
+    showService(old.service)
+    text.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+        override fun onNothingSelected(parent: AdapterView<*>?) {}
+        override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, index: Int, id: Long) {
+            showService(TextService.values()[index])
+        }
+    }
     fun preset(title: String, recognition: Recognition, service: TextService) {
         val button = Button(this).apply {
             this.text = title
             setOnClickListener {
                 asr.setSelection(recognition.ordinal)
                 text.setSelection(service.ordinal)
-                key.text.clear()
-                if (service != old.service) model.text.clear()
+                showService(service)
             }
         }
         presets.addView(button,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
@@ -116,20 +145,24 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     preset("云端优先", Recognition.CLOUD, TextService.GO)
     val polish = CheckBox(this).apply { this.text = "同时为中文字幕补标点"; isChecked = old.polish; content.addView(this) }
     val wait = CheckBox(this).apply { this.text = "等待全片脚本完成后再配音"; isChecked = old.waitAll; content.addView(this) }
-    label("云端识别会上传人声音频，云端翻译或补标点会发送字幕，可能计费。默认关闭。密钥仅本次会话有效。保存后重新载入视频生效。")
+    label("云端识别会上传人声音频，云端翻译或补标点会发送字幕，可能计费。默认关闭。配置与密钥加密保存在本机，恢复默认会清除所有服务密钥。保存后重新载入视频生效。")
     val dialog = AlertDialog.Builder(this).setTitle("AI 配音")
         .setView(ScrollView(this).apply { addView(content) })
         .setNegativeButton("取消", null)
-        .setNeutralButton("恢复默认") { _, _ -> save(DubbingOptions()) }
+        .setNeutralButton("恢复默认") { _, _ ->
+            AlertDialog.Builder(this).setMessage("清除 AI 配音配置和全部 API 密钥？已下载的模型和脚本会保留。")
+                .setNegativeButton("取消",null).setPositiveButton("清除") { _, _ -> save(DubbingOptions()) }.show()
+        }
         .setPositiveButton("保存") { _, _ ->
             val service = TextService.values()[text.selectedItemPosition]
             val endpoint = url.text.toString().trim()
-            val token = key.text.toString().trim().ifEmpty {
-                if (service == old.service && endpoint == old.endpoint) old.textKey else ""
+            val saved = fields.mapValues { (_, controls) ->
+                ServiceProfile(controls.second.text.toString().trim(),controls.third.text.toString().trim())
             }
+            val active = saved[service] ?: ServiceProfile("","")
             save(DubbingOptions(Recognition.values()[asr.selectedItemPosition], service,
-                model.text.toString().trim(), endpoint, workspace.text.toString().trim(),
-                polish.isChecked, wait.isChecked, audioKey.text.toString().trim(), token))
+                active.model, endpoint, workspace.text.toString().trim(),
+                polish.isChecked, wait.isChecked, audioKey.text.toString().trim(), active.key, saved))
         }.create()
     downloads.addListener(refresh)
     dialog.setOnDismissListener { downloads.removeListener(refresh) }

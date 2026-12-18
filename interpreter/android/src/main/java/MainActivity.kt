@@ -25,6 +25,8 @@ class MainActivity : Activity() {
     private val timer = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0
     @Volatile private var analysisPosition = 0L
+    private val settingsStore by lazy { DubbingPreferences(this) }
+    private val playerPrefs by lazy { getSharedPreferences("narration",MODE_PRIVATE) }
     private var options = DubbingOptions()
     private var currentOptions = options
     private var script: ScriptTimeline? = null
@@ -247,6 +249,10 @@ class MainActivity : Activity() {
         super.onCreate(state)
         System.loadLibrary("timeline")
         setContentView(R.layout.player)
+        options = runCatching { settingsStore.read() }.getOrElse {
+            Toast.makeText(this,"无法解密原配置，已停用云端，请重新设置",Toast.LENGTH_LONG).show()
+            DubbingOptions()
+        }
         val screen = findViewById<ScrollView>(R.id.screen)
         screen.setOnApplyWindowInsetsListener { v,i ->
             @Suppress("DEPRECATION")
@@ -278,6 +284,10 @@ class MainActivity : Activity() {
         }
         action(R.id.ai_settings) {
             dubbingSettings(options) {
+                if (runCatching { settingsStore.save(it) }.isFailure) {
+                    Toast.makeText(this,"加密保存失败，未应用新配置",Toast.LENGTH_LONG).show()
+                    return@dubbingSettings
+                }
                 options = it
                 if (script != null && currentOptions.waitAll != it.waitAll) {
                     currentOptions = currentOptions.copy(waitAll = it.waitAll)
@@ -309,7 +319,15 @@ class MainActivity : Activity() {
             settings.mediaPlaybackRequiresUserGesture=false
             settings.allowFileAccess=false
             settings.allowContentAccess=false
+            CookieManager.getInstance().setAcceptCookie(true)
             webViewClient=object: WebViewClient(){
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (login) {
+                        CookieManager.getInstance().flush()
+                        refreshLoginState()
+                    }
+                }
+
                 override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
                     val host=request.url.host.orEmpty()
                     return request.url.scheme!="https" || !(host=="bilibili.com" || host.endsWith(".bilibili.com"))
@@ -340,9 +358,14 @@ class MainActivity : Activity() {
         action(R.id.forward) { cancelHold();voice.pause();js("delete v.dataset.hold;v.currentTime=Math.min(v.duration,v.currentTime+30)") }
         val vol=findViewById<TextView>(R.id.volume_label)
         findViewById<SeekBar>(R.id.volume).apply {
+            progress = playerPrefs.getInt("original-volume",20).coerceIn(0,100)
+            volume = progress / 100.0
+            vol.text = "视频原声    $progress%"
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onStartTrackingTouch(s:SeekBar){}
-                override fun onStopTrackingTouch(s:SeekBar){}
+                override fun onStopTrackingTouch(s:SeekBar){
+                    playerPrefs.edit().putInt("original-volume",s.progress).apply()
+                }
                 override fun onProgressChanged(s:SeekBar,i:Int,user:Boolean){
                     volume=i/100.0;vol.text="视频原声    $i%";js("v.volume=$volume;v.muted=${i==0}")
                 }
@@ -375,6 +398,7 @@ class MainActivity : Activity() {
             }
         }
         findViewById<Switch>(R.id.auto_voice).setOnCheckedChangeListener { _,checked ->
+            playerPrefs.edit().putBoolean("auto-narrate",checked).apply()
             enabledVoice=checked
             multiSpeaker.setAutoVoice(checked)
             voiceState.visibility=if(checked) View.VISIBLE else View.GONE
@@ -385,8 +409,9 @@ class MainActivity : Activity() {
                 cancelHold()
             }
         }
+        findViewById<Switch>(R.id.auto_voice).isChecked = playerPrefs.getBoolean("auto-narrate",true)
         PlaybackBridge.toggle = onPlaybackToggle
-        if(input.text.isNotBlank()) load()
+        if(input.text.isNotBlank()) loadShared()
         timer.post(tick)
     }
 
@@ -668,12 +693,21 @@ class MainActivity : Activity() {
             timer.postDelayed(this,100)
         }
     }
+    private fun loadShared() {
+        if (options.recognition == Recognition.CLOUD || options.service == TextService.GO ||
+            options.service == TextService.CUSTOM) {
+            AlertDialog.Builder(this).setTitle("载入分享的视频？")
+                .setMessage("已启用云端服务，处理此视频可能上传音频或字幕并产生费用。")
+                .setNegativeButton("取消",null).setPositiveButton("载入") { _, _ -> load() }.show()
+        } else load()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
                 input.setText(it)
-                load()
+                loadShared()
             }
         }
     }
