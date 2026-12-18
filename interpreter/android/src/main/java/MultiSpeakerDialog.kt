@@ -278,7 +278,7 @@ class MultiSpeakerDialog(
             !state.canUse -> "请先到首页下载音色包。两个单人音色包也能组合配音。"
             local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
             state.lineCount == 0 -> "打开视频后自动分析说话人。"
-            else -> "字幕旁点「对了」，帮助识别同一个人。"
+            else -> "说话人分错时，点字幕旁的「错了」即可纠正。"
         }
         val sig = buildString {
             append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)

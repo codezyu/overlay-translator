@@ -15,10 +15,10 @@ class SpeakerFeedback(context: Context, clip: Clip) {
         }.getOrNull()
     }
 
-    fun toggle(t: Track, i: Int, id: Int, label: String) {
+    fun set(t: Track, i: Int, id: Int?, label: String) {
         val key = key(t,i)
         val edit = prefs.edit()
-        if (role(t,i) != null) edit.remove(key)
+        if (id == null) edit.remove(key)
         else edit.putString(key,JSONObject().put("role",id).put("text",t.lines[i])
             .put("label",label).put("at",System.currentTimeMillis()).toString())
         edit.apply()
@@ -30,5 +30,11 @@ class SpeakerFeedback(context: Context, clip: Clip) {
 
 fun shortProfile(name: String, sample: String?, confirmed: Boolean): String {
     val quote = sample?.trim()?.take(42).orEmpty()
-    return if (quote.isBlank()) name else "$name，${if (confirmed) "用户确认的发言" else "代表发言"}「$quote」"
+    return if (quote.isBlank()) name else "$name，${if (confirmed) "用户纠正的发言" else "代表发言"}「$quote」"
+}
+
+
+fun correctionChoices(current: Int, known: List<Int>, cfg: CastConfig): List<Int> {
+    val pool = (known + current + (0 until cfg.min) + cfg.names.keys).filter { it in 0 until cfg.max }.distinct()
+    return (if (pool.size < 2) (0 until cfg.max).toList() else pool).sorted().filter { it != current }
 }

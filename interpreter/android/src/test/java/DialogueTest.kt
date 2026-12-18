@@ -56,8 +56,14 @@ class DialogueTest {
         assertFalse(text in profileExamples(listOf(text)))
     }
 
+    @Test fun correctSpeakerWithoutAskingForTwoPeople() {
+        assertEquals(listOf(1),correctionChoices(0,listOf(0),CastConfig(CastMode.BOTH,2,2)))
+        assertEquals(listOf(0),correctionChoices(1,listOf(0,1),CastConfig()))
+        assertEquals(listOf(0,2),correctionChoices(1,listOf(2,0,1),CastConfig()))
+    }
+
     @Test fun conciseProfile() {
-        assertEquals("主持人，用户确认的发言「你爱读书吗？」",shortProfile("主持人","你爱读书吗？",true))
+        assertEquals("主持人，用户纠正的发言「你爱读书吗？」",shortProfile("主持人","你爱读书吗？",true))
         assertEquals("受访者",shortProfile("受访者",null,false))
     }
 

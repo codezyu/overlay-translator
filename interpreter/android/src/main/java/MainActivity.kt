@@ -246,10 +246,21 @@ class MainActivity : Activity() {
                 cornerRadius = 12f * resources.displayMetrics.density
                 setColor(if (marked) 0xFF1B423E.toInt() else 0xFF263247.toInt())
             }
-            button.text = label.take(6) + "\n" + if (marked) "✓ 已标对" else "对了"
-            button.contentDescription = if (marked) "撤销标对，$label" else "这句是$label 说的，对了"
+            button.text = label.take(6) + "\n" + if (marked) "↶ 撤销" else "错了"
+            button.contentDescription = if (marked) "撤销角色纠正，$label" else "说话人不是$label，纠正角色"
             button.setTextColor(if (marked) 0xFF6DE3C5.toInt() else 0xFFB9CBE4.toInt())
-            button.setOnClickListener { multiSpeaker.toggleMark(t,i,id) }
+            button.setOnClickListener {
+                val choices = multiSpeaker.alternatives(id)
+                when {
+                    marked -> multiSpeaker.correct(t,i,id,null)
+                    choices.size == 1 -> multiSpeaker.correct(t,i,id,choices.single())
+                    choices.isNotEmpty() -> AlertDialog.Builder(this).setTitle("这句话是谁说的？")
+                        .setItems(choices.map { "${it+1} · ${multiSpeaker.speakerLabel(it)}" }.toTypedArray()) { _,n ->
+                            multiSpeaker.correct(t,i,id,choices[n])
+                        }.setNegativeButton("取消",null).show()
+                    else -> Toast.makeText(this,"请先在多人配音中设置其他角色",Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 

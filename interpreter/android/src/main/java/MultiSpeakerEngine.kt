@@ -433,9 +433,12 @@ class MultiSpeakerEngine(context: Context) {
 
     fun marked(t: Track, i: Int) = t === track && feedback?.role(t,i)?.let { it in 0 until config.max } == true
 
-    fun toggleMark(t: Track, i: Int, expected: Int) {
+    fun alternatives(id: Int) = correctionChoices(id,ids(),config).filter { it !in merged }
+
+    fun correct(t: Track, i: Int, expected: Int, replacement: Int?) {
         if (t !== track || expected < 0 || speakerAt(i) != expected) return
-        feedback?.toggle(t,i,expected,speakerLabel(expected))
+        if (replacement != null && replacement !in 0 until config.max) return
+        feedback?.set(t,i,replacement,replacement?.let(::speakerLabel).orEmpty())
         recomputeSpeakers()
         notifyListeners()
     }
