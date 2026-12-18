@@ -11,6 +11,7 @@
         </LinearLayout>
         <LinearLayout style="@style/Line" android:layout_marginTop="14dp" android:gravity="center_vertical">
             <EditText android:id="@+id/link" android:layout_width="0dp" android:layout_weight="1" android:layout_height="50dp" android:background="@drawable/panel" android:paddingHorizontal="16dp" android:hint="粘贴 B 站链接或 BV 号" android:textColorHint="#9FACBF" android:textSize="15sp" android:singleLine="true" android:imeOptions="actionGo"/>
+            <Button android:id="@+id/history" style="@style/Action" android:layout_width="wrap_content" android:layout_weight="0" android:layout_marginStart="8dp" android:text="历史" android:textColor="#6DE3C5"/>
             <Button android:id="@+id/load" style="@style/Action.Primary" android:layout_width="76dp" android:layout_weight="0" android:layout_marginStart="10dp" android:text="载入"/>
         </LinearLayout>
         <TextView android:id="@+id/video_title" style="@style/Line" android:layout_marginTop="18dp" android:layout_marginBottom="10dp" android:textColor="#EFF4FF" android:textSize="16sp" android:maxLines="2" android:ellipsize="end" android:text="从 B 站分享视频开始"/>

@@ -2,8 +2,10 @@ package app.interpreter.bili
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.view.inputmethod.EditorInfo
+import android.text.format.DateFormat
 import android.os.*
 import android.view.*
 import android.webkit.*
@@ -35,6 +37,7 @@ class MainActivity : Activity() {
     private val catchUp = CatchUp()
     private var commandVersion = 0
     private val serviceIntent by lazy { Intent(this,PlaybackService::class.java) }
+    private val history by lazy { VideoHistory(this) }
 
     private fun backgroundPlayback(active: Boolean) {
         if (active == serviceActive) return
@@ -87,6 +90,7 @@ class MainActivity : Activity() {
             findViewById<Button>(id).setOnClickListener { click() }
         }
         action(R.id.load) { load() }
+        action(R.id.history) { showHistory() }
         action(R.id.packs) { showVoicePacks() }
         action(R.id.login) {
             resetSession()
@@ -163,6 +167,30 @@ class MainActivity : Activity() {
         timer.post(tick)
     }
 
+    private fun showHistory() {
+        val entries = history.list()
+        if (entries.isEmpty()) {
+            Toast.makeText(this, "暂无历史视频", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val format = DateFormat.getDateFormat(this)
+        val timeFormat = DateFormat.getTimeFormat(this)
+        val labels = Array<CharSequence>(entries.size) { i ->
+            val entry = entries[i]
+            val whenText = if (entry.time > 0) " · " + format.format(java.util.Date(entry.time)) + " " + timeFormat.format(java.util.Date(entry.time)) else ""
+            "${entry.title.ifBlank { entry.bvid }}$whenText\n${entry.input}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("历史视频")
+            .setItems(labels) { _, which ->
+                input.setText(entries[which].input)
+                load()
+            }
+            .setNeutralButton("清空") { _, _ -> history.clear() }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
     private fun showVoicePacks() {
         VoicePackDialog(this) { pack, sid ->
             voice.useLocal(pack, sid)
@@ -222,6 +250,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if(id!=generation)return@runOnUiThread
                 result.onFailure { titleView.text=it.message ?: "解析失败" }.onSuccess {
+                    history.record(text, it)
                     findViewById<View>(R.id.empty).visibility=View.GONE
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
                     web.loadUrl("https://player.bilibili.com/player.html?${it.params}&autoplay=0&danmaku=0")
