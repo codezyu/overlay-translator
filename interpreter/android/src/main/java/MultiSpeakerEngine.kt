@@ -252,16 +252,10 @@ class MultiSpeakerEngine(context: Context) {
         val pack = localPackId(choice.engine)?.let { VoicePackCatalog.byId(it) }
         val newId = pack?.id
         val newSpeakers = pack?.speakers ?: 1
-        val changed = newId != packId || newSpeakers != packSpeakers
         packId = newId
         packTitle = pack?.title
         packSpeakers = newSpeakers
         defaultSid = choice.name?.toIntOrNull() ?: 0
-        if (changed) {
-            cancelGeneration++
-            progress = null
-            statusText = statusForIdle()
-        }
         publishControl()
         notifyListeners()
     }

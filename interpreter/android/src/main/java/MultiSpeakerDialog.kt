@@ -291,6 +291,7 @@ class MultiSpeakerDialog(
             }
             val voiceText = row.voice?.label() ?: "默认音色"
             val title = label("说话人 ${row.id+1} · ${row.lineCount} 句 · $mode\n$voiceText", 14f, "#EFF4FF", top = 8)
+            val buttons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             val raw = actionButton("原声试听")
             val tts = actionButton("配音试听")
             val pick = actionButton("选模型与音色")
@@ -302,8 +303,8 @@ class MultiSpeakerDialog(
             pick.alpha = if (state.canUse) 1f else 0.4f
             buttons.addView(raw, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             buttons.addView(tts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            buttons.addView(pick, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             box.addView(title)
+            box.addView(pick, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             box.addView(buttons)
             speakersBox.addView(box)
             raw.setOnClickListener { auditionOriginal(row.id) }

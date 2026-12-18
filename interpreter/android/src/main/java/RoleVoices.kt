@@ -12,7 +12,7 @@ data class RoleVoice(val packId: String, val sid: Int) {
         val pack = VoicePackCatalog.byId(packId) ?: return "音色包不可用"
         val name = pack.voices.find { it.sid == sid }?.name
         return when {
-            name != null -> "${pack.title.substringBefore(" · ")} · $name"
+            name != null -> "${pack.title} · $name"
             pack.speakers > 1 -> "${pack.title.substringAfter(" · ")} · 音色 ${sid+1}"
             else -> pack.title
         }
