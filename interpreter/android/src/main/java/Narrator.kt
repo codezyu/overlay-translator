@@ -43,11 +43,12 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     )
     private val app = context.applicationContext
     private var speech: ChineseSpeech? = null
-    private var local: SherpaTts? = null
+    private val process = SpeechProcess(app)
+    private var local: SpeechProcess.Model? = null
     private var localPack: VoicePack? = null
     // Only the synthesis thread touches the spare model. Keep the default engine
     // warm and close the spare before loading a different pack.
-    private var spare: SherpaTts? = null
+    private var spare: SpeechProcess.Model? = null
     private var spareId: String? = null
     private fun releaseSpare() {
         spare?.close()
@@ -55,11 +56,10 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         spareId = null
     }
 
-    private fun alternate(pack: VoicePack): SherpaTts {
+    private fun alternate(pack: VoicePack): SpeechProcess.Model {
         if (spareId != pack.id) {
             releaseSpare()
-            val dir = VoicePackStore(app).installedDir(pack) ?: error("音色包不可用")
-            spare = SherpaTts(pack,dir)
+            spare = process.Model(pack.id)
             spareId = pack.id
         }
         return requireNotNull(spare)
@@ -178,11 +178,11 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             val pack = VoicePackCatalog.byId(packId)
             val store = VoicePackStore(app)
             val loaded = pack?.let { p ->
-                store.installedDir(p)?.let { dir -> runCatching { SherpaTts(p, dir) } }
+                store.installedDir(p)?.let { runCatching { process.Model(p.id) } }
             }
             main.post {
                 if (closed || token != localToken) {
-                    loaded?.getOrNull()?.let { stale -> if (closed) stale.close() else localWork.execute { stale.close() } }
+                    loaded?.getOrNull()?.let { stale -> if (!closed) localWork.execute { stale.close() } }
                     return@post
                 }
                 val tts = loaded?.getOrNull()
@@ -197,13 +197,13 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                     return@post
                 }
                 if (pack == null) {
-                    tts.close()
+                    localWork.execute { tts.close() }
                     status("本地音色包不存在，已切回系统语音")
                     connect(VoiceChoice())
                     return@post
                 }
                 if (pack.voices.isNotEmpty() && tts.speakers != pack.voices.size) {
-                    tts.close()
+                    localWork.execute { tts.close() }
                     status("本地音色包版本不匹配：期望 ${pack.voices.size} 个音色，实际 ${tts.speakers} 个，已切回系统语音")
                     connect(VoiceChoice())
                     return@post
@@ -264,7 +264,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         } else {
             job.file.delete()
             failedVoice[job.index] = job.voice
-            status("第 ${job.index + 1} 条合成失败，请检查中文语音")
+            status("第 ${job.index + 1} 条无法合成，跳过本句继续配音")
         }
     }
 
@@ -340,6 +340,10 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                 finishJob(job,false)
             return
         }
+        if (!speakable(line)) {
+            finishJob(job,false)
+            return
+        }
         val primary = local.takeIf { pack.id == localPack?.id }
         val identity = "sherpa-1.13.8|${pack.id}|${pack.files}|${target.sid}|$line"
         localWork.execute {
@@ -404,7 +408,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         now = ms
         rate = speed
         while (q.next in failedVoice) {
-            q.prepare(q.next,Reading())
+            q.prepare(ends[q.next] ?: q.next,Reading())
             q.advance()
         }
         ends.keys.removeAll { it < q.next }
@@ -453,6 +457,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             local = null
             localWork.execute { old.close() }
         }
+        localWork.execute { process.close() }
         localWork.shutdown()
     }
 }

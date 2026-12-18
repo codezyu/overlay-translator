@@ -87,3 +87,5 @@ fun analysisInput(lines: List<Cue>, before: List<String>, after: List<String>): 
 
 fun parseObject(raw: String): JSONObject =
     JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+
+fun speakable(text: String): Boolean = text.codePoints().anyMatch { Character.isLetterOrDigit(it) }

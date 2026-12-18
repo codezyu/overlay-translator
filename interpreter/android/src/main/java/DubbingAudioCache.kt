@@ -24,7 +24,7 @@ class DubbingAudioCache(cacheDir: File, private val limit: Long = 192L * 1024 * 
             }
         }
         if (!synthesize()) return false
-        if (!valid(target)) return true
+        if (!valid(target)) return false
         runCatching {
             dir.mkdirs()
             val temp = File.createTempFile("tts-", ".part", dir)

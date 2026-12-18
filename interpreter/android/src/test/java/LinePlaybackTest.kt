@@ -66,6 +66,29 @@ class LinePlaybackTest {
         val current: FakePlayer get() = players.last()
     }
 
+    @Test fun playerCreationFailureAfterFirstSentenceAdvancesOnce() {
+        val q = SpeechQueue(longArrayOf(0,500,500,900,900,1200,1200,1600),0,0)
+        var calls = 0
+        var current: FakePlayer? = null
+        val ends = mutableListOf<Pair<Int,Boolean>>()
+        val playback = LinePlayback({ callback ->
+            if (++calls == 2) error("media resources exhausted")
+            FakePlayer(callback).also { current = it }
+        },{ i,failed -> ends.add(i to failed); q.advance() })
+        q.prepare(0,Reading())
+        playback.sync(0,"a",true,true,0,1.0,q)
+        current!!.prepared()
+        current!!.complete()
+        q.prepare(2,Reading())
+        playback.sync(1,"b",true,true,500,1.0,q)
+        assertEquals(3,q.next)
+        q.prepare(3,Reading())
+        playback.sync(3,"c",true,true,1200,1.0,q)
+        current!!.prepared()
+        current!!.complete()
+        assertEquals(listOf(0 to false,1 to true,3 to false),ends)
+    }
+
     @Test fun mergedLineAppliesPauseOnceAndKeepsSpeedOnResume() {
         val f = Fixture()
         val q = SpeechQueue(longArrayOf(0,400,400,1000,1000,1800),0,0)

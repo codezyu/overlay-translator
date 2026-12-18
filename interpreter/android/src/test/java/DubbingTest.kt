@@ -56,6 +56,20 @@ class DubbingTest {
         assertEquals(32767,wav.getShort(48).toInt())
     }
 
+    @Test fun rejectEmptySpeechAndBrokenGeneratedAudio() {
+        assertFalse(speakable(" ……！？—🎵 "))
+        assertTrue(speakable("第 2 句。"))
+        assertTrue(speakable("ABC"))
+        val dir = java.nio.file.Files.createTempDirectory("bad-audio").toFile()
+        try {
+            val target = dir.resolve("voice-1.wav")
+            assertFalse(DubbingAudioCache(dir).render("baker",target) {
+                target.writeBytes(ByteArray(100))
+                true
+            })
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun cachedAudioSurvivesQueueCleanupAndRejectsCorruption() {
         val dir = java.nio.file.Files.createTempDirectory("dubbing").toFile()
         try {

@@ -113,7 +113,10 @@ class LinePlayback(
     }
 
     private fun bind(index: Int, path: String) {
-        val p = createPlayer(this)
+        val p = try { createPlayer(this) } catch (_: Exception) {
+            onEnd(index,true)
+            return
+        }
         player = p
         line = index
         speed = 0f
