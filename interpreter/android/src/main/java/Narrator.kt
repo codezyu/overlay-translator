@@ -36,6 +36,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private val app = context.applicationContext
     private var speech: ChineseSpeech? = null
     private var local: SherpaTts? = null
+    private var localPack: VoicePack? = null
     private var localSid = 0
     private var localToken = 0
 
@@ -84,6 +85,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         reset()
         localToken++
         engineReady = false
+        localPack = null
         local?.let { old ->
             local = null
             localWork.execute { old.close() }
@@ -94,15 +96,44 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         initialize(choice)
     }
 
+    private fun normalizeLocalSid(pack: VoicePack, sid: Int?): Int {
+        if (pack.voices.isNotEmpty()) {
+            val requested = sid ?: return pack.defaultSid()
+            return if (pack.voices.any { it.sid == requested }) requested else pack.defaultSid()
+        }
+        return (sid ?: 0).coerceIn(0, maxOf(0, pack.speakers - 1))
+    }
+
+    private fun localStatusLabel(pack: VoicePack, sid: Int): String =
+        pack.voiceLabel(sid) ?: if (pack.speakers > 1) "说话人 ${sid + 1}" else "默认中文"
+
     fun useLocal(pack: VoicePack, sid: Int) {
         if (closed) return
-        val choice = VoiceChoice(localEngine(pack.id), sid.toString())
-        connectLocal(choice, pack.id)
+        val target = normalizeLocalSid(pack, sid)
+        val currentPack = localPack
+        if (local != null && currentPack?.id == pack.id && engineReady) {
+            // 同一个音色包内换人：不重载模型，只清掉尚未播放的旧音色文件，让后续句子按新 sid 合成。
+            if (target != localSid) {
+                localSid = target
+                pending?.file?.delete()
+                pending = null
+                val keep = playback.line
+                ready.keys.filter { it != keep }.forEach { ready.remove(it)?.delete() }
+                failed.clear()
+            }
+            val choice = VoiceChoice(localEngine(pack.id), target.toString())
+            app.saveVoice(choice)
+            onChoice(choice)
+            status("本地音色已就绪 · ${localStatusLabel(pack, target)}")
+            return
+        }
+        connectLocal(VoiceChoice(localEngine(pack.id), target.toString()), pack.id)
     }
 
     private fun connectLocal(requested: VoiceChoice, packId: String) {
         reset()
         engineReady = false
+        localPack = null
         speech?.close()
         speech = null
         local?.let { old ->
@@ -110,7 +141,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             localWork.execute { old.close() }
         }
         val token = ++localToken
-        val sid = requested.name?.toIntOrNull() ?: 0
+        val rawSid = requested.name?.toIntOrNull()
         status("正在加载本地音色…")
         localWork.execute {
             val pack = VoicePackCatalog.byId(packId)
@@ -134,13 +165,27 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                     connect(VoiceChoice())
                     return@post
                 }
+                if (pack == null) {
+                    tts.close()
+                    status("本地音色包不存在，已切回系统语音")
+                    connect(VoiceChoice())
+                    return@post
+                }
+                if (pack.voices.isNotEmpty() && tts.speakers != pack.voices.size) {
+                    tts.close()
+                    status("本地音色包版本不匹配：期望 ${pack.voices.size} 个音色，实际 ${tts.speakers} 个，已切回系统语音")
+                    connect(VoiceChoice())
+                    return@post
+                }
                 local = tts
-                localSid = sid.coerceIn(0, maxOf(0, tts.speakers - 1))
+                localPack = pack
+                localSid = normalizeLocalSid(pack, rawSid)
                 engineReady = true
                 val choice = VoiceChoice(localEngine(packId), localSid.toString())
                 app.saveVoice(choice)
                 onChoice(choice)
-                status(if (tts.speakers > 1) "本地音色已就绪 · 说话人 ${localSid + 1}" else "本地音色已就绪")
+                status(if (pack.voices.isNotEmpty() || pack.speakers > 1)
+                    "本地音色已就绪 · ${localStatusLabel(pack, localSid)}" else "本地音色已就绪")
             }
         }
     }
@@ -263,6 +308,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         reset()
         speech?.close()
         speech = null
+        localPack = null
         local?.let { old ->
             local = null
             localWork.execute { old.close() }

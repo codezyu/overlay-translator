@@ -11,7 +11,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-enum class VoicePackKind { MATCHA, VITS }
+enum class VoicePackKind { MATCHA, VITS, KOKORO }
 
 data class VoicePackFile(val name: String, val url: String, val bytes: Long, val archive: Boolean)
 
@@ -24,9 +24,22 @@ data class VoicePack(
     val license: String,
     val files: List<VoicePackFile>,
     val required: List<String>,
+    val voices: List<PackVoice> = emptyList(),
 ) {
     val bytes: Long get() = files.sumOf { it.bytes }
 }
+
+// Kokoro 等带音色目录的包：按目录校验/显示真实 sid；没有目录的旧包沿用说话人序号。
+fun VoicePack.defaultSid(): Int = voices.find { it.sid == 58 }?.sid ?: voices.minOfOrNull { it.sid } ?: 0
+
+fun VoicePack.voiceLabel(sid: Int): String? =
+    voices.find { it.sid == sid }?.let { "${it.groupTitle} · ${it.name}（sid ${sid}）" }
+
+fun VoicePack.voiceGroups(): List<Pair<String, List<PackVoice>>> = listOf(
+    "中文男声" to voices.filter { it.groupTitle == "中文男声" },
+    "中文女声" to voices.filter { it.groupTitle == "中文女声" },
+    "英文女声" to voices.filter { it.groupTitle == "英文女声" },
+).filter { it.second.isNotEmpty() }.map { it.first to it.second.sortedBy { v -> v.sid } }
 
 // 模型和 vocoder 来自 sherpa-onnx 的官方发布资产；只在用户点下载时才取。
 object VoicePackCatalog {
@@ -68,6 +81,46 @@ object VoicePackCatalog {
                 ),
             ),
             required = listOf("model.onnx", "lexicon.txt", "tokens.txt"),
+        ),
+        VoicePack(
+            id = "kokoro-v1_1",
+            title = "Kokoro v1.1 · 中文男女声（未量化）",
+            summary = "103 个音色：中文男声 45、中文女声 55、英文女声 3；未量化音质基准版，包体大",
+            kind = VoicePackKind.KOKORO,
+            speakers = 103,
+            license = "开源模型，许可见 sherpa-onnx 发布页",
+            files = listOf(
+                VoicePackFile(
+                    "kokoro-multi-lang-v1_1.tar.bz2",
+                    "$RELEASES/tts-models/kokoro-multi-lang-v1_1.tar.bz2",
+                    364855331L, true,
+                ),
+            ),
+            required = listOf(
+                "model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-gb-en.txt",
+                "lexicon-zh.txt", "espeak-ng-data/phonindex",
+            ),
+            voices = KokoroV1_1.voices,
+        ),
+        VoicePack(
+            id = "kokoro-v1_1-int8",
+            title = "Kokoro v1.1 · 中文男女声（INT8）",
+            summary = "同样 103 个音色；INT8 量化版体积小、速度快，音质与速度需真机试听",
+            kind = VoicePackKind.KOKORO,
+            speakers = 103,
+            license = "开源模型，许可见 sherpa-onnx 发布页",
+            files = listOf(
+                VoicePackFile(
+                    "kokoro-int8-multi-lang-v1_1.tar.bz2",
+                    "$RELEASES/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
+                    147052523L, true,
+                ),
+            ),
+            required = listOf(
+                "model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-gb-en.txt",
+                "lexicon-zh.txt", "espeak-ng-data/phonindex",
+            ),
+            voices = KokoroV1_1.voices,
         ),
     )
 

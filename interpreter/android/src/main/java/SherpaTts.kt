@@ -2,6 +2,7 @@ package app.interpreter.bili
 
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsMatchaModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
@@ -14,7 +15,10 @@ class SherpaTts(pack: VoicePack, dir: File) {
     val speakers: Int
 
     init {
-        val rules = listOf("phone.fst", "date.fst", "number.fst", "new_heteronym.fst")
+        val rules = listOf(
+            "phone.fst", "date.fst", "number.fst", "new_heteronym.fst",
+            "phone-zh.fst", "date-zh.fst", "number-zh.fst",
+        )
             .map { File(dir, it) }
             .filter { it.isFile }
             .joinToString(",") { it.absolutePath }
@@ -36,6 +40,26 @@ class SherpaTts(pack: VoicePack, dir: File) {
                 ),
                 numThreads = 2,
             )
+            VoicePackKind.KOKORO -> {
+                val modelFile = listOf("model.int8.onnx", "model.onnx")
+                    .map { File(dir, it) }
+                    .firstOrNull { it.isFile }
+                    ?: File(dir, "model.onnx")
+                val lexicons = listOf("lexicon-us-en.txt", "lexicon-gb-en.txt", "lexicon-zh.txt")
+                    .map { File(dir, it) }
+                    .filter { it.isFile }
+                    .joinToString(",") { it.absolutePath }
+                OfflineTtsModelConfig(
+                    kokoro = OfflineTtsKokoroModelConfig(
+                        model = modelFile.absolutePath,
+                        voices = File(dir, "voices.bin").absolutePath,
+                        tokens = File(dir, "tokens.txt").absolutePath,
+                        dataDir = File(dir, "espeak-ng-data").absolutePath,
+                        lexicon = lexicons,
+                    ),
+                    numThreads = 2,
+                )
+            }
         }
         val config = OfflineTtsConfig(
             model = model,

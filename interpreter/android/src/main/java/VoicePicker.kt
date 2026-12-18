@@ -91,7 +91,12 @@ class VoicePicker(
         voiceButton.setOnClickListener {
             val pack = localPack
             if (pack != null) {
-                if (localTts == null || pack.speakers <= 1) return@setOnClickListener
+                if (localTts == null) return@setOnClickListener
+                if (pack.voices.isNotEmpty()) {
+                    chooseCatalogVoice(pack)
+                    return@setOnClickListener
+                }
+                if (pack.speakers <= 1) return@setOnClickListener
                 val labels = List(pack.speakers) { "说话人 ${it + 1}" }
                 choose("选择说话人", labels, localSid) { i ->
                     stopPreview()
@@ -195,7 +200,12 @@ class VoicePicker(
             worker.execute { old.close() }
         }
         localPack = pack
-        val sid = (newChoice.name?.toIntOrNull() ?: 0).coerceIn(0, maxOf(0, pack.speakers - 1))
+        val sid = if (pack.voices.isNotEmpty()) {
+            val requested = newChoice.name?.toIntOrNull()
+            pack.voices.find { it.sid == requested }?.sid ?: pack.defaultSid()
+        } else {
+            (newChoice.name?.toIntOrNull() ?: 0).coerceIn(0, maxOf(0, pack.speakers - 1))
+        }
         localSid = sid
         choice = VoiceChoice(localEngine(pack.id), sid.toString())
         engineButton.text = pack.title
@@ -218,10 +228,36 @@ class VoicePicker(
                     hint.text = "音色包加载失败：${loaded?.exceptionOrNull()?.message ?: "文件缺失，请重新下载"}"
                     return@post
                 }
+                if (pack.voices.isNotEmpty() && tts.speakers != pack.voices.size) {
+                    tts.close()
+                    voiceButton.text = "音色包版本不匹配"
+                    hint.text = "期望 ${pack.voices.size} 个音色，实际 ${tts.speakers} 个；请重新下载该音色包"
+                    return@post
+                }
                 localTts = tts
-                voiceButton.isEnabled = pack.speakers > 1
+                voiceButton.isEnabled = pack.voices.isNotEmpty() || pack.speakers > 1
                 save.isEnabled = true
                 preview.isEnabled = true
+                showSelection()
+            }
+        }
+    }
+
+    private fun chooseCatalogVoice(pack: VoicePack) {
+        val groups = pack.voiceGroups()
+        if (groups.isEmpty()) return
+        val currentGroup = groups.indexOfFirst { group -> group.second.any { it.sid == localSid } }
+            .coerceAtLeast(0)
+        choose("选择音色分组", groups.map { "${it.first}（${it.second.size}）" }, currentGroup) { gi ->
+            val voices = groups[gi].second
+            val labels = voices.map { it.label }
+            val current = voices.indexOfFirst { it.sid == localSid }
+                .let { if (it >= 0) it else voices.indexOfFirst { it.sid == pack.defaultSid() } }
+                .coerceAtLeast(0)
+            choose(groups[gi].first, labels, current) { vi ->
+                stopPreview()
+                localSid = voices[vi].sid
+                choice = VoiceChoice(localEngine(pack.id), localSid.toString())
                 showSelection()
             }
         }
@@ -231,7 +267,8 @@ class VoicePicker(
         val pack = localPack
         if (pack != null) {
             if (localTts == null) return
-            voiceButton.text = if (pack.speakers > 1) "说话人 ${localSid + 1}（共 ${pack.speakers} 人）" else "中文女声"
+            voiceButton.text = pack.voiceLabel(localSid)
+                ?: if (pack.speakers > 1) "说话人 ${localSid + 1}（共 ${pack.speakers} 人）" else "中文女声"
             hint.text = "${pack.summary}\n${pack.license}"
             return
         }

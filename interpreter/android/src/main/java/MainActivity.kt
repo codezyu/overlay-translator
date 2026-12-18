@@ -285,7 +285,9 @@ class MainActivity : Activity() {
                 val pack = VoicePackCatalog.byId(packId)
                 val sid = choice.name?.toIntOrNull() ?: 0
                 val title = pack?.title ?: packId
-                if ((pack?.speakers ?: 1) > 1) "$title · 说话人 ${sid + 1}" else title
+                val detail = pack?.voiceLabel(sid)
+                    ?: if ((pack?.speakers ?: 1) > 1) "说话人 ${sid + 1}" else null
+                if (detail != null) "$title · $detail" else title
             } else choice.name ?: "默认中文"
             voiceButton.text = "音色与试听  ·  $label"
         }) { voiceState.text = it }

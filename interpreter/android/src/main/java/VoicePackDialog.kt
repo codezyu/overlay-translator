@@ -53,8 +53,9 @@ class VoicePackDialog(
                 setTextColor(Color.parseColor("#EFF4FF"))
                 setPadding(0, dp(16), 0, 0)
             }
+            val unit = if (pack.voices.isNotEmpty()) "${pack.voices.size} 个音色" else "${pack.speakers} 个说话人"
             val description = TextView(activity).apply {
-                text = "${pack.summary}\n${formatBytes(pack.bytes)} · ${pack.speakers} 个说话人 · ${pack.license}"
+                text = "${pack.summary}\n${formatBytes(pack.bytes)} · $unit · ${pack.license}"
                 textSize = 13f
                 setTextColor(Color.parseColor("#B3C0D4"))
                 setLineSpacing(dp(2).toFloat(), 1f)
@@ -110,7 +111,11 @@ class VoicePackDialog(
                     row.action.isEnabled = true
                 }
                 installed -> {
-                    row.action.text = if (pack.speakers > 1) "选择说话人" else "使用"
+                    row.action.text = when {
+                        pack.voices.isNotEmpty() -> "选择音色"
+                        pack.speakers > 1 -> "选择说话人"
+                        else -> "使用"
+                    }
                     row.action.isEnabled = true
                 }
                 else -> {
@@ -139,6 +144,10 @@ class VoicePackDialog(
     }
 
     private fun pickSpeaker(pack: VoicePack) {
+        if (pack.voices.isNotEmpty()) {
+            chooseCatalogVoice(pack)
+            return
+        }
         val count = maxOf(1, pack.speakers)
         if (count == 1) {
             apply(pack, 0)
@@ -148,6 +157,34 @@ class VoicePackDialog(
         AlertDialog.Builder(activity)
             .setTitle("选择说话人")
             .setItems(labels) { _, which -> apply(pack, which) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun chooseCatalogVoice(pack: VoicePack) {
+        val groups = pack.voiceGroups()
+        if (groups.isEmpty()) {
+            apply(pack, pack.defaultSid())
+            return
+        }
+        val defaultSid = pack.defaultSid()
+        val defaultGroup = groups.indexOfFirst { g -> g.second.any { it.sid == defaultSid } }.coerceAtLeast(0)
+        AlertDialog.Builder(activity)
+            .setTitle("选择音色分组")
+            .setSingleChoiceItems(groups.map { "${it.first}（${it.second.size}）" }.toTypedArray(), defaultGroup) { d, gi ->
+                d.dismiss()
+                val voices = groups[gi].second
+                val labels = Array<CharSequence>(voices.size) { voices[it].label }
+                val current = voices.indexOfFirst { it.sid == defaultSid }.coerceAtLeast(0)
+                AlertDialog.Builder(activity)
+                    .setTitle(groups[gi].first)
+                    .setSingleChoiceItems(labels, current) { d2, vi ->
+                        d2.dismiss()
+                        apply(pack, voices[vi].sid)
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
             .setNegativeButton("取消", null)
             .show()
     }
