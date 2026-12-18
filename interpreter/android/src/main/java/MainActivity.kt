@@ -112,6 +112,7 @@ class MainActivity : Activity() {
         }
         action(R.id.back_to_player) {
             CookieManager.getInstance().flush()
+            refreshLoginState()
             if (input.text.isNotBlank()) load() else {
                 showLogin(false)
                 web.loadUrl("about:blank")
@@ -323,6 +324,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        refreshLoginState()
+    }
+
+    private fun refreshLoginState() {
+        val cookie = CookieManager.getInstance().getCookie("https://www.bilibili.com")
+        val logged = cookie?.split(';')?.any {
+            val item = it.trim()
+            item.startsWith("SESSDATA=") && item.substringAfter('=').isNotBlank()
+        } == true
+        findViewById<Button>(R.id.login).text = if (logged) "已登录 B 站" else "登录 B 站"
     }
 
     override fun onPause() {
