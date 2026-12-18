@@ -431,10 +431,15 @@ class MainActivity : Activity() {
                     document.addEventListener('webkitvisibilitychange',stop,true)}catch(e){}
             }
             const v=document.querySelector('video');if(!v)return JSON.stringify({missing:true});
-            if(!v.dataset.timeline){v.dataset.timeline='1';v.volume=$volume;v.dataset.jumps='0';
-            v.addEventListener('play',()=>{delete v.dataset.hold;delete v.dataset.playError});
+            v.dataset.targetVolume=String($volume);
+            if(Math.abs(v.volume-$volume)>0.001||v.muted!==($volume<=0)){v.volume=$volume;v.muted=($volume<=0)}
+            if(!v.dataset.timeline){v.dataset.timeline='1';v.dataset.jumps='0';
+            const syncVol=()=>{const t=+v.dataset.targetVolume;
+                if(!isNaN(t)&&(Math.abs(v.volume-t)>0.001||v.muted!==(t<=0))){v.volume=t;v.muted=(t<=0)}};
+            v.addEventListener('play',()=>{delete v.dataset.hold;delete v.dataset.playError;syncVol()});
+            v.addEventListener('volumechange',syncVol);
             for(const event of ['seeking','ended'])v.addEventListener(event,()=>delete v.dataset.hold);
-            v.addEventListener('seeked',()=>v.dataset.jumps=String(+v.dataset.jumps+1))}
+            v.addEventListener('seeked',()=>{v.dataset.jumps=String(+v.dataset.jumps+1);syncVol()})}
             $cmd;
             return JSON.stringify({t:v.currentTime,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume})
         })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
