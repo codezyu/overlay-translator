@@ -206,7 +206,7 @@ class MainActivity : Activity() {
             return
         }
         val plan = multiSpeaker.plan()
-        voice.setSpeakerPlan(t, plan.speakerIds, plan.sids)
+        voice.setSpeakerPlan(t, plan.speakerIds, plan.voices)
     }
 
     private fun clearSubtitles() {

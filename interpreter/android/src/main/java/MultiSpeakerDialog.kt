@@ -250,19 +250,16 @@ class MultiSpeakerDialog(
         if (enableSwitch.isChecked != state.enabled) enableSwitch.isChecked = state.enabled
         settingSwitch = false
         packHint.text = when {
-            !state.canUse && state.packId == null ->
-                "当前使用系统语音或默认音色，多人配音需要本地多说话人音色包。请在「音色与试听」里切换「多说话人 · VITS AISHELL-3」。"
-            !state.canUse ->
-                "当前音色包「${state.packTitle ?: state.packId ?: "当前音色"}」只有 1 位说话人，无法区分角色。请切换「多说话人 · VITS AISHELL-3」。"
+            !state.canUse -> "请先到首页下载音色包。两个单人音色包也能组合配音。"
             !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
-            state.lineCount == 0 -> "载入带中文字幕的视频后自动分析说话人。"
-            else -> "同一人跨句沿用同一音色；已开始的句子不会被换音色打断，改动只影响后续句子和回放。"
+            state.lineCount == 0 -> "打开视频后自动分析说话人。"
+            else -> "每个角色可独立选模型与音色。手动选择按视频分 P 保存，重新识别后恢复。未识别的句子使用默认音色。"
         }
         val sig = buildString {
             append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
             for (row in state.speakers) {
-                append('|').append(row.id).append(',').append(row.lineCount).append(',').append(row.sid)
-                append(',').append(row.manual).append(',').append(row.manualSid).append(',').append(row.hasSample)
+                append('|').append(row.id).append(',').append(row.lineCount).append(',').append(row.voice)
+                append(',').append(row.manual).append(',').append(',').append(row.hasSample)
             }
         }
         if (sig != lastSpeakerSig) {
@@ -287,20 +284,20 @@ class MultiSpeakerDialog(
         }
         for (row in state.speakers) {
             val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            val voiceText = when {
-                row.sid == null -> "默认音色"
-                row.manual -> "音色 ${row.sid + 1}（手动）"
-                else -> "音色 ${row.sid + 1}（自动）"
+            val mode = when {
+                row.manual == null -> "自动"
+                row.manual != row.voice -> "原音色包不可用，暂用自动分配"
+                else -> "手动"
             }
-            val title = label("说话人 ${row.id + 1} · 已配音 ${row.lineCount} 句 · $voiceText", 14f, "#EFF4FF", top = 8)
-            val buttons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val voiceText = row.voice?.label() ?: "默认音色"
+            val title = label("说话人 ${row.id+1} · ${row.lineCount} 句 · $mode\n$voiceText", 14f, "#EFF4FF", top = 8)
             val raw = actionButton("原声试听")
             val tts = actionButton("配音试听")
-            val pick = actionButton("选择音色")
+            val pick = actionButton("选模型与音色")
             raw.isEnabled = row.hasSample
             raw.alpha = if (row.hasSample) 1f else 0.4f
-            tts.isEnabled = state.canUse
-            tts.alpha = if (state.canUse) 1f else 0.4f
+            tts.isEnabled = row.voice != null
+            tts.alpha = if (row.voice != null) 1f else 0.4f
             pick.isEnabled = state.canUse
             pick.alpha = if (state.canUse) 1f else 0.4f
             buttons.addView(raw, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -316,22 +313,47 @@ class MultiSpeakerDialog(
     }
 
     private fun pickVoice(row: SpeakerRow) {
-        val state = latest ?: return
-        val pack = state.packId?.let { VoicePackCatalog.byId(it) } ?: return
-        if (pack.speakers <= 1) return
-        val count = pack.speakers
-        val labels = Array<CharSequence>(count + 1) { i ->
-            if (i == 0) "恢复自动分配" else "音色 ${i}（说话人 $i）"
+        val packs = engine.availablePacks()
+        val titles = listOf("恢复自动分配") + packs.map {
+            it.displayTitle + if (it.speakers == 1) " · 单人" else " · ${it.speakers} 个音色"
         }
-        val checked = row.manualSid?.takeIf { it in 0 until count }?.plus(1) ?: 0
-        AlertDialog.Builder(activity)
-            .setTitle("说话人 ${row.id + 1} 的音色")
-            .setSingleChoiceItems(labels, checked) { d, which ->
-                engine.assignVoice(row.id, if (which == 0) null else which - 1)
-                d.dismiss()
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        fun choose(pack: VoicePack, sid: Int) {
+            if (closed) return
+            stopPreview()
+            engine.assignVoice(row.id,RoleVoice(pack.id,sid))
+        }
+        fun chooseSid(pack: VoicePack, voices: List<PackVoice>) {
+            val labels = if (voices.isEmpty()) List(pack.speakers) { "音色 ${it+1}" }
+                else voices.map { it.label }
+            val current = row.voice?.takeIf { it.packId == pack.id }?.sid
+            val selected = if (voices.isEmpty()) current ?: -1 else voices.indexOfFirst { it.sid == current }
+            AlertDialog.Builder(activity).setTitle("说话人 ${row.id+1} · 选择音色")
+                .setSingleChoiceItems(labels.toTypedArray(),selected) { d,i ->
+                    choose(pack,voices.getOrNull(i)?.sid ?: i)
+                    d.dismiss()
+                }.setNegativeButton("取消",null).show()
+        }
+        val selected = if (row.manual == null) 0 else
+            packs.indexOfFirst { it.id == row.manual.packId }.let { if (it < 0) -1 else it+1 }
+        AlertDialog.Builder(activity).setTitle("说话人 ${row.id+1} · 选择模型")
+            .setSingleChoiceItems(titles.toTypedArray(),selected) { dialog,which ->
+                dialog.dismiss()
+                if (closed) return@setSingleChoiceItems
+                if (which == 0) {
+                    stopPreview()
+                    engine.assignVoice(row.id,null)
+                    return@setSingleChoiceItems
+                }
+                val pack = packs[which-1]
+                val groups = pack.voiceGroups()
+                when {
+                    pack.speakers == 1 -> choose(pack,pack.defaultSid())
+                    groups.isEmpty() -> chooseSid(pack,emptyList())
+                    else -> AlertDialog.Builder(activity).setTitle(pack.title)
+                        .setItems(groups.map { it.first }.toTypedArray()) { _, n -> chooseSid(pack,groups[n].second) }
+                        .setNegativeButton("取消",null).show()
+                }
+            }.setNegativeButton("取消",null).show()
     }
 
     private fun auditionOriginal(speakerId: Int) {
@@ -367,15 +389,11 @@ class MultiSpeakerDialog(
     }
 
     private fun auditionTts(row: SpeakerRow) {
-        val state = latest ?: return
-        val pack = state.packId?.let { VoicePackCatalog.byId(it) } ?: return
-        if (pack.speakers <= 1) {
-            Toast.makeText(activity, "请先切换多说话人本地音色包", Toast.LENGTH_SHORT).show()
-            return
-        }
+        val selected = row.voice ?: return
+        val pack = VoicePackCatalog.byId(selected.packId) ?: return
         stopPreview()
         val token = previewToken
-        val sid = (row.sid ?: state.defaultSid).coerceIn(0, maxOf(0, pack.speakers - 1))
+        val sid = selected.sid
         val line = engine.lineTextForSpeaker(row.id)?.let { if (it.length > 60) it.take(60) else it } ?: previewText
         auditionHint.text = "正在加载音色并合成试听…"
         worker.execute {
@@ -411,7 +429,7 @@ class MultiSpeakerDialog(
                     out?.delete()
                     auditionHint.text = "配音试听失败：无法生成音频"
                 } else {
-                    playFile(wav, "正在播放配音试听（音色 ${sid + 1}）…")
+                    playFile(wav, "正在试听 · ${selected.label()}…")
                 }
             }
         }

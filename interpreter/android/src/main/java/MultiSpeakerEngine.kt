@@ -9,9 +9,8 @@ import java.io.File
 data class SpeakerRow(
     val id: Int,
     val lineCount: Int,
-    val sid: Int?,
-    val manual: Boolean,
-    val manualSid: Int?,
+    val voice: RoleVoice?,
+    val manual: RoleVoice?,
     val hasSample: Boolean,
 )
 
@@ -29,7 +28,7 @@ data class MultiSpeakerState(
     val lineCount: Int,
 )
 
-data class SpeakerPlanSnapshot(val speakerIds: IntArray?, val sids: Map<Int, Int>)
+data class SpeakerPlanSnapshot(val speakerIds: IntArray?, val voices: Map<Int, RoleVoice>)
 
 private const val KEY_MULTI_SPEAKER_ENABLED = "multi_speaker_enabled"
 
@@ -54,8 +53,7 @@ class MultiSpeakerEngine(context: Context) {
         val clip: Clip?,
         val cookie: String?,
         val track: Track?,
-        val packId: String?,
-        val packSpeakers: Int,
+        val hasPacks: Boolean,
         val jumpGen: Int,
         val positionMs: Long,
         val durationMs: Long,
@@ -70,7 +68,7 @@ class MultiSpeakerEngine(context: Context) {
 
     private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>)
 
-    @Volatile private var control = Control(0, false, false, null, null, null, null, 1, 0, 0L, 0L, false, 0)
+    @Volatile private var control = Control(0, false, false, null, null, null, false, 0, 0L, 0L, false, 0)
     @Volatile private var cancelGeneration = 0
     @Volatile private var closed = false
 
@@ -90,7 +88,21 @@ class MultiSpeakerEngine(context: Context) {
     private val analyzed = mutableListOf<LongArray>()
     private var speakerIds: IntArray? = null
     private var atEnd = false
-    private var assignments = VoiceAssignments()
+    private var roles = RoleMemory()
+    private val voiceStore = VoicePackStore(app)
+    private val downloads = VoicePackDownloads.get(app)
+    private var installed = emptyList<VoicePack>()
+    private val packsChanged: () -> Unit = {
+        if (!closed && !downloads.isBusy()) {
+            installed = VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
+            statusText = statusForIdle()
+            publishControl()
+            notifyListeners()
+        }
+    }
+    private fun roleKey(clip: Clip) = "roles-v1-${clip.id}-${clip.cid}"
+    private fun effectiveVoices(ids: List<Int>) = allocateRoles(ids, installed,
+        packId?.let { RoleVoice(it,defaultSid) },roles.manual())
     private val samples = HashMap<Int, FloatArray>()
     private var statusText = "等待载入视频"
     private var progress: Int? = null
@@ -112,6 +124,7 @@ class MultiSpeakerEngine(context: Context) {
     private val worker = Thread(Runnable { workerLoop() }, "multi-speaker-analysis").apply { isDaemon = true }
 
     init {
+        downloads.addListener(packsChanged)
         worker.start()
     }
 
@@ -131,10 +144,10 @@ class MultiSpeakerEngine(context: Context) {
     }
 
     private fun planActive(): Boolean =
-        enabled && autoVoice && track != null && speakerIds != null && packId != null && packSpeakers > 1
+        enabled && autoVoice && track != null && speakerIds != null && installed.isNotEmpty()
 
     private fun analysisActive(): Boolean =
-        enabled && autoVoice && track != null && clip != null && packId != null && packSpeakers > 1
+        enabled && autoVoice && track != null && clip != null && installed.isNotEmpty()
 
     private fun isModelsInstalled(): Boolean = store.paths() != null
 
@@ -142,28 +155,24 @@ class MultiSpeakerEngine(context: Context) {
         track == null -> "等待载入视频"
         !enabled -> "多人配音已关闭"
         !autoVoice -> "中文配音已关闭"
-        packId == null -> "请选择多说话人本地音色包（VITS AISHELL-3）"
-        packSpeakers <= 1 -> "当前音色包只有 1 位说话人，请切换 VITS AISHELL-3"
+        installed.isEmpty() -> "请先下载至少一个本地音色包"
         !isModelsInstalled() -> "多人配音需要下载识别模型"
         else -> "等待播放"
     }
 
     private fun buildState(): MultiSpeakerState {
-        val pack = packId?.let { VoicePackCatalog.byId(it) }
-        val canUse = pack != null && pack.speakers > 1
+        val canUse = installed.isNotEmpty()
         val ids = speakerIds
         val profiles = registry.profiles()
-        val effective = if (canUse && pack != null && speakerIds != null) {
-            assignments.sids(pack.id, profiles.map { it.id }, pack.speakers)
-        } else emptyMap()
+        val effective = effectiveVoices(profiles.map { it.id })
+        val manual = roles.manual()
         val rows = profiles.map { p ->
             val sample = samples[p.id]
             SpeakerRow(
                 id = p.id,
                 lineCount = ids?.count { it == p.id } ?: 0,
-                sid = effective[p.id],
-                manual = pack != null && assignments.isManual(pack.id, p.id),
-                manualSid = pack?.let { assignments.manualSid(it.id, p.id) },
+                voice = effective[p.id],
+                manual = manual[p.id],
                 hasSample = sample != null && sample.isNotEmpty(),
             )
         }
@@ -192,7 +201,7 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
-        assignments = VoiceAssignments()
+        roles = RoleMemory.decode(prefs.getString(roleKey(clip),"[]") ?: "[]")
         speakerIds = IntArray(track.lines.size) { -1 }
         atEnd = false
         jumpGen = 0
@@ -223,7 +232,7 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
-        assignments = VoiceAssignments()
+        roles = RoleMemory()
         speakerIds = null
         atEnd = false
         jumpGen = 0
@@ -238,7 +247,7 @@ class MultiSpeakerEngine(context: Context) {
         notifyListeners()
     }
 
-    // 当前选中的音色：只有本地多说话人音色包才参与多人配音，系统 TTS 和单音色包沿用原逻辑。
+    // 全局音色只决定自动分配的首选项及未识别语句的回退。
     fun setVoice(choice: VoiceChoice) {
         val pack = localPackId(choice.engine)?.let { VoicePackCatalog.byId(it) }
         val newId = pack?.id
@@ -342,21 +351,20 @@ class MultiSpeakerEngine(context: Context) {
         notifyListeners()
     }
 
-    fun assignVoice(speakerId: Int, sid: Int?) {
-        val id = packId ?: return
-        val pack = VoicePackCatalog.byId(id) ?: return
-        if (sid != null && sid !in 0 until pack.speakers) return
-        assignments.chooseManual(id, speakerId, sid)
+    fun availablePacks(): List<VoicePack> = installed
+
+    fun assignVoice(speakerId: Int, voice: RoleVoice?) {
+        val current = clip ?: return
+        if (registry.profiles().none { it.id == speakerId }) return
+        if (voice != null && installed.none(voice::validFor)) return
+        roles.choose(speakerId,voice,turns)
+        prefs.edit().putString(roleKey(current),roles.encode()).apply()
         notifyListeners()
     }
 
     fun plan(): SpeakerPlanSnapshot {
-        if (!planActive()) return SpeakerPlanSnapshot(null, emptyMap())
-        val ids = speakerIds ?: return SpeakerPlanSnapshot(null, emptyMap())
-        val id = packId ?: return SpeakerPlanSnapshot(null, emptyMap())
-        val pack = VoicePackCatalog.byId(id) ?: return SpeakerPlanSnapshot(null, emptyMap())
-        val sids = assignments.sids(pack.id, registry.profiles().map { it.id }, pack.speakers)
-        return SpeakerPlanSnapshot(ids.copyOf(), sids)
+        if (!planActive() || registry.speakerCount == 0) return SpeakerPlanSnapshot(null,emptyMap())
+        return SpeakerPlanSnapshot(speakerIds?.copyOf(),effectiveVoices(registry.profiles().map { it.id }))
     }
 
     fun speakerAt(line: Int): Int {
@@ -382,6 +390,7 @@ class MultiSpeakerEngine(context: Context) {
     fun close() {
         if (closed) return
         closed = true
+        downloads.removeListener(packsChanged)
         cancelGeneration++
         synchronized(lock) { runCatching { lock.notifyAll() } }
         listeners.clear()
@@ -390,7 +399,7 @@ class MultiSpeakerEngine(context: Context) {
     private fun publishControl() {
         val c = Control(
             sessionId, enabled, autoVoice, clip, cookie, track,
-            packId, packSpeakers, jumpGen, positionMs, durationMs, atEnd, retryToken,
+            installed.isNotEmpty(), jumpGen, positionMs, durationMs, atEnd, retryToken,
         )
         synchronized(lock) {
             control = c
@@ -443,7 +452,7 @@ class MultiSpeakerEngine(context: Context) {
                 val workerClip = c.clip
                 val workerTrack = c.track
                 if (!c.enabled || !c.autoVoice || workerTrack == null || workerClip == null ||
-                    c.packId == null || c.packSpeakers <= 1
+                    !c.hasPacks
                 ) {
                     waitBriefly(250)
                     continue
@@ -574,6 +583,7 @@ class MultiSpeakerEngine(context: Context) {
                 }
             }
         }
+        roles.restore(turns)
         addRange(analyzed, window.retainedStartMs, window.retainedEndMs)
         recomputeSpeakers()
         val count = registry.speakerCount

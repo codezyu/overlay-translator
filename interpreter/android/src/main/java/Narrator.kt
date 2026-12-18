@@ -17,15 +17,15 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private val audioCache = DubbingAudioCache(cache)
     private val ready = mutableMapOf<Int, File>()
     private val ends = mutableMapOf<Int,Int>()
-    private val readySid = mutableMapOf<Int, Int>()
-    private val failedSid = mutableMapOf<Int, Int>()
+    private val readyVoice = mutableMapOf<Int, RoleVoice>()
+    private val failedVoice = mutableMapOf<Int, RoleVoice>()
     private var pending: Job? = null
     private var jobSeq = 0
-    private data class Job(val index: Int, val file: File, val sid: Int, val seq: Int)
-    // 多人配音方案：字幕行 -> 全局说话人编号，说话人 -> 当前音色包的 sid。planTrack 与当前 Track 不同时不生效。
+    private data class Job(val index: Int, val file: File, val voice: RoleVoice, val seq: Int)
+    // 多人配音方案：字幕行 -> 全局说话人编号，说话人 -> 独立的音色包和 sid。planTrack 与当前 Track 不同时不生效。
     private var planTrack: Track? = null
     private var lineSpeakers: IntArray? = null
-    private var speakerSids: Map<Int, Int> = emptyMap()
+    private var speakerVoices: Map<Int, RoleVoice> = emptyMap()
     private var engineReady = false
     private var closed = false
     private var track: Track? = null
@@ -45,6 +45,25 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private var speech: ChineseSpeech? = null
     private var local: SherpaTts? = null
     private var localPack: VoicePack? = null
+    // Only the synthesis thread touches the spare model. Keep the default engine
+    // warm and close the spare before loading a different pack.
+    private var spare: SherpaTts? = null
+    private var spareId: String? = null
+    private fun releaseSpare() {
+        spare?.close()
+        spare = null
+        spareId = null
+    }
+
+    private fun alternate(pack: VoicePack): SherpaTts {
+        if (spareId != pack.id) {
+            releaseSpare()
+            val dir = VoicePackStore(app).installedDir(pack) ?: error("音色包不可用")
+            spare = SherpaTts(pack,dir)
+            spareId = pack.id
+        }
+        return requireNotNull(spare)
+    }
     private var localSid = 0
     private var localToken = 0
 
@@ -128,9 +147,9 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                 val keep = playback.line
                 ready.keys.filter { it != keep }.forEach {
                     ready.remove(it)?.delete()
-                    readySid.remove(it)
+                    readyVoice.remove(it)
                 }
-                failedSid.clear()
+                failedVoice.clear()
             }
             val choice = VoiceChoice(localEngine(pack.id), target.toString())
             app.saveVoice(choice)
@@ -155,6 +174,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val rawSid = requested.name?.toIntOrNull()
         status("正在加载本地音色…")
         localWork.execute {
+            releaseSpare()
             val pack = VoicePackCatalog.byId(packId)
             val store = VoicePackStore(app)
             val loaded = pack?.let { p ->
@@ -162,7 +182,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             }
             main.post {
                 if (closed || token != localToken) {
-                    loaded?.getOrNull()?.let { stale -> localWork.execute { stale.close() } }
+                    loaded?.getOrNull()?.let { stale -> if (closed) stale.close() else localWork.execute { stale.close() } }
                     return@post
                 }
                 val tts = loaded?.getOrNull()
@@ -234,16 +254,16 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             return
         }
         pending = null
-        val current = if (track != null) resolvedSid(job.index) else job.sid
-        if (ok && job.file.length() > 0 && current == job.sid) {
+        val current = if (track != null) resolvedVoice(job.index) else job.voice
+        if (ok && job.file.length() > 0 && current == job.voice) {
             if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
             ready[job.index] = job.file
-            readySid[job.index] = job.sid
-        } else if (ok && current != job.sid) {
+            readyVoice[job.index] = job.voice
+        } else if (current != job.voice) {
             job.file.delete()
         } else {
             job.file.delete()
-            failedSid[job.index] = job.sid
+            failedVoice[job.index] = job.voice
             status("第 ${job.index + 1} 条合成失败，请检查中文语音")
         }
     }
@@ -251,14 +271,15 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
     fun reset() {
         playback.clear()
+        localWork.execute { releaseSpare() }
         if (engineReady) speech?.engine?.stop()
         pending?.file?.delete()
         pending = null
         ready.values.forEach { it.delete() }
         ready.clear()
         ends.clear()
-        readySid.clear()
-        failedSid.clear()
+        readyVoice.clear()
+        failedVoice.clear()
         queue = null
         track = null
         jumps = -1
@@ -266,10 +287,10 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     // 字幕行归属或说话人音色变化时调用（主线程）。只失效尚未开始播放的行中音色已变的预合成文件/失败标记，
     // 正在朗读的行保持原音色；之后由 prepareAhead 按播放顺序重新合成。
-    fun setSpeakerPlan(track: Track?, lines: IntArray?, sids: Map<Int, Int>) {
+    fun setSpeakerPlan(track: Track?, lines: IntArray?, voices: Map<Int, RoleVoice>) {
         planTrack = track
         lineSpeakers = lines?.copyOf()
-        speakerSids = sids
+        speakerVoices = voices
         reconcile()
     }
 
@@ -279,46 +300,70 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val q = queue ?: return
         val indices = HashSet<Int>()
         indices.addAll(ready.keys)
-        indices.addAll(readySid.keys)
-        indices.addAll(failedSid.keys)
+        indices.addAll(readyVoice.keys)
+        indices.addAll(failedVoice.keys)
         pending?.let { indices.add(it.index) }
         for (i in indices) {
             if (i < q.next || i == playback.line) continue
-            val want = resolvedSid(i)
+            val want = resolvedVoice(i)
             val changed = ends[i] != currentTrack.sentenceEnd(i,lineSpeakers)
-            val rSid = readySid[i]
+            val rSid = readyVoice[i]
             if (rSid != null && (rSid != want || changed)) {
                 ready.remove(i)?.delete()
-                readySid.remove(i)
+                readyVoice.remove(i)
             }
             val job = pending
-            if (job != null && job.index == i && (job.sid != want || changed)) {
+            if (job != null && job.index == i && (job.voice != want || changed)) {
                 pending = null
                 job.file.delete()
             }
-            val fSid = failedSid[i]
-            if (fSid != null && fSid != want) failedSid.remove(i)
+            val fSid = failedVoice[i]
+            if (fSid != null && fSid != want) failedVoice.remove(i)
         }
     }
 
-    private fun resolvedSid(index: Int): Int {
-        val localTts = local ?: return 0
-        val maxSid = maxOf(0, localTts.speakers - 1)
-        if (localTts.speakers > 1 && planTrack === track) {
-            val lines = lineSpeakers
-            if (lines != null && index in lines.indices) {
-                val speaker = lines[index]
-                if (speaker >= 0) speakerSids[speaker]?.let { return it.coerceIn(0, maxSid) }
+    private fun defaultVoice() = RoleVoice(localPack?.id.orEmpty(), if (local == null) 0 else localSid)
+
+    private fun resolvedVoice(index: Int): RoleVoice {
+        if (planTrack === track) {
+            val speaker = lineSpeakers?.getOrNull(index)
+            if (speaker != null && speaker >= 0) speakerVoices[speaker]?.let { return it }
+        }
+        return defaultVoice()
+    }
+
+    private fun synthesize(job: Job, line: String, target: RoleVoice) {
+        val pack = VoicePackCatalog.byId(target.packId)
+        if (pack == null) {
+            val system = speech
+            if (system == null || system.engine.synthesizeToFile(line,android.os.Bundle(),job.file,job.file.name) != TextToSpeech.SUCCESS)
+                finishJob(job,false)
+            return
+        }
+        val primary = local.takeIf { pack.id == localPack?.id }
+        val identity = "sherpa-1.13.8|${pack.id}|${pack.files}|${target.sid}|$line"
+        localWork.execute {
+            val ok = runCatching {
+                audioCache.render(identity,job.file) {
+                    val tts = primary ?: alternate(pack)
+                    target.validFor(pack) && target.sid in 0 until maxOf(1,tts.speakers) &&
+                        tts.synthesize(line,target.sid,job.file)
+                }
+            }.getOrDefault(false)
+            main.post {
+                if (!ok && !closed && pending === job && target != defaultVoice()) {
+                    status("角色音色不可用，本句使用默认音色")
+                    synthesize(job,line,defaultVoice())
+                } else finishJob(job,ok)
             }
         }
-        return localSid.coerceIn(0, maxSid)
     }
 
     private fun prepareAhead(t: Track, cursor: Int) {
         if (pending != null) return
         var candidate = cursor
         var steps = 0
-        while (candidate in ready || candidate in failedSid) {
+        while (candidate in ready || candidate in failedVoice) {
             if (++steps >= 4) return
             candidate = (ends[candidate] ?: candidate) + 1
         }
@@ -329,30 +374,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val file = try {
             File.createTempFile("voice-", ".wav",cache)
         } catch (_:java.io.IOException) {
-            failedSid[i] = resolvedSid(i)
+            failedVoice[i] = resolvedVoice(i)
             status("无法写入配音缓存，请检查可用空间")
             return
         }
-        val sid = resolvedSid(i)
-        val job = Job(i, file, sid, ++jobSeq)
+        val job = Job(i,file,resolvedVoice(i),++jobSeq)
         pending = job
         if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
-        val line = t.lines.subList(i,end+1).joinToString("")
-        val localTts = local
-        if (localTts != null) {
-            val pack = localPack
-            val identity = "sherpa-1.13.8|${pack?.id}|${pack?.files}|$sid|$line"
-            localWork.execute {
-                val ok = runCatching {
-                    audioCache.render(identity,file) { localTts.synthesize(line, sid, file) }
-                }.getOrDefault(false)
-                main.post { finishJob(job, ok) }
-            }
-            return
-        }
-        val system = speech
-        if (system == null || system.engine.synthesizeToFile(line,android.os.Bundle(),file,file.name) != TextToSpeech.SUCCESS)
-            finishJob(job,false)
+        synthesize(job,t.lines.subList(i,end+1).joinToString(""),job.voice)
     }
 
     // Only the immutable suffix changed. Keep the active MediaPlayer and pending synthesis.
@@ -364,7 +393,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     fun sync(t: Track, index: Int, ms: Long, running: Boolean, seeks: Int,
              speed: Double, ended: Boolean) {
-        if (!engineReady || closed) return
+        if (closed || (!engineReady && speakerVoices.isEmpty())) return
         if (track !== t || seeks != jumps) {
             reset()
             track = t
@@ -374,14 +403,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val q = queue ?: return
         now = ms
         rate = speed
-        while (q.next in failedSid) {
+        while (q.next in failedVoice) {
             q.prepare(q.next,Reading())
             q.advance()
         }
         ends.keys.removeAll { it < q.next }
         ready.keys.filter { it < q.next }.forEach {
             ready.remove(it)?.delete()
-            readySid.remove(it)
+            readyVoice.remove(it)
         }
         prepareAhead(t, q.next)
         if (q.next in t.lines.indices) {
