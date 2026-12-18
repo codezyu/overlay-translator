@@ -3,6 +3,11 @@ package app.interpreter.bili
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
@@ -87,16 +92,18 @@ class MultiSpeakerDialog(
     private val speakersBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val auditionHint = label("", 13f, "#B3C0D4", top = 6)
 
-    private val content = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(8), dp(20), dp(10))
+    private val page = PlayerPage(activity,"多人配音")
+    private val content = page.content
+    private val dialog = page.dialog
+    private fun rounded(color: String, radius: Int = 12) = GradientDrawable().apply {
+        setColor(Color.parseColor(color))
+        cornerRadius = dp(radius).toFloat()
     }
-
-    private val dialog = AlertDialog.Builder(activity)
-        .setTitle("多人配音")
-        .setView(ScrollView(activity).apply { addView(content) })
-        .setNegativeButton("关闭", null)
-        .create()
+    private fun panel() = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16),dp(14),dp(16),dp(14))
+        setBackgroundResource(R.drawable.panel)
+    }
 
     private val stateListener: (MultiSpeakerState) -> Unit = { state -> render(state) }
 
@@ -131,7 +138,7 @@ class MultiSpeakerDialog(
         lastModelsSig = modelsSignature()
         downloads.addListener(downloadListener)
         engine.addListener(stateListener)
-        dialog.show()
+        page.show()
     }
 
     fun dismiss() {
@@ -150,20 +157,29 @@ class MultiSpeakerDialog(
         statusRow.addView(statusView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         statusRow.addView(retryButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         retryButton.setOnClickListener { engine.retry() }
-        content.addView(statusRow)
+        val controls = panel()
+        content.addView(controls)
+        statusView.textSize = 12f
+        statusView.setTextColor(Color.parseColor("#9FACBF"))
         enableSwitch.setOnCheckedChangeListener { _, checked ->
             if (!settingSwitch) engine.setEnabled(checked)
         }
-        content.addView(enableSwitch)
+        controls.addView(enableSwitch)
         settings.setOnClickListener { activity.castPage(engine) }
-        content.addView(settings)
+        settings.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        settings.setPadding(0,0,0,0)
+        controls.addView(settings,MATCH_PARENT,WRAP_CONTENT)
+        controls.addView(statusRow)
+        speakersTitle.setTypeface(null,Typeface.BOLD)
+        speakersTitle.textSize = 17f
+        speakersTitle.setPadding(0,dp(20),0,dp(4))
+        content.addView(speakersTitle)
         content.addView(packHint)
+        content.addView(speakersBox)
+        content.addView(auditionHint)
         content.addView(modelsTitle)
         content.addView(modelsBox)
         content.addView(modelsAction)
-        content.addView(speakersTitle)
-        content.addView(speakersBox)
-        content.addView(auditionHint)
         buildModelRows()
         modelsAction.setOnClickListener {
             val missing = SpeakerModelCatalog.models.filter { store.installedDir(it) == null }
@@ -255,12 +271,14 @@ class MultiSpeakerDialog(
         val cfg = engine.config
         settings.text = "人数与角色 · ${cfg.summary} · ${cfg.mode.title}  ›"
         val local = cfg.mode != CastMode.GO && cfg.max > 1
-        listOf(modelsTitle,modelsBox,modelsAction).forEach { it.visibility = if (local) View.VISIBLE else View.GONE }
+        listOf(modelsTitle,modelsBox).forEach { it.visibility = if (local) View.VISIBLE else View.GONE }
+        modelsAction.visibility = if (local && !state.modelsInstalled) View.VISIBLE else View.GONE
+        speakersTitle.text = "配音角色  ${state.speakers.size}"
         packHint.text = when {
             !state.canUse -> "请先到首页下载音色包。两个单人音色包也能组合配音。"
             local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
             state.lineCount == 0 -> "打开视频后自动分析说话人。"
-            else -> "每个角色可独立选模型与音色。手动选择按视频分 P 保存，重新识别后恢复。未识别的句子使用默认音色。"
+            else -> "字幕旁点「对了」，帮助识别同一个人。"
         }
         val sig = buildString {
             append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
@@ -290,40 +308,55 @@ class MultiSpeakerDialog(
             return
         }
         for (row in state.speakers) {
-            val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            val mode = when {
-                row.manual == null -> "自动"
-                row.manual != row.voice -> "原音色包不可用，暂用自动分配"
-                else -> "手动"
+            val box = panel()
+            val top = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+            val tint = listOf("#76E4C9","#A8BFFF","#FFCA96","#E0B5FD")[row.id % 4]
+            top.addView(label((row.id+1).toString().padStart(2,'0'),15f,tint).apply {
+                gravity = Gravity.CENTER
+                background = rounded("#293648")
+                setTypeface(null,Typeface.BOLD)
+            },dp(42),dp(42))
+            val info = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12),0,0,0)
             }
-            val voiceText = row.voice?.label() ?: "默认音色"
-            val title = label("${row.label} · ${row.lineCount} 句 · $mode\n$voiceText" + if (row.warning.isEmpty()) "" else "\n${row.warning}", 14f, "#EFF4FF", top = 8)
-            val buttons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            val raw = actionButton("原声试听")
-            val tts = actionButton("配音试听")
-            val pick = actionButton("选模型与音色")
+            info.addView(label(engine.speakerLabel(row.id),17f,"#F3F6FC").apply { setTypeface(null,Typeface.BOLD) })
+            val mode = if (row.manual == row.voice && row.manual != null) "手动选音" else "自动选音"
+            info.addView(label(listOfNotNull("${row.lineCount} 句",engine.config.type(row.id)?.title,mode).joinToString(" · "),12f,"#A7B6CD",4))
+            top.addView(info,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+            val others = state.speakers.filter { it.id != row.id }
+            if (others.isNotEmpty() && engine.config.types.isEmpty()) {
+                top.addView(actionButton("•••","#ACBDD6").apply {
+                    contentDescription = "合并角色"
+                    setOnClickListener {
+                        AlertDialog.Builder(activity).setTitle("本次播放 · 将${engine.speakerLabel(row.id)}合并到")
+                            .setItems(others.map { it.label }.toTypedArray()) { _,i -> engine.merge(row.id,others[i].id) }
+                            .setNegativeButton("取消",null).show()
+                    }
+                },dp(48),dp(44))
+            }
+            box.addView(top)
+            val pick = actionButton((row.voice?.label() ?: "默认音色") + "   ›").apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                background = rounded("#111B29")
+                setPadding(dp(12),dp(10),dp(12),dp(10))
+                isEnabled = state.canUse
+                contentDescription = "选择模型与音色，$text"
+            }
+            box.addView(pick,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(12) })
+            if (row.warning.isNotEmpty() || row.manual != null && row.manual != row.voice)
+                box.addView(label(row.warning.ifEmpty { "原音色不可用，暂用自动分配" },12f,"#FFCA96",6))
+            val buttons = LinearLayout(activity)
+            val raw = actionButton("试听原声").apply { background = rounded("#293648") }
+            val tts = actionButton("试听配音",tint).apply { background = rounded("#293648") }
             raw.isEnabled = row.hasSample
             raw.alpha = if (row.hasSample) 1f else 0.4f
             tts.isEnabled = row.voice != null
             tts.alpha = if (row.voice != null) 1f else 0.4f
-            pick.isEnabled = state.canUse
-            pick.alpha = if (state.canUse) 1f else 0.4f
-            buttons.addView(raw, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            buttons.addView(tts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            box.addView(title)
-            box.addView(pick, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            box.addView(buttons)
-            val others = state.speakers.filter { it.id != row.id }
-            if (others.isNotEmpty() && engine.config.types.isEmpty()) {
-                box.addView(actionButton("合并到其他角色 · 本次播放").apply {
-                    setOnClickListener {
-                        AlertDialog.Builder(activity).setTitle("将${row.label}合并到")
-                            .setItems(others.map { it.label }.toTypedArray()) { _,i -> engine.merge(row.id,others[i].id) }
-                            .setNegativeButton("取消",null).show()
-                    }
-                })
-            }
-            speakersBox.addView(box)
+            buttons.addView(raw, LinearLayout.LayoutParams(0,dp(44),1f))
+            buttons.addView(tts, LinearLayout.LayoutParams(0,dp(44),1f).apply { leftMargin = dp(10) })
+            box.addView(buttons,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(10) })
+            speakersBox.addView(box,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(12) })
             raw.setOnClickListener { auditionOriginal(row.id) }
             tts.setOnClickListener { auditionTts(row) }
             pick.setOnClickListener { pickVoice(row) }

@@ -89,6 +89,7 @@ class MultiSpeakerEngine(context: Context) {
         private set
     private var options = DubbingOptions()
     private var registry = SpeakerRegistry()
+    private var feedback: SpeakerFeedback? = null
     private var mappedTurns = emptyList<Turn>()
     private var sampleIds = emptyMap<Int,Int>()
     private val merged = mutableMapOf<Int,Int>()
@@ -247,6 +248,7 @@ class MultiSpeakerEngine(context: Context) {
         merged.clear()
         sessionId++
         this.clip = clip
+        feedback = SpeakerFeedback(app,clip)
         this.cookie = cookie
         this.track = track
         registry = SpeakerRegistry(maxSpeakers = config.max)
@@ -427,6 +429,15 @@ class MultiSpeakerEngine(context: Context) {
     fun plan(): SpeakerPlanSnapshot {
         if (!planActive() || ids().isEmpty() && config.mode == CastMode.LOCAL) return SpeakerPlanSnapshot(null,emptyMap())
         return SpeakerPlanSnapshot(speakerIds?.copyOf(),effectiveVoices(ids()))
+    }
+
+    fun marked(t: Track, i: Int) = t === track && feedback?.role(t,i)?.let { it in 0 until config.max } == true
+
+    fun toggleMark(t: Track, i: Int, expected: Int) {
+        if (t !== track || expected < 0 || speakerAt(i) != expected) return
+        feedback?.toggle(t,i,expected,speakerLabel(expected))
+        recomputeSpeakers()
+        notifyListeners()
     }
 
     fun speakerLabel(id: Int) = config.names[id] ?: ai.names[id] ?: "说话人 ${id+1}"
@@ -678,7 +689,13 @@ class MultiSpeakerEngine(context: Context) {
         val covered: (Long, Long) -> Boolean = { start, end -> atEnd || coveredBy(analyzed, start, end) }
         val local = SpeakerMatcher.assign(t.bounds, turns, covered)
         val hints = t.lines.indices.map { ai.hints[CueTime(t.bounds[it*2],t.bounds[it*2+1])] }
-        val resolved = playbackRoles(config,local,hints)
+        val approved = if (feedback != null) t.lines.indices.map { i ->
+            feedback?.role(t,i)?.takeIf { it in 0 until config.max }
+        } else emptyList()
+        val resolved = playbackRoles(config,local,hints.mapIndexed { i,h ->
+            approved.getOrNull(i)?.let { CastHint(it,100,speakerLabel(it)) } ?: h
+        })
+        approved.forEachIndexed { i,id -> if (id != null) resolved[i] = id }
         val mapping = mutableMapOf<Int,MutableList<Int>>()
         mappedTurns = resolved.indices.mapNotNull { i ->
             val id = merged[resolved[i]] ?: resolved[i]

@@ -56,6 +56,11 @@ class DialogueTest {
         assertFalse(text in profileExamples(listOf(text)))
     }
 
+    @Test fun conciseProfile() {
+        assertEquals("主持人，用户确认的发言「你爱读书吗？」",shortProfile("主持人","你爱读书吗？",true))
+        assertEquals("受访者",shortProfile("受访者",null,false))
+    }
+
     @Test fun leavesPlainOrUnalignedSpeechIntact() {
         for (cue in listOf(Cue(0,5000,"这是一句话。"),Cue(0,5000,"你呢？我也是。",spoken="我也是。"),Cue(0,300,"谁？我。"))) {
             assertEquals(listOf(cue),dialogueTurns(cue))

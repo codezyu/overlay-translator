@@ -109,7 +109,7 @@ class MainActivity : Activity() {
         val pending = scrollTarget
         scrollTarget = null
         if (pending != null) {
-            val row = subtitleRows.getOrNull(pending.first)
+            val row = subtitleList.getChildAt(pending.first)
             if (row != null && row.parent === subtitleList) {
                 val maxScroll = (subtitleList.height - subtitleScroll.height).coerceAtLeast(0)
                 val target = (row.top + row.height / 2 - subtitleScroll.height / 2).coerceIn(0, maxScroll)
@@ -189,6 +189,7 @@ class MainActivity : Activity() {
 
     private fun onMultiSpeakerState(state: MultiSpeakerState) {
         applySpeakerPlan()
+        refreshMarks()
         if (!::multiState.isInitialized) return
         multiState.text = multiStateText(state)
         multiButton.text = if (state.speakers.isNotEmpty()) "多人配音 · ${state.speakers.size} 位说话人" else "多人配音"
@@ -225,6 +226,30 @@ class MainActivity : Activity() {
         if (::subtitleList.isInitialized) {
             subtitleList.removeAllViews()
             subtitleScroll.visibility = View.GONE
+        }
+    }
+
+    private fun refreshMarks() {
+        val t = subtitleTrack ?: return
+        for (pos in subtitleRows.indices) {
+            val i = subtitleFirst + pos
+            val button = (subtitleList.getChildAt(pos) as LinearLayout).getChildAt(1) as TextView
+            val id = multiSpeaker.speakerAt(i)
+            button.visibility = if (id >= 0 && multiSpeaker.config.max > 1) View.VISIBLE else View.GONE
+            if (button.visibility != View.VISIBLE) continue
+            val marked = multiSpeaker.marked(t,i)
+            val label = multiSpeaker.speakerLabel(id)
+            val styleKey = Triple(id,marked,label)
+            if (button.tag == styleKey) continue
+            button.tag = styleKey
+            button.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12f * resources.displayMetrics.density
+                setColor(if (marked) 0xFF1B423E.toInt() else 0xFF263247.toInt())
+            }
+            button.text = label.take(6) + "\n" + if (marked) "✓ 已标对" else "对了"
+            button.contentDescription = if (marked) "撤销标对，$label" else "这句是$label 说的，对了"
+            button.setTextColor(if (marked) 0xFF6DE3C5.toInt() else 0xFFB9CBE4.toInt())
+            button.setOnClickListener { multiSpeaker.toggleMark(t,i,id) }
         }
     }
 
@@ -274,11 +299,23 @@ class MainActivity : Activity() {
                     setLineSpacing(0f, 1.15f)
                     setPadding(0, pad, 0, pad)
                 }
-                subtitleList.addView(row, LinearLayout.LayoutParams(
+                val group = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+                group.addView(row,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+                val mark = TextView(this).apply {
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    minHeight = pad*8
+                    setPadding(0,0,0,0)
+                    isFocusable = true
+                    setBackgroundResource(android.R.drawable.list_selector_background)
+                }
+                group.addView(mark,LinearLayout.LayoutParams(pad*12,LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(pad,pad/2,0,pad/2) })
+                subtitleList.addView(group, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 subtitleRows.add(row)
             }
             subtitleFocus = highlight
+            refreshMarks()
             applySubtitleHighlight()
             subtitleScroll.visibility = View.VISIBLE
             requestSubtitleScroll(highlight, smooth = false)
