@@ -97,7 +97,7 @@ class DubbingPipeline(
     private val publish: (Int,List<Cue>) -> Unit
 ) {
     fun run(source: SubtitleInput?, duration: Long) {
-        val api = DubbingApi(options,cancelled)
+        val api = DubbingApi(options,GoSession.forClip(context,clip),cancelled)
         val audio = AudioSource(context,"asr-audio")
         val original = source?.track?.let { t ->
             t.lines.mapIndexed { i, line -> Cue(t.bounds[i*2],t.bounds[i*2+1],line) }
@@ -141,6 +141,13 @@ class DubbingPipeline(
         fun reviewSuffix(lines: List<Cue>) = "-" + stage("review-v1",options.reviewId,options.prompt(PromptTask.REVIEW),
             alternateMode,alternateAvailable,lines.map { listOf(it.start,it.end,it.text) })
         var degraded = false
+        fun optionalAnalysis(model: String, task: String, input: String): JSONObject =
+            try { api.analyze(model,task,input) }
+            catch (e: Exception) {
+                if (cancelled() || e is TaskCancelled) throw TaskCancelled()
+                degraded = true
+                JSONObject()
+            }
         var reviewFallback = false
         var reviewedCount = 0
         val done = BooleanArray(((duration + WINDOW_MS - 1) / WINDOW_MS).toInt())
@@ -270,7 +277,7 @@ class DubbingPipeline(
                     AnalysisMode.RULE -> sentencePlan(translated)
                     AnalysisMode.GO -> combinedPlan(translated,boundaries) ?: run {
                         status("正在断句 · 第 ${i+1} 段")
-                        val result = api.analyze(options.sentenceId,
+                        val result = optionalAnalysis(options.sentenceId,
                             """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，必须以最后一条结束。格式 {"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
                             analysisInput(translated,before,following))
                         try { sentencePlan(translated,result.getJSONArray("sentences")) }
@@ -279,7 +286,7 @@ class DubbingPipeline(
                 }.also { if (valid) sentences.save(key(i),it) }
                 val output = if (options.tone == AnalysisMode.GO) {
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
-                    val result = api.analyze(options.toneId,
+                    val result = optionalAnalysis(options.toneId,
                         """${options.prompt(PromptTask.TONE)}。每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",
                         analysisInput(planned,before,following))
                     try { applyTones(planned,result) }
@@ -290,7 +297,7 @@ class DubbingPipeline(
             }
             status(when {
                 reviewFallback -> "部分纠错请求失败，已用本地候选，重新打开可重试"
-                degraded -> "部分分析格式异常，已用规则或默认语气，重开可重试"
+                degraded -> "部分断句或语气分析不可用，已用规则或默认语气，重开可重试"
                 reviewedCount > 0 -> "配音脚本已保存 · 已复核 $reviewedCount 条疑似重复"
                 else -> "配音脚本已保存 · ${done.size} 段"
             })

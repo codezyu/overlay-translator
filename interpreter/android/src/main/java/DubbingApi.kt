@@ -21,8 +21,9 @@ fun wav16(samples: FloatArray): ByteArray {
 
 fun interface TextProvider { fun render(lines: List<String>, chinese: Boolean): List<String> }
 
-class DubbingApi(private val options: DubbingOptions, private val cancelled: () -> Boolean) : TextProvider {
-    private val session = UUID.randomUUID().toString()
+class DubbingApi(private val options: DubbingOptions,
+                 private val session: String = UUID.randomUUID().toString(),
+                 private val cancelled: () -> Boolean) : TextProvider {
 
     private fun chat(url: String, token: String, payload: JSONObject, go: Boolean = false): String {
         if (cancelled()) throw TaskCancelled()

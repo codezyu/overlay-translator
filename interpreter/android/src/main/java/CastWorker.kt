@@ -10,7 +10,9 @@ import org.json.JSONObject
 // One Go request in flight alongside the independent translation and audio workers.
 // Schedule only nearby chunks. Never block playback on a model response.
 class CastWorker(context: Context, private val changed: () -> Unit) {
+    private val app = context.applicationContext
     private val dir = File(context.cacheDir,"speaker-text")
+    private var item: Clip? = null
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val chunks = sortedMapOf<Long,List<Cue>>()
@@ -40,6 +42,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         active = false
         config = cfg
         options = settings
+        item = clip
         video = "${clip?.id}-${clip?.cid}"
     }
 
@@ -83,6 +86,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
             val role = hints[it.timeKey()]?.id?.plus(1) ?: 0
             "角色$role · ${it.text}"
         }
+        val current = item ?: return
         val scope = video
         busy = true
         state = "正在分析角色"
@@ -100,7 +104,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                 val file = File(dir,digestKey("v1|$scope|$model|$task|$input")+".json")
                 val cached = runCatching { readHints(JSONObject(file.readText()),lines,cfg.max) }.getOrNull()
                 cached ?: run {
-                    val json = DubbingApi(opts) { token != generation }.analyze(model,task,input)
+                    val json = DubbingApi(opts,GoSession.forClip(app,current)) { token != generation }.analyze(model,task,input)
                     val parsed = readHints(json,lines,cfg.max)
                     runCatching { dir.mkdirs(); file.writeText(json.toString()) }
                     parsed
