@@ -66,6 +66,22 @@ class LinePlaybackTest {
         val current: FakePlayer get() = players.last()
     }
 
+    @Test fun mergedLineAppliesPauseOnceAndKeepsSpeedOnResume() {
+        val f = Fixture()
+        val q = SpeechQueue(longArrayOf(0,400,400,1000,1000,1800),0,0)
+        q.prepare(1, Reading(tone="question",speed=1.05,pause=200))
+        f.playback.sync(0,"/joined.wav",true,true,0,1.0,q)
+        f.current.durationMs = 1000
+        f.current.prepared()
+        assertEquals(listOf(1.25f),f.current.speeds)
+        f.playback.pause()
+        f.playback.sync(0,"/joined.wav",true,true,500,1.5,q)
+        assertEquals(1,f.current.resumeCalls)
+        assertEquals(listOf(1.25f),f.current.speeds)
+        f.current.complete()
+        assertEquals(listOf(0 to false),f.ends)
+    }
+
     @Test fun fixedSpeedLockedPerSentenceAndUsesNewRateNextSentence() {
         val f = Fixture()
         val q1 = SpeechQueue(longArrayOf(0, 2000), 0, 0)

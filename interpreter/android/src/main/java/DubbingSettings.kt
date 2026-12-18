@@ -176,6 +176,35 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val picker = GoPicker(page)
     val go = fields.getValue(TextService.GO)
     val translationPicker = picker.button(group,go.second)
+    val testGo = page.action("测试 Go 默认模型 · 调用 1 次").apply {
+        group.addView(this)
+        setOnClickListener {
+            val id = go.second.text.toString().trim()
+            val token = go.third.text.toString().trim()
+            if (id.isEmpty() || token.isEmpty()) {
+                Toast.makeText(this@dubbingSettings,"请先填写 Go 默认模型和密钥",Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            isEnabled = false
+            this.text = "正在测试…"
+            Thread {
+                val test = DubbingOptions(service=TextService.GO,model=id,textKey=token)
+                val result = runCatching { DubbingApi(test) { false }.checkGo(id) }
+                runOnUiThread {
+                    if (!page.dialog.isShowing || isDestroyed) return@runOnUiThread
+                    isEnabled = true
+                    this.text = "测试 Go 默认模型 · 调用 1 次"
+                    val failure = result.exceptionOrNull()
+                    val message = when (failure) {
+                        null -> "连接成功 · $id"
+                        is IllegalStateException -> failure.message ?: "模型不可用"
+                        else -> "连接失败，请检查网络或模型 ID"
+                    }
+                    Toast.makeText(this@dubbingSettings,message,Toast.LENGTH_LONG).show()
+                }
+            }.start()
+        }
+    }
     val url = field("自定义 HTTPS 完整对话地址", old.endpoint)
     url.addTextChangedListener(object: android.text.TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -207,6 +236,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         go.first.text = "OpenCode Go · 共用一个密钥。默认模型用于 Go 翻译，也可供断句和语气分析使用。"
         go.second.hint = "Go 默认模型 ID"
         translationPicker.visibility = if (needsGo) View.VISIBLE else View.GONE
+        testGo.visibility = translationPicker.visibility
         for (view in listOf(sentenceField,sentencePicker)) view.visibility = if (useSplit) View.VISIBLE else View.GONE
         for (view in listOf(toneField,tonePicker)) view.visibility = if (useTone) View.VISIBLE else View.GONE
         url.visibility = if (service == TextService.CUSTOM) View.VISIBLE else View.GONE

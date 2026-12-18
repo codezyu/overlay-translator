@@ -739,7 +739,15 @@ class MainActivity : Activity() {
                     }
                     val pos=if(i<0)"间隔" else "第 ${i+1} 条"
                     val speaker = multiSpeaker.speakerAt(i)
-                    caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos" +
+                    val mood = when (it.readings.getOrNull(i)?.tone) {
+                        "question" -> " · 疑问"
+                        "excited" -> " · 兴奋"
+                        "serious" -> " · 严肃"
+                        "gentle" -> " · 轻柔"
+                        "emphasis" -> " · 强调"
+                        else -> ""
+                    }
+                    caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos$mood" +
                         if (speaker >= 0) " · 说话人 ${speaker + 1}" else ""
                     updateSubtitles(it, i)
                 }
