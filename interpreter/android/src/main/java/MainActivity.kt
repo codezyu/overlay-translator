@@ -411,7 +411,7 @@ class MainActivity : Activity() {
         }
         findViewById<Switch>(R.id.auto_voice).isChecked = playerPrefs.getBoolean("auto-narrate",true)
         PlaybackBridge.toggle = onPlaybackToggle
-        if(input.text.isNotBlank()) loadShared()
+        if(input.text.isNotBlank()) load()
         timer.post(tick)
     }
 
@@ -693,21 +693,12 @@ class MainActivity : Activity() {
             timer.postDelayed(this,100)
         }
     }
-    private fun loadShared() {
-        if (options.recognition == Recognition.CLOUD || options.service == TextService.GO ||
-            options.service == TextService.CUSTOM) {
-            AlertDialog.Builder(this).setTitle("载入分享的视频？")
-                .setMessage("已启用云端服务，处理此视频可能上传音频或字幕并产生费用。")
-                .setNegativeButton("取消",null).setPositiveButton("载入") { _, _ -> load() }.show()
-        } else load()
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
                 input.setText(it)
-                loadShared()
+                load()
             }
         }
     }

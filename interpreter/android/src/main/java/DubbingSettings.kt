@@ -145,7 +145,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     preset("云端优先", Recognition.CLOUD, TextService.GO)
     val polish = CheckBox(this).apply { this.text = "同时为中文字幕补标点"; isChecked = old.polish; content.addView(this) }
     val wait = CheckBox(this).apply { this.text = "等待全片脚本完成后再配音"; isChecked = old.waitAll; content.addView(this) }
-    label("云端识别会上传人声音频，云端翻译或补标点会发送字幕，可能计费。默认关闭。配置与密钥加密保存在本机，恢复默认会清除所有服务密钥。保存后重新载入视频生效。")
+    label("云端默认关闭。启用后，分享或载入视频会按设置自动发送人声音频或字幕，可能计费。配置与密钥加密保存在本机，恢复默认会清除所有服务密钥。保存后重新载入视频生效。")
     val dialog = AlertDialog.Builder(this).setTitle("AI 配音")
         .setView(ScrollView(this).apply { addView(content) })
         .setNegativeButton("取消", null)
