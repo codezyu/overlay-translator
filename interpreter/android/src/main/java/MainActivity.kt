@@ -817,7 +817,7 @@ class MainActivity : Activity() {
                         else -> ""
                     }
                     caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos$mood" +
-                        if (speaker >= 0) " · 说话人 ${speaker + 1}" else ""
+                        if (speaker >= 0) " · ${multiSpeaker.speakerLabel(speaker)}" else ""
                     updateSubtitles(it, i)
                 }
                 val decision = playbackState.tick(

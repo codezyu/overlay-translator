@@ -38,6 +38,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         if (!keepText) { chunks.clear(); position = 0L }
         hints.clear()
         names.clear()
+        if (clip != null) names.putAll(CastRoster(app,clip,cfg).read())
         done.clear()
         active = false
         config = cfg
@@ -94,8 +95,10 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         executor.execute {
             val result = runCatching {
                 if (generation != token) throw TaskCancelled()
-                val input = castRequest(cfg,lines,roster,before)
+                val identities = CastRoster(app,current,cfg)
+                val input = castRequest(cfg.copy(background=cfg.background + " 视频标题：" + current.title.take(180)),lines,identities.read()+roster,before)
                 val task = opts.prompt(PromptTask.CAST) + """
+                    $IDENTITY_RULE
                     background 为人物背景，roles 给出可用编号和配音偏好。结合已知身份匹配编号，不能仅按性别猜测。
                     连续的采访提问和第一人称回答通常来自不同人。结合上下文区分提问者、回答者和自问自答，反复问答时保持身份一致。无法确定时标为未知。min 是参考，max 是硬上限。
                     按输入顺序逐条返回 {"roles":[{"i":0,"role":1,"confidence":95,"name":"主持人"}]}。
@@ -106,12 +109,13 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                 val cached = listOf(joint,file).firstNotNullOfOrNull { path ->
                     runCatching { readHints(JSONObject(path.readText()),lines,cfg.max) }.getOrNull()
                 }
-                cached ?: run {
+                val classified = cached ?: run {
                     val json = DubbingApi(opts,GoSession.forClip(app,current)) { token != generation }.analyze(model,task,input)
                     val parsed = readHints(json,lines,cfg.max)
                     runCatching { dir.mkdirs(); file.writeText(json.toString()) }
                     parsed
                 }
+                identities.learn(classified)
             }
             main.post {
                 if (generation != token) return@post
@@ -119,8 +123,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                 result.onSuccess { data ->
                     done.add(key)
                     hints.putAll(data)
-                    for (h in data.values) if (h.id >= 0 && h.confidence >= 80 && h.name.isNotBlank())
-                        names.putIfAbsent(h.id,h.name)
+                    names.putAll(CastRoster(app,current,cfg).read())
                     state = "AI 已分析 ${hints.size} 条"
                 }.onFailure {
                     failed = true

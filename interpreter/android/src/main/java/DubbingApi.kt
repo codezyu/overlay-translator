@@ -135,7 +135,7 @@ fun combinedInstruction(splitPrompt: String) = """
 """.trimIndent()
 
 data class RenderedCue(val text: String, val spoken: String, val end: Boolean? = null, val punct: String = "",
-                       val cast: List<Pair<Int,Int>> = emptyList())
+                       val cast: List<CastHint> = emptyList())
 
 fun combinedPlan(lines: List<Cue>, rendered: List<RenderedCue>): List<Cue>? {
     if (lines.isEmpty() || rendered.size != lines.size || rendered.any { it.end == null }) return null
@@ -164,10 +164,10 @@ fun parseRendered(lines: List<String>, raw: String, chinese: Boolean): List<Rend
                 ?: match.value
         }
         val cast = runCatching {
-            val rows = obj?.optJSONArray("cast") ?: return@runCatching emptyList<Pair<Int,Int>>()
+            val rows = obj?.optJSONArray("cast") ?: return@runCatching emptyList<CastHint>()
             (0 until rows.length()).map { n ->
                 val row = rows.getJSONArray(n)
-                row.getInt(0) to row.getInt(1)
+                CastHint(row.getInt(0)-1,row.getInt(1),row.optString(2).trim().take(16))
             }
         }.getOrDefault(emptyList())
         RenderedCue(display,speech,obj?.opt("end") as? Boolean,obj?.optString("punct").orEmpty(),cast)

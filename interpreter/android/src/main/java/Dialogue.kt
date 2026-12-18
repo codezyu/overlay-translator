@@ -31,25 +31,25 @@ fun dialogueTurns(cue: Cue): List<Cue> {
 fun jointCastPrompt(cfg: CastConfig, prompt: String): String {
     val roles = castRequest(cfg,emptyList(),emptyMap(),emptyList())
     return """
-        同批判断说话人。$prompt
+        同批判断说话人。$prompt $IDENTITY_RULE
         人物设置 $roles
-        每个编号的值必须为对象，保留 text、读音和断句字段，追加 cast 数组。每项为 [角色编号,置信度0到100]，编号从1到${cfg.max}，未知为0。
-        同一条内不同人的问答要用中文问号和句号分开。含问号时按。！？分句，每小句按顺序各一项，例如「你读书吗？我常读。」对应 "cast":[[1,96],[2,96]]。其余字幕每条一项。
+        每个编号的值必须为对象，保留 text、读音和断句字段，追加 cast 数组。每项为 [角色编号,置信度0到100,姓名或身份]，编号从1到${cfg.max}，未知为0。
+        同一条内不同人的问答要用中文问号和句号分开。含问号时按。！？分句，每小句按顺序各一项，例如「你读书吗？我常读。」对应 "cast":[[1,96,"采访者"],[2,96,"受访者"]]。其余字幕每条一项。
         结合上下文保持身份一致，区分采访和自问自答，勿机械轮换。不得添加对白。
     """.trimIndent()
 }
 
 fun jointCastFile(dir: java.io.File, scope: String, cfg: CastConfig, opts: DubbingOptions, lines: List<Cue>): java.io.File {
-    val key = digestKey("joint-v1|$scope|${opts.model}|${opts.prompt(PromptTask.CAST)}|" +
+    val key = digestKey("joint-v2|$scope|${opts.model}|${opts.prompt(PromptTask.CAST)}|" +
         castRequest(cfg,lines,emptyMap(),emptyList()))
     return java.io.File(dir,"joint-$key.json")
 }
 
-fun jointRoles(turns: List<Cue>, cast: List<Pair<Int,Int>>, max: Int): org.json.JSONObject? {
-    if (cast.size != turns.size || cast.any { (id,score) -> id !in 0..max || score !in 0..100 }) return null
+fun jointRoles(turns: List<Cue>, cast: List<CastHint>, max: Int): org.json.JSONObject? {
+    if (cast.size != turns.size || cast.any { (id,score) -> id !in -1 until max || score !in 0..100 }) return null
     val rows = org.json.JSONArray()
-    cast.forEachIndexed { i,(id,score) ->
-        rows.put(org.json.JSONObject().put("i",i).put("role",id).put("confidence",score))
+    cast.forEachIndexed { i,(id,score,name) ->
+        rows.put(org.json.JSONObject().put("i",i).put("role",id+1).put("confidence",score).put("name",name))
     }
     return org.json.JSONObject().put("roles",rows)
 }

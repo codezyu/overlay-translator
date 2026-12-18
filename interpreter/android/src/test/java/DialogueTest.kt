@@ -18,11 +18,14 @@ class DialogueTest {
     }
 
     @Test fun batchCastKeepsQuestionAndAnswerSeparate() {
-        val raw = """{"0":{"text":"你读书吗？我常读。","end":true,"cast":[[1,97],[2,95]]}}"""
+        val raw = """{"0":{"text":"你读书吗？我常读。","end":true,"cast":[[1,97,"采访者"],[2,95,"受访者"]]}}"""
         val result = parseRendered(listOf("Do you read? I do."),raw,false).single()
         val turns = dialogueTurns(Cue(0,3000,result.text))
         val json = requireNotNull(jointRoles(turns,result.cast,2))
         val hints = readHints(json,turns,2)
+        val swapped = alignIdentities(hints,mapOf(0 to "受访者",1 to "采访者"))
+        assertEquals(listOf(1,0),turns.map { swapped.getValue(it.timeKey()).id })
+        assertEquals("采访者",swapped.getValue(turns.first().timeKey()).name)
         val ids = resolveCast(CastConfig(CastMode.BOTH,2,2),intArrayOf(0,0),turns.map { hints[it.timeKey()] })
         assertArrayEquals(intArrayOf(0,1),ids)
         assertNull(jointRoles(turns,result.cast.take(1),2))

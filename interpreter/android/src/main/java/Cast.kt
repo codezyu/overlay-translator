@@ -119,3 +119,21 @@ fun castRequest(cfg: CastConfig, cues: List<Cue>, roster: Map<Int,String>, befor
     return JSONObject().put("min",cfg.min).put("max",cfg.max).put("background",cfg.background)
         .put("roles",slots).put("before",JSONArray(before)).put("cues",input).toString()
 }
+
+fun alignIdentities(hints: Map<CueTime,CastHint>, known: Map<Int,String>): Map<CueTime,CastHint> {
+    val assignments = mutableMapOf<Int,Int>()
+    val labels = known.entries.filter { it.value.isNotBlank() }.groupBy { it.value.trim() }
+    for (h in hints.values) {
+        if (h.id < 0 || h.confidence < 80) continue
+        val slot = labels[h.name]?.singleOrNull()?.key ?: continue
+        if (slot !in assignments.values) assignments.putIfAbsent(h.id,slot)
+    }
+    // Complete a swap if a model reordered the roster and labelled only one person.
+    for (slot in assignments.values.toList()) {
+        if (slot in assignments) continue
+        var id = slot
+        while (id in assignments.values) id = assignments.entries.first { it.value == id }.key
+        assignments[slot] = id
+    }
+    return hints.mapValues { (_,h) -> h.copy(id=assignments[h.id] ?: h.id) }
+}

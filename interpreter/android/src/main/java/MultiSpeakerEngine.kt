@@ -430,6 +430,8 @@ class MultiSpeakerEngine(context: Context) {
         return SpeakerPlanSnapshot(speakerIds?.copyOf(),effectiveVoices(ids()))
     }
 
+    fun speakerLabel(id: Int) = config.names[id] ?: ai.names[id] ?: "说话人 ${id+1}"
+
     fun speakerAt(line: Int): Int {
         if (!planActive()) return -1
         val ids = speakerIds ?: return -1
