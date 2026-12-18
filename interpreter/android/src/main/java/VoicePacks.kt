@@ -43,7 +43,7 @@ object VoicePackCatalog {
                 VoicePackFile(
                     "matcha-icefall-zh-baker.tar.bz2",
                     "$RELEASES/tts-models/matcha-icefall-zh-baker.tar.bz2",
-                    75448024L, true,
+                    75447964L, true,
                 ),
                 VoicePackFile(
                     "vocos-22khz-univ.onnx",
@@ -167,6 +167,7 @@ class VoicePackStore(context: Context) {
             setRequestProperty("Accept-Encoding", "identity")
             if (have > 0) setRequestProperty("Range", "bytes=$have-")
         }
+        var target = expected
         try {
             val code = conn.responseCode
             if (code == 416) {
@@ -178,6 +179,14 @@ class VoicePackStore(context: Context) {
             if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
                 throw IOException("下载失败 HTTP $code")
             }
+            // 以服务端返回的总长度为准：GitHub API 报的 asset size 会和 CDN 实际字节数差几十字节
+            // （matcha-icefall-zh-baker API 报 75448024，实际 75447964），写死 expected 会永远判为不完整。
+            val serverTotal = when (code) {
+                HttpURLConnection.HTTP_PARTIAL ->
+                    conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+                else -> conn.getHeaderField("Content-Length")?.trim()?.toLongOrNull()
+            }
+            if (serverTotal != null && serverTotal > 0) target = serverTotal
             if (!append) have = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(dest, append).use { out ->
@@ -195,9 +204,9 @@ class VoicePackStore(context: Context) {
         } finally {
             conn.disconnect()
         }
-        if (dest.length() != expected) {
-            if (cancelled()) throw VoicePackCancelled()
-            throw IOException("下载不完整（${dest.length()}/$expected 字节），请重试")
+        if (cancelled()) throw VoicePackCancelled()
+        if (dest.length() != target) {
+            throw IOException("下载不完整（${dest.length()}/$target 字节），请重试")
         }
         progress(dest.length())
     }
