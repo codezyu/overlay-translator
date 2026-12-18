@@ -4,7 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class Reading(val join: Boolean = false, val tone: String = "neutral",
-                   val speed: Double = 1.0, val pause: Int = 0, val openEnd: Boolean = false, val continues: Boolean? = null)
+                   val speed: Double = 1.0, val pause: Int = 0, val openEnd: Boolean = false, val continues: Boolean? = null,
+                   val internalBreak: Boolean = false)
 
 fun Track.sentenceEnd(start: Int, speakers: IntArray?): Int {
     var last = start
@@ -12,9 +13,14 @@ fun Track.sentenceEnd(start: Int, speakers: IntArray?): Int {
     while (last < lines.lastIndex) {
         val reading = readings.getOrNull(last) ?: break
         val next = readings.getOrNull(last+1)
-        if (next?.continues == false || (!reading.join && !reading.openEnd && next?.continues != true)) break
-        if (lines[last].trimEnd().lastOrNull()?.let { it in stops } == true ||
-            bounds[2*last+2] - bounds[2*last+1] !in 0L..1200L ||
+        val gap = bounds[2*last+2] - bounds[2*last+1]
+        val sameTurn = reading.internalBreak || (speakers != null && gap in 0L..350L &&
+            reading.pause == 0 && reading.tone == "neutral" && next?.tone == "neutral" &&
+            lines[last].trimEnd().lastOrNull() in listOf('。','！','？','!','?') &&
+            (size <= 12 || lines[last+1].length <= 12))
+        if (!sameTurn && (next?.continues == false || (!reading.join && !reading.openEnd && next?.continues != true))) break
+        if ((!sameTurn && lines[last].trimEnd().lastOrNull()?.let { it in stops } == true) ||
+            gap !in 0L..1200L ||
             bounds[2*last+3] - bounds[2*start] > 8000 || size + lines[last+1].length > 45 ||
             lines[last+1].startsWith("-") || lines[last+1].startsWith("—")) break
         size += lines[last+1].length

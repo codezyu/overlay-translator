@@ -435,10 +435,10 @@ class MultiSpeakerEngine(context: Context) {
 
     fun alternatives(id: Int) = correctionChoices(id,ids(),config).filter { it !in merged }
 
-    fun correct(t: Track, i: Int, expected: Int, replacement: Int?) {
-        if (t !== track || expected < 0 || speakerAt(i) != expected) return
+    fun correct(t: Track, i: Int, end: Int, expected: Int, replacement: Int?) {
+        if (t !== track || expected < 0 || (i..end).any { speakerAt(it) != expected }) return
         if (replacement != null && replacement !in 0 until config.max) return
-        feedback?.set(t,i,replacement,replacement?.let(::speakerLabel).orEmpty())
+        for (n in i..end) feedback?.set(t,n,replacement,replacement?.let(::speakerLabel).orEmpty())
         recomputeSpeakers()
         notifyListeners()
     }

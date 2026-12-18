@@ -67,6 +67,17 @@ class DialogueTest {
         assertEquals("受访者",shortProfile("受访者",null,false))
     }
 
+    @Test fun keepSameSpeakerSentencesTogetherButSeparateAnswers() {
+        val lines = dialogueTurns(Cue(0,6000,"我出生在这里。我在这里长大。你呢？我也是。"))
+        val timeline = ScriptTimeline(6000)
+        timeline.publish(0,lines)
+        val track = timeline.view(0)!!
+        assertEquals(2,track.sentenceEnd(0,intArrayOf(0,0,0,1)))
+        assertEquals(1,track.sentenceEnd(0,intArrayOf(0,0,1,0)))
+        assertEquals(0,track.sentenceEnd(0,intArrayOf(0,1,0,1)))
+        assertEquals(3,track.sentenceEnd(0,intArrayOf(0,0,0,0)))
+    }
+
     @Test fun leavesPlainOrUnalignedSpeechIntact() {
         for (cue in listOf(Cue(0,5000,"这是一句话。"),Cue(0,5000,"你呢？我也是。",spoken="我也是。"),Cue(0,300,"谁？我。"))) {
             assertEquals(listOf(cue),dialogueTurns(cue))

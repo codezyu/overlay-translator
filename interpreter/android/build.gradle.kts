@@ -76,8 +76,8 @@ android {
         applicationId = "app.interpreter.bili"
         minSdk = 29
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.19.12"
+        versionCode = 31
+        versionName = "0.19.13"
     }
     signingConfigs {
         if (hasStableSigning) {

@@ -23,7 +23,7 @@ fun dialogueTurns(cue: Cue): List<Cue> {
         used += weights[i]
         val end = cue.start + (i+1)*400L + remainder*used/total
         val reading = if (i == parts.lastIndex) cue.reading.copy(continues=null) else
-            Reading(tone=if (text.trim().question()) "question" else "neutral", speed=cue.reading.speed,continues=if (i == 0) cue.reading.continues else null)
+            Reading(internalBreak=true,tone=if (text.trim().question()) "question" else "neutral", speed=cue.reading.speed,continues=if (i == 0) cue.reading.continues else null)
         Cue(start,end,text,reading,speech[i]).also { start = end }
     }
 }

@@ -98,6 +98,8 @@ class MainActivity : Activity() {
     private var subtitleTrack: Track? = null
     private var subtitleFirst = 0
     private var subtitleFocus = -1
+    private var owners = IntArray(0)
+    private var displaySpeakers: IntArray? = null
     private val subtitleRows = mutableListOf<TextView>()
     private lateinit var multiSpeaker: MultiSpeakerEngine
     private var multiDialog: MultiSpeakerDialog? = null
@@ -214,11 +216,13 @@ class MainActivity : Activity() {
             return
         }
         val plan = multiSpeaker.plan()
+        displaySpeakers = plan.speakerIds
         voice.setSpeakerPlan(t, plan.speakerIds, plan.voices)
     }
 
     private fun clearSubtitles() {
         subtitleTrack = null
+        displaySpeakers = null
         subtitleFirst = 0
         subtitleFocus = -1
         scrollTarget = null
@@ -231,15 +235,32 @@ class MainActivity : Activity() {
 
     private fun refreshMarks() {
         val t = subtitleTrack ?: return
+        if (t !== track || subtitleRows.isEmpty()) return
+        val old = owners
+        owners = IntArray(subtitleRows.size)
+        var through = -1
         for (pos in subtitleRows.indices) {
             val i = subtitleFirst + pos
+            val group = subtitleList.getChildAt(pos)
+            if (i <= through) {
+                owners[pos] = owners[pos-1]
+                group.visibility = View.GONE
+                continue
+            }
+            group.visibility = View.VISIBLE
+            owners[pos] = pos
+            val marked = multiSpeaker.marked(t,i)
+            var end = minOf(t.sentenceEnd(i,displaySpeakers),subtitleFirst+subtitleRows.lastIndex)
+            for (n in i+1..end) if (multiSpeaker.marked(t,n) != marked) { end = n-1; break }
+            through = end
+            val text = (i..end).joinToString("") { t.lines[it] }.ifBlank { "…" }
+            if (subtitleRows[pos].text.toString() != text) subtitleRows[pos].text = text
             val button = (subtitleList.getChildAt(pos) as LinearLayout).getChildAt(1) as TextView
             val id = multiSpeaker.speakerAt(i)
             button.visibility = if (id >= 0 && multiSpeaker.config.max > 1) View.VISIBLE else View.GONE
             if (button.visibility != View.VISIBLE) continue
-            val marked = multiSpeaker.marked(t,i)
             val label = multiSpeaker.speakerLabel(id)
-            val styleKey = Triple(id,marked,label)
+            val styleKey = Triple(id,marked,label to end)
             if (button.tag == styleKey) continue
             button.tag = styleKey
             button.background = android.graphics.drawable.GradientDrawable().apply {
@@ -252,21 +273,25 @@ class MainActivity : Activity() {
             button.setOnClickListener {
                 val choices = multiSpeaker.alternatives(id)
                 when {
-                    marked -> multiSpeaker.correct(t,i,id,null)
-                    choices.size == 1 -> multiSpeaker.correct(t,i,id,choices.single())
+                    marked -> multiSpeaker.correct(t,i,end,id,null)
+                    choices.size == 1 -> multiSpeaker.correct(t,i,end,id,choices.single())
                     choices.isNotEmpty() -> AlertDialog.Builder(this).setTitle("这句话是谁说的？")
                         .setItems(choices.map { "${it+1} · ${multiSpeaker.speakerLabel(it)}" }.toTypedArray()) { _,n ->
-                            multiSpeaker.correct(t,i,id,choices[n])
+                            multiSpeaker.correct(t,i,end,id,choices[n])
                         }.setNegativeButton("取消",null).show()
                     else -> Toast.makeText(this,"请先在多人配音中设置其他角色",Toast.LENGTH_SHORT).show()
                 }
             }
         }
+        if (!owners.contentEquals(old)) {
+            applySubtitleHighlight()
+            requestSubtitleScroll(subtitleFocus,false)
+        }
     }
 
     private fun applySubtitleHighlight() {
         for ((pos, row) in subtitleRows.withIndex()) {
-            val on = subtitleFirst + pos == subtitleFocus
+            val on = owners.getOrNull(subtitleFocus-subtitleFirst) == pos
             row.setTextColor(if (on) 0xFF6DE3C5.toInt() else 0xFFB3C0D4.toInt())
             row.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
         }
@@ -278,7 +303,7 @@ class MainActivity : Activity() {
             scrollTarget = null
             return
         }
-        scrollTarget = pos to smooth
+        scrollTarget = (owners.getOrNull(pos) ?: pos) to smooth
         subtitleScroll.invalidate()
     }
 
