@@ -2,6 +2,7 @@ package app.interpreter.bili
 
 import android.content.Context
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -21,13 +22,17 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private var closed = false
     private var track: Track? = null
     private var queue: SpeechQueue? = null
-    private var player: MediaPlayer? = null
-    private var prepared = false
     private var jumps = -1
-    private var playing = false
-    private var pace = VoicePace()
     private var rate = 1.0
     private var now = 0L
+    private val playback = LinePlayback(
+        createPlayer = { callback -> MediaLinePlayer(callback) },
+        onEnd = { idx, failed ->
+            if (failed) status("第 ${idx + 1} 条配音播放失败")
+            queue?.let { q -> if (q.next == idx) q.advance() }
+        },
+        onStartSpeaking = { idx -> status("正在朗读第 ${idx + 1} 条中文配音") },
+    )
     private val app = context.applicationContext
     private var speech: ChineseSpeech? = null
     private var local: SherpaTts? = null
@@ -171,21 +176,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         }
     }
 
-    private fun releaseLine() {
-        player?.release()
-        player = null
-        prepared = false
-    }
-
     fun reset() {
-        releaseLine()
+        playback.clear()
         if (engineReady) speech?.engine?.stop()
         pending?.file?.delete()
         pending = null
         ready.values.forEach { it.delete() }
         ready.clear()
         failed.clear()
-        pace = VoicePace()
         queue = null
         track = null
         jumps = -1
@@ -232,81 +230,31 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val q = queue ?: return
         now = ms
         rate = speed
-        playing = running || ended
         while (q.next in failed) q.advance()
         ready.keys.filter { it < q.next }.forEach { ready.remove(it)?.delete() }
         prepareAhead(t, q.next)
-        if (!playing) {
-            pause()
-            return
-        }
-        if (!q.due(ms)) return
-        val file = ready[q.next] ?: return
-        val existing = player
-        if (existing != null) {
-            if (prepared) follow(existing, q)
-            return
-        }
-        val p = MediaPlayer()
-        player = p
-        p.setOnPreparedListener {
-            if (player === it) {
-                prepared = true
-                if (playing) follow(it, q)
-            }
-        }
-        p.setOnCompletionListener {
-            if (player === it) {
-                releaseLine()
-                q.advance()
-            }
-        }
-        p.setOnErrorListener { mp,_,_ ->
-            if (player === mp) failPlayback(q)
-            true
-        }
-        try {
-            p.setDataSource(file.absolutePath)
-            p.prepareAsync()
-        } catch (_:Exception) { failPlayback(q) }
+        playback.sync(
+            index = q.next,
+            path = ready[q.next]?.absolutePath,
+            allowed = running || ended,
+            due = q.due(ms),
+            nowMs = ms,
+            rate = rate,
+            queue = q,
+        )
     }
 
     fun finishing(ms: Long): Boolean = queue?.due(ms) == true
 
     fun lag(): Long {
-        val p = player
-        // Do not freeze the video for a missing TTS callback or a failed engine.
-        if (p == null || !prepared) return queue?.let {
-            if (it.next in ready) it.lag(now,0,0) else 0L
-        } ?: 0L
-        return queue?.lag(now, p.currentPosition, p.duration) ?: 0L
-    }
-
-    private fun follow(p: MediaPlayer, q: SpeechQueue) {
-        try {
-            val lag = q.lag(now, p.currentPosition, p.duration)
-            val multiplier = pace.approach(q.speed(p.duration, 1.0, lag), android.os.SystemClock.elapsedRealtime())
-            val speed = (multiplier * rate).coerceIn(0.5, 2.0).toFloat()
-            if (!p.isPlaying || kotlin.math.abs(p.playbackParams.speed-speed)>0.01f) {
-                val starting = !p.isPlaying
-                p.playbackParams=android.media.PlaybackParams().setPitch(1f).setSpeed(speed)
-                if (starting) {
-                    p.start()
-                    status("正在朗读第 ${q.next+1} 条中文配音")
-                }
-            }
-        } catch (_:RuntimeException) { failPlayback(q) }
-    }
-
-    private fun failPlayback(q: SpeechQueue) {
-        releaseLine()
-        status("第 ${q.next+1} 条配音播放失败")
-        q.advance()
+        val q = queue ?: return 0L
+        playback.lag(now, q)?.let { return it }
+        // 还没有播放器实例时沿用旧规则：当前句已合成才按起播后经过的时间估算。
+        return if (q.next in ready) q.lag(now, 0, 0) else 0L
     }
 
     fun pause() {
-        playing=false
-        if (prepared) player?.let { if (it.isPlaying) it.pause() }
+        playback.pause()
     }
 
     fun close() {
@@ -320,5 +268,50 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             localWork.execute { old.close() }
         }
         localWork.shutdown()
+    }
+}
+
+// 把 MediaPlayer 包成 LineAudioPlayer；回调仍回到纯状态机 LinePlayback。
+private class MediaLinePlayer(private val callback: LinePlaybackCallback) : LineAudioPlayer {
+    private val mp = MediaPlayer()
+
+    init {
+        mp.setOnPreparedListener { callback.onPrepared(this) }
+        mp.setOnCompletionListener { callback.onCompletion(this) }
+        mp.setOnErrorListener { _, _, _ ->
+            callback.onError(this)
+            true
+        }
+    }
+
+    override fun setDataSource(path: String) {
+        mp.setDataSource(path)
+    }
+
+    override fun prepareAsync() {
+        mp.prepareAsync()
+    }
+
+    override fun duration(): Int = runCatching { mp.duration }.getOrDefault(0)
+
+    override fun currentPosition(): Int = runCatching { mp.currentPosition }.getOrDefault(0)
+
+    override fun isPlaying(): Boolean = runCatching { mp.isPlaying }.getOrDefault(false)
+
+    override fun startWithSpeed(speed: Float) {
+        // 已准备好的 MediaPlayer 写入非零语速（音调 1.0）即开始播放；只在这里写一次参数。
+        mp.playbackParams = PlaybackParams().setPitch(1f).setSpeed(speed)
+    }
+
+    override fun resume() {
+        mp.start()
+    }
+
+    override fun pause() {
+        mp.pause()
+    }
+
+    override fun release() {
+        runCatching { mp.release() }
     }
 }
