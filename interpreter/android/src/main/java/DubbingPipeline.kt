@@ -169,7 +169,7 @@ class DubbingPipeline(
                     val start = n*32
                     val data = jointRoles(group,roles.subList(start,start+group.size),cfg.max)
                     if (data != null) runCatching {
-                        CastRoster(context,clip,cfg).learn(readHints(data,group,cfg.max))
+                        CastRoster(context,clip,cfg).learn(readHints(data,group,cfg.max),group)
                         dir.mkdirs()
                         jointCastFile(dir,"${clip.id}-${clip.cid}",cfg,options,group).writeText(data.toString())
                     }
@@ -285,7 +285,7 @@ class DubbingPipeline(
                         else if (joint) status("翻译与断句 · 同一次请求 · 第 ${i+1} 段")
                         val gaps = group.mapIndexed { n,c -> lines.getOrNull(offset+n+1)?.let { it.start-c.end } ?: 0L }
                         val identified = cast?.copy(names=CastRoster(context,clip,cast).read(),
-                            background=cast.background + " 视频标题：" + clip.title.take(180))
+                            background=CastRoster(context,clip,cast).contextFor(clip.title))
                         val texts = api.translate(group.map { it.text },chinese,before,after,gaps,identified)
                         if (joint || cast != null) boundaries.addAll(texts)
                         translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n].text,spoken = texts[n].spoken) })

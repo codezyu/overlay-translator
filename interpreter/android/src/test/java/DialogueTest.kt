@@ -32,6 +32,18 @@ class DialogueTest {
         assertNull(jointRoles(turns,result.cast,1))
     }
 
+    @Test fun identitiesRequireDistinctObservationsAndRespectManualNames() {
+        val history = IdentityHistory()
+        repeat(3) { history.observe(0,CueTime(1,2),"采访者","你爱读书吗？") }
+        assertEquals("",history.profile(0,null).getString("identity"))
+        history.observe(0,CueTime(3,4),"采访者","你常读什么？")
+        val reopened = IdentityHistory(org.json.JSONObject(history.toString()))
+        assertEquals("采访者",reopened.profile(0,null).getString("identity"))
+        assertEquals(2,reopened.profile(0,null).getJSONArray("examples").length())
+        assertEquals("小张",reopened.profile(0,"小张").getString("identity"))
+        assertEquals("",reopened.profile(1,null).getString("identity"))
+    }
+
     @Test fun leavesPlainOrUnalignedSpeechIntact() {
         for (cue in listOf(Cue(0,5000,"一句。两句。"),Cue(0,5000,"你呢？我也是。",spoken="我也是。"),Cue(0,300,"谁？我。"))) {
             assertEquals(listOf(cue),dialogueTurns(cue))

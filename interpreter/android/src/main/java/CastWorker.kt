@@ -96,7 +96,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
             val result = runCatching {
                 if (generation != token) throw TaskCancelled()
                 val identities = CastRoster(app,current,cfg)
-                val input = castRequest(cfg.copy(background=cfg.background + " 视频标题：" + current.title.take(180)),lines,identities.read()+roster,before)
+                val input = castRequest(cfg.copy(background=identities.contextFor(current.title)),lines,identities.read()+roster,before)
                 val task = opts.prompt(PromptTask.CAST) + """
                     $IDENTITY_RULE
                     background 为人物背景，roles 给出可用编号和配音偏好。结合已知身份匹配编号，不能仅按性别猜测。
@@ -104,7 +104,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                     按输入顺序逐条返回 {"roles":[{"i":0,"role":1,"confidence":95,"name":"主持人"}]}。
                     role 从 1 到 max，未知用 0。confidence 为 0 到 100 的整数。name 无依据则留空。
                 """.trimIndent()
-                val file = File(dir,digestKey("v1|$scope|$model|$task|$input")+".json")
+                val file = File(dir,digestKey("v2|$scope|$model|$task|" + castRequest(cfg,lines,emptyMap(),emptyList()))+".json")
                 val joint = jointCastFile(dir,scope,cfg,opts,lines)
                 val cached = listOf(joint,file).firstNotNullOfOrNull { path ->
                     runCatching { readHints(JSONObject(path.readText()),lines,cfg.max) }.getOrNull()
@@ -115,7 +115,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                     runCatching { dir.mkdirs(); file.writeText(json.toString()) }
                     parsed
                 }
-                identities.learn(classified)
+                identities.learn(classified,lines)
             }
             main.post {
                 if (generation != token) return@post
