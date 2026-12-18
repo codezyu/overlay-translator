@@ -1,0 +1,586 @@
+package app.interpreter.bili
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import java.io.File
+
+data class SpeakerRow(
+    val id: Int,
+    val lineCount: Int,
+    val sid: Int?,
+    val manual: Boolean,
+    val manualSid: Int?,
+    val hasSample: Boolean,
+)
+
+data class MultiSpeakerState(
+    val enabled: Boolean,
+    val modelsInstalled: Boolean,
+    val canUse: Boolean,
+    val packId: String?,
+    val packTitle: String?,
+    val packSpeakers: Int,
+    val status: String,
+    val progress: Int?,
+    val speakers: List<SpeakerRow>,
+    val defaultSid: Int,
+    val lineCount: Int,
+)
+
+data class SpeakerPlanSnapshot(val speakerIds: IntArray?, val sids: Map<Int, Int>)
+
+private const val KEY_MULTI_SPEAKER_ENABLED = "multi_speaker_enabled"
+
+// 多人配音的后台分析引擎：
+// - 主线程持有本视频的声纹、已分析区间、字幕归属和用户选音，统一下发给 Narrator 与界面；
+// - 单个后台线程按播放位置分析窗口（下载/解码原声 -> 分段与声纹 -> 提交带会话号/跳转代次的结果），
+//   领先播放 90 秒暂停；拖动进度条会取消当前任务、增加跳转代次并丢弃迟到结果；
+// - 缺模型、无可用音轨、解码或模型失败时保持单音色播放并给出原因。
+class MultiSpeakerEngine(context: Context) {
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val prefs = app.getSharedPreferences("narration", Context.MODE_PRIVATE)
+    private val store = SpeakerModelStore(app)
+    private val audio = AudioSource(app)
+    private val lock = java.lang.Object()
+    private val listeners = mutableListOf<(MultiSpeakerState) -> Unit>()
+
+    private data class Control(
+        val sessionId: Int,
+        val enabled: Boolean,
+        val autoVoice: Boolean,
+        val clip: Clip?,
+        val cookie: String?,
+        val track: Track?,
+        val packId: String?,
+        val packSpeakers: Int,
+        val jumpGen: Int,
+        val positionMs: Long,
+        val durationMs: Long,
+        val ended: Boolean,
+        val retryToken: Int,
+    )
+
+    private class Ack {
+        var done = false
+        var committed = false
+    }
+
+    private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>)
+
+    @Volatile private var control = Control(0, false, false, null, null, null, null, 1, 0, 0L, 0L, false, 0)
+    @Volatile private var cancelGeneration = 0
+    @Volatile private var closed = false
+
+    // 主线程状态
+    private var sessionId = 0
+    private var clip: Clip? = null
+    private var cookie: String? = null
+    private var track: Track? = null
+    private var enabled = prefs.getBoolean(KEY_MULTI_SPEAKER_ENABLED, true)
+    private var autoVoice = true
+    private var packId: String? = null
+    private var packTitle: String? = null
+    private var packSpeakers = 1
+    private var defaultSid = 0
+    private var registry = SpeakerRegistry()
+    private val turns = mutableListOf<Turn>()
+    private val analyzed = mutableListOf<LongArray>()
+    private var speakerIds: IntArray? = null
+    private var atEnd = false
+    private var assignments = VoiceAssignments()
+    private val samples = HashMap<Int, FloatArray>()
+    private var statusText = "等待载入视频"
+    private var progress: Int? = null
+    private var jumpGen = 0
+    private var lastSeek = -1
+    private var positionMs = 0L
+    private var durationMs = 0L
+    private var retryToken = 0
+
+    // 仅分析线程访问
+    private var workerSession = -1
+    private val workerDone = HashSet<Int>()
+    private var workerDiarizer: SpeakerDiarizer? = null
+    private var workerModelKey = ""
+    private var workerFailed: String? = null
+    private var workerFailedRetry = -1
+    private var workerFailedSession = -1
+
+    private val worker = Thread(Runnable { workerLoop() }, "multi-speaker-analysis").apply { isDaemon = true }
+
+    init {
+        worker.start()
+    }
+
+    fun addListener(listener: (MultiSpeakerState) -> Unit) {
+        listeners.add(listener)
+        listener(buildState())
+    }
+
+    fun removeListener(listener: (MultiSpeakerState) -> Unit) {
+        listeners.remove(listener)
+    }
+
+    private fun notifyListeners() {
+        if (closed) return
+        val state = buildState()
+        for (listener in listeners.toList()) listener(state)
+    }
+
+    private fun planActive(): Boolean =
+        enabled && autoVoice && track != null && speakerIds != null && packId != null && packSpeakers > 1
+
+    private fun analysisActive(): Boolean =
+        enabled && autoVoice && track != null && clip != null && packId != null && packSpeakers > 1
+
+    private fun isModelsInstalled(): Boolean = store.paths() != null
+
+    private fun statusForIdle(): String = when {
+        track == null -> "等待载入视频"
+        !enabled -> "多人配音已关闭"
+        !autoVoice -> "中文配音已关闭"
+        packId == null -> "请选择多说话人本地音色包（VITS AISHELL-3）"
+        packSpeakers <= 1 -> "当前音色包只有 1 位说话人，请切换 VITS AISHELL-3"
+        !isModelsInstalled() -> "多人配音需要下载识别模型"
+        else -> "等待播放"
+    }
+
+    private fun buildState(): MultiSpeakerState {
+        val pack = packId?.let { VoicePackCatalog.byId(it) }
+        val canUse = pack != null && pack.speakers > 1
+        val ids = speakerIds
+        val profiles = registry.profiles()
+        val effective = if (canUse && pack != null && speakerIds != null) {
+            assignments.sids(pack.id, profiles.map { it.id }, pack.speakers)
+        } else emptyMap()
+        val rows = profiles.map { p ->
+            SpeakerRow(
+                id = p.id,
+                lineCount = ids?.count { it == p.id } ?: 0,
+                sid = effective[p.id],
+                manual = pack != null && assignments.isManual(pack.id, p.id),
+                manualSid = pack?.let { assignments.manualSid(it.id, p.id) },
+                hasSample = !samples[p.id].isNullOrEmpty(),
+            )
+        }
+        return MultiSpeakerState(
+            enabled = enabled,
+            modelsInstalled = isModelsInstalled(),
+            canUse = canUse,
+            packId = packId,
+            packTitle = packTitle,
+            packSpeakers = packSpeakers,
+            status = statusText,
+            progress = progress,
+            speakers = rows,
+            defaultSid = defaultSid,
+            lineCount = track?.lines?.size ?: 0,
+        )
+    }
+
+    // 新视频/分 P 的字幕准备好后开始一个分析会话，清空上一会话的声纹、区间、试听片段与手动选音。
+    fun setTrack(clip: Clip, cookie: String?, track: Track) {
+        sessionId++
+        this.clip = clip
+        this.cookie = cookie
+        this.track = track
+        registry = SpeakerRegistry()
+        turns.clear()
+        analyzed.clear()
+        samples.clear()
+        assignments = VoiceAssignments()
+        speakerIds = IntArray(track.lines.size) { -1 }
+        atEnd = false
+        jumpGen = 0
+        lastSeek = -1
+        positionMs = 0L
+        durationMs = 0L
+        retryToken++
+        cancelGeneration++
+        progress = null
+        statusText = statusForIdle()
+        publishControl()
+        notifyListeners()
+    }
+
+    fun reset() {
+        sessionId++
+        clip = null
+        cookie = null
+        track = null
+        registry = SpeakerRegistry()
+        turns.clear()
+        analyzed.clear()
+        samples.clear()
+        assignments = VoiceAssignments()
+        speakerIds = null
+        atEnd = false
+        jumpGen = 0
+        lastSeek = -1
+        positionMs = 0L
+        durationMs = 0L
+        retryToken++
+        cancelGeneration++
+        progress = null
+        statusText = "等待载入视频"
+        publishControl()
+        notifyListeners()
+    }
+
+    // 当前选中的音色：只有本地多说话人音色包才参与多人配音，系统 TTS 和单音色包沿用原逻辑。
+    fun setVoice(choice: VoiceChoice) {
+        val pack = localPackId(choice.engine)?.let { VoicePackCatalog.byId(it) }
+        val newId = pack?.id
+        val newSpeakers = pack?.speakers ?: 1
+        val changed = newId != packId || newSpeakers != packSpeakers
+        packId = newId
+        packTitle = pack?.title
+        packSpeakers = newSpeakers
+        defaultSid = choice.name?.toIntOrNull() ?: 0
+        if (changed) {
+            cancelGeneration++
+            progress = null
+            statusText = statusForIdle()
+        }
+        publishControl()
+        notifyListeners()
+    }
+
+    fun setEnabled(value: Boolean) {
+        if (enabled == value) return
+        enabled = value
+        prefs.edit().putBoolean(KEY_MULTI_SPEAKER_ENABLED, value).apply()
+        if (!value) {
+            cancelGeneration++
+            progress = null
+        }
+        statusText = statusForIdle()
+        publishControl()
+        notifyListeners()
+    }
+
+    // 每次播放 tick 调用（主线程）。seekCount 变化视为跳转：旧任务取消、代次加一、丢弃迟到结果，
+    // 但保留已提交的声纹、分析区间与用户选音，从新位置补齐缺口。
+    fun onTick(timeMs: Long, durationMs: Long, seekCount: Int, ended: Boolean, autoVoice: Boolean) {
+        if (closed) return
+        var changed = false
+        var controlChanged = false
+        if (this.autoVoice != autoVoice) {
+            this.autoVoice = autoVoice
+            if (!autoVoice) cancelGeneration++
+            progress = null
+            statusText = statusForIdle()
+            changed = true
+            controlChanged = true
+        }
+        if (timeMs != positionMs) {
+            positionMs = timeMs
+            controlChanged = true
+        }
+        if (durationMs > 0 && durationMs != this.durationMs) {
+            this.durationMs = durationMs
+            controlChanged = true
+        }
+        if (seekCount != lastSeek) {
+            val first = lastSeek < 0
+            lastSeek = seekCount
+            if (!first) {
+                jumpGen++
+                retryToken++
+                cancelGeneration++
+                progress = null
+                if (analysisActive()) statusText = "等待播放"
+                changed = true
+                controlChanged = true
+            }
+        }
+        if (ended != atEnd) {
+            atEnd = ended
+            recomputeSpeakers()
+            changed = true
+            controlChanged = true
+        }
+        if (controlChanged) publishControl()
+        if (changed) notifyListeners()
+    }
+
+    fun retry() {
+        retryToken++
+        cancelGeneration++
+        progress = null
+        if (analysisActive()) statusText = "等待播放"
+        publishControl()
+        notifyListeners()
+    }
+
+    fun onModelsChanged() {
+        retryToken++
+        publishControl()
+        notifyListeners()
+    }
+
+    fun assignVoice(speakerId: Int, sid: Int?) {
+        val id = packId ?: return
+        val pack = VoicePackCatalog.byId(id) ?: return
+        if (sid != null && sid !in 0 until pack.speakers) return
+        assignments.chooseManual(id, speakerId, sid)
+        notifyListeners()
+    }
+
+    fun plan(): SpeakerPlanSnapshot {
+        if (!planActive()) return SpeakerPlanSnapshot(null, emptyMap())
+        val ids = speakerIds ?: return SpeakerPlanSnapshot(null, emptyMap())
+        val id = packId ?: return SpeakerPlanSnapshot(null, emptyMap())
+        val pack = VoicePackCatalog.byId(id) ?: return SpeakerPlanSnapshot(null, emptyMap())
+        val sids = assignments.sids(pack.id, registry.profiles().map { it.id }, pack.speakers)
+        return SpeakerPlanSnapshot(ids.copyOf(), sids)
+    }
+
+    fun speakerAt(line: Int): Int {
+        if (!planActive()) return -1
+        val ids = speakerIds ?: return -1
+        return if (line in ids.indices) ids[line] else -1
+    }
+
+    fun sample(speakerId: Int): FloatArray? = samples[speakerId]
+
+    fun lineTextForSpeaker(speakerId: Int): String? {
+        val ids = speakerIds ?: return null
+        val lines = track?.lines ?: return null
+        for (i in ids.indices) {
+            if (ids[i] == speakerId) {
+                val text = lines.getOrNull(i)?.trim().orEmpty()
+                if (text.isNotEmpty()) return text
+            }
+        }
+        return null
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        cancelGeneration++
+        synchronized(lock) { runCatching { lock.notifyAll() } }
+        listeners.clear()
+    }
+
+    private fun publishControl() {
+        val c = Control(
+            sessionId, enabled, autoVoice, clip, cookie, track,
+            packId, packSpeakers, jumpGen, positionMs, durationMs, atEnd, retryToken,
+        )
+        synchronized(lock) {
+            control = c
+            runCatching { lock.notifyAll() }
+        }
+    }
+
+    private fun waitBriefly(ms: Long) {
+        synchronized(lock) {
+            if (!closed) runCatching { lock.wait(ms) }
+        }
+    }
+
+    private fun report(session: Int, text: String, value: Int?) {
+        main.post {
+            if (closed || session != sessionId) return@post
+            if (statusText == text && progress == value) return@post
+            statusText = text
+            progress = value
+            notifyListeners()
+        }
+    }
+
+    private fun friendlyError(error: Throwable?): String {
+        val raw = error?.message?.takeIf { it.isNotBlank() } ?: error?.javaClass?.simpleName ?: "未知错误"
+        return raw.replace(
+            "Invalid OfflineSpeakerDiarizationConfig: failed to create native OfflineSpeakerDiarization",
+            "识别模型加载失败",
+        ).replace(
+            "Invalid SpeakerEmbeddingExtractorConfig: failed to create native SpeakerEmbeddingExtractor",
+            "声纹模型加载失败",
+        ).take(100)
+    }
+
+    private fun workerLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        try {
+            while (true) {
+                val c = control
+                if (closed) break
+                if (c.sessionId != workerSession) {
+                    workerSession = c.sessionId
+                    workerDone.clear()
+                    workerFailed = null
+                    workerFailedRetry = -1
+                    workerFailedSession = -1
+                    closeDiarizer()
+                    runCatching { audio.cleanup(c.clip?.cid) }
+                }
+                val workerClip = c.clip
+                val workerTrack = c.track
+                if (!c.enabled || !c.autoVoice || workerTrack == null || workerClip == null ||
+                    c.packId == null || c.packSpeakers <= 1
+                ) {
+                    waitBriefly(250)
+                    continue
+                }
+                val paths = store.paths()
+                if (paths == null) {
+                    report(c.sessionId, "多人配音需要下载识别模型", null)
+                    waitBriefly(500)
+                    continue
+                }
+                if (workerFailed != null && workerFailedSession == c.sessionId && workerFailedRetry == c.retryToken) {
+                    report(c.sessionId, "多人分析不可用：$workerFailed", null)
+                    waitBriefly(500)
+                    continue
+                }
+                val modelKey = paths.segmentation.absolutePath + "|" + paths.embedding.absolutePath
+                if (workerDiarizer == null || workerModelKey != modelKey) {
+                    closeDiarizer()
+                    report(c.sessionId, "正在加载识别模型…", null)
+                    val created = runCatching { SpeakerDiarizer(paths) }
+                    val diarizer = created.getOrNull()
+                    if (diarizer == null) {
+                        val message = friendlyError(created.exceptionOrNull())
+                        workerFailed = message
+                        workerFailedSession = c.sessionId
+                        workerFailedRetry = c.retryToken
+                        report(c.sessionId, "多人分析不可用：$message", null)
+                        waitBriefly(500)
+                        continue
+                    }
+                    workerDiarizer = diarizer
+                    workerModelKey = modelKey
+                    workerFailed = null
+                }
+                val planner = WindowPlanner()
+                val next = planner.nextWindow(c.positionMs, c.durationMs, c.ended, workerDone)
+                if (next == null) {
+                    waitBriefly(250)
+                    continue
+                }
+                val cancelAt = cancelGeneration
+                val cancelled = { closed || cancelGeneration != cancelAt }
+                val session = c.sessionId
+                val jump = c.jumpGen
+                report(session, "正在识别说话人…", 0)
+                val result = runCatching {
+                    val file = audio.prepare(workerClip, c.cookie, { text, pct -> report(session, text, pct) }, cancelled)
+                    if (cancelled()) throw TaskCancelled()
+                    report(session, "正在解码原声", null)
+                    val pcm = audio.decode(file, next.startMs, next.endMs, cancelled)
+                    val speakers = workerDiarizer!!.analyze(
+                        pcm.samples,
+                        pcm.baseMs,
+                        next.retainedStartMs,
+                        next.retainedEndMs,
+                        cancelled,
+                    ) { p -> report(session, "正在识别说话人", p) }
+                    WindowResult(pcm, speakers)
+                }
+                val failure = result.exceptionOrNull()
+                if (failure != null) {
+                    if (failure is TaskCancelled || cancelled()) {
+                        waitBriefly(30)
+                        continue
+                    }
+                    val message = when (failure) {
+                        is AudioException -> failure.message ?: "音轨不可用"
+                        else -> friendlyError(failure)
+                    }
+                    workerFailed = message
+                    workerFailedSession = session
+                    workerFailedRetry = c.retryToken
+                    report(session, "多人分析不可用：$message", null)
+                    waitBriefly(500)
+                    continue
+                }
+                val ack = Ack()
+                main.post { handleResult(session, jump, next, result.getOrThrow(), ack) }
+                synchronized(lock) {
+                    while (!ack.done && !closed) {
+                        runCatching { lock.wait(50) }
+                    }
+                }
+                if (ack.committed) workerDone.add(next.index)
+            }
+        } finally {
+            closeDiarizer()
+            runCatching { audio.cleanup(null) }
+        }
+    }
+
+    private fun closeDiarizer() {
+        workerDiarizer?.let { runCatching { it.close() } }
+        workerDiarizer = null
+        workerModelKey = ""
+    }
+
+    private fun handleResult(session: Int, jump: Int, window: AnalysisWindow, result: WindowResult, ack: Ack) {
+        var committed = false
+        if (!closed && session == sessionId && jump == jumpGen && analysisActive()) {
+            applyWindow(window, result)
+            committed = true
+        }
+        synchronized(lock) {
+            ack.committed = committed
+            ack.done = true
+            runCatching { lock.notifyAll() }
+        }
+    }
+
+    private fun applyWindow(window: AnalysisWindow, result: WindowResult) {
+        val mapping = registry.assign(result.speakers)
+        for (ws in result.speakers) {
+            val global = mapping[ws.localId] ?: -1
+            if (global < 0) continue
+            for (seg in ws.segments) {
+                val start = maxOf(seg.startMs, window.retainedStartMs)
+                val end = minOf(seg.endMs, window.retainedEndMs)
+                if (end > start) turns.add(Turn(start, end, global))
+            }
+            val range = ws.sampleRange
+            if (range != null && range.size == 2 && range[1] > range[0]) {
+                val existing = samples[global]
+                val wanted = ((range[1] - range[0]) * result.pcm.sampleRate / 1000).toInt()
+                if (existing == null || wanted > existing.size) {
+                    val clip = slicePcm(result.pcm, range[0], range[1])
+                    if (clip != null && clip.isNotEmpty()) samples[global] = clip
+                }
+            }
+        }
+        addRange(analyzed, window.retainedStartMs, window.retainedEndMs)
+        recomputeSpeakers()
+        val count = registry.speakerCount
+        statusText = if (count > 0) "已识别 $count 位说话人" else "未识别到说话人，使用默认音色"
+        progress = null
+        notifyListeners()
+    }
+
+    private fun slicePcm(pcm: PcmWindow, startMs: Long, endMs: Long): FloatArray? {
+        val rate = pcm.sampleRate
+        val from = ((startMs - pcm.baseMs) * rate / 1000).toInt()
+        val to = ((endMs - pcm.baseMs) * rate / 1000).toInt()
+        if (from < 0 || to > pcm.samples.size || to <= from) return null
+        return pcm.samples.copyOfRange(from, to)
+    }
+
+    private fun addRange(ranges: MutableList<LongArray>, startMs: Long, endMs: Long) {
+        if (endMs <= startMs) return
+        ranges.add(longArrayOf(startMs, endMs))
+        val merged = mergeIntervals(ranges)
+        ranges.clear()
+        ranges.addAll(merged)
+    }
+
+    private fun recomputeSpeakers() {
+        val t = track ?: return
+        val covered: (Long, Long) -> Boolean = { start, end -> atEnd || coveredBy(analyzed, start, end) }
+        speakerIds = SpeakerMatcher.assign(t.bounds, turns, covered)
+    }
+}

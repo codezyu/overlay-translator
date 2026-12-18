@@ -71,4 +71,54 @@ object Bili {
             (segments[i/2].getDouble(if(i%2==0)"from" else "to")*1000).toLong()
         }, segments.map { it.getString("content").trim() })
     }
+
+    const val PLAYER_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    // DASH 音轨列表：只取 AAC（mp4a），按码率从低到高，方便设备解码并减少流量。
+    fun audio(clip: Clip, cookie: String?): List<BiliAudio> {
+        val conn = connect("$api/x/player/playurl?${clip.params}&fnval=16&fnver=0&fourk=1").apply {
+            setRequestProperty("User-Agent", PLAYER_UA)
+            setRequestProperty("Referer", "https://www.bilibili.com/")
+            if (!cookie.isNullOrEmpty()) setRequestProperty("Cookie", cookie)
+        }
+        val obj = try {
+            conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
+        }
+        if (obj.has("code") && obj.optInt("code") != 0) {
+            val message = obj.optString("message").takeIf { it.isNotBlank() }
+            error("B站返回 ${obj.optInt("code")}" + if (message != null) "：$message" else "")
+        }
+        val data = obj.optJSONObject("data") ?: error("未返回可播放音轨")
+        val array = data.optJSONObject("dash")?.optJSONArray("audio") ?: error("未返回可播放音轨")
+        val result = ArrayList<BiliAudio>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val codec = item.optString("codecs")
+            if (!codec.startsWith("mp4a")) continue
+            val primary = item.optString("baseUrl").ifBlank { item.optString("base_url") }
+            if (primary.isBlank()) continue
+            val backups = ArrayList<String>()
+            val backupArray = item.optJSONArray("backupUrl") ?: item.optJSONArray("backup_url")
+            if (backupArray != null) {
+                for (j in 0 until backupArray.length()) {
+                    val url = backupArray.optString(j)
+                    if (url.isNotBlank() && url != primary) backups.add(url)
+                }
+            }
+            result.add(BiliAudio(item.optInt("id"), item.optLong("bandwidth"), codec, primary, backups))
+        }
+        check(result.isNotEmpty()) { "未返回可播放音轨" }
+        result.sortWith(compareBy<BiliAudio> { it.bandwidth }.thenBy { it.id })
+        return result
+    }
 }
+
+data class BiliAudio(
+    val id: Int,
+    val bandwidth: Long,
+    val codec: String,
+    val url: String,
+    val backups: List<String>,
+)

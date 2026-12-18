@@ -44,6 +44,11 @@ class MainActivity : Activity() {
     private var subtitleFirst = 0
     private var subtitleFocus = -1
     private val subtitleRows = mutableListOf<TextView>()
+    private lateinit var multiSpeaker: MultiSpeakerEngine
+    private var multiDialog: MultiSpeakerDialog? = null
+    private lateinit var multiButton: Button
+    private lateinit var multiState: TextView
+    private val multiListener: (MultiSpeakerState) -> Unit = { onMultiSpeakerState(it) }
     private var scrollTarget: Pair<Int, Boolean>? = null
     private val subtitlePreDraw = ViewTreeObserver.OnPreDrawListener {
         val pending = scrollTarget
@@ -112,6 +117,36 @@ class MainActivity : Activity() {
         clearSubtitles()
         backgroundPlayback(false)
         voice.reset()
+        if (::multiSpeaker.isInitialized) multiSpeaker.reset()
+    }
+
+    private fun onMultiSpeakerState(state: MultiSpeakerState) {
+        applySpeakerPlan()
+        if (!::multiState.isInitialized) return
+        multiState.text = multiStateText(state)
+        multiButton.text = if (state.speakers.isNotEmpty()) "多人配音 · ${state.speakers.size} 位说话人" else "多人配音"
+    }
+
+    private fun multiStateText(state: MultiSpeakerState): String {
+        val parts = ArrayList<String>()
+        parts.add(state.status)
+        if (state.progress != null && state.status.startsWith("正在")) parts.set(0, "${state.status} ${state.progress}%")
+        if (state.speakers.isNotEmpty()) {
+            val names = state.speakers.take(4).joinToString("、") { "说话人${it.id + 1}(${it.lineCount}句)" }
+            parts.add(names + if (state.speakers.size > 4) " 等" else "")
+        }
+        return parts.joinToString(" · ")
+    }
+
+    private fun applySpeakerPlan() {
+        if (!::voice.isInitialized) return
+        val t = track
+        if (t == null || !::multiSpeaker.isInitialized) {
+            voice.setSpeakerPlan(null, null, emptyMap())
+            return
+        }
+        val plan = multiSpeaker.plan()
+        voice.setSpeakerPlan(t, plan.speakerIds, plan.sids)
     }
 
     private fun clearSubtitles() {
@@ -205,6 +240,8 @@ class MainActivity : Activity() {
         caption = findViewById(R.id.caption)
         subtitleScroll = findViewById(R.id.subtitle_scroll)
         subtitleList = findViewById(R.id.subtitle_list)
+        multiButton = findViewById(R.id.multi_speaker)
+        multiState = findViewById(R.id.multi_state)
         subtitleScroll.viewTreeObserver.addOnPreDrawListener(subtitlePreDraw)
         findViewById<View>(R.id.stage).apply {
             clipToOutline = true
@@ -278,6 +315,8 @@ class MainActivity : Activity() {
         }
         val voiceState=findViewById<TextView>(R.id.voice_state)
         val voiceButton = findViewById<Button>(R.id.voice_options)
+        multiSpeaker = MultiSpeakerEngine(this)
+        multiSpeaker.addListener(multiListener)
         voice = Narrator(this, { choice ->
             selectedVoice = choice
             val packId = localPackId(choice.engine)
@@ -290,13 +329,23 @@ class MainActivity : Activity() {
                 if (detail != null) "$title · $detail" else title
             } else choice.name ?: "默认中文"
             voiceButton.text = "音色与试听  ·  $label"
+            multiSpeaker.setVoice(choice)
+            applySpeakerPlan()
         }) { voiceState.text = it }
+        multiSpeaker.setVoice(selectedVoice)
         action(R.id.voice_options) { chooseVoice() }
+        multiButton.setOnClickListener {
+            if (multiDialog == null) {
+                multiDialog = MultiSpeakerDialog(this, multiSpeaker) { multiDialog = null }.also { it.show() }
+            }
+        }
         findViewById<Switch>(R.id.auto_voice).setOnCheckedChangeListener { _,checked ->
             enabledVoice=checked
+            multiSpeaker.setAutoVoice(checked)
             voiceState.visibility=if(checked) View.VISIBLE else View.GONE
             if (!checked) {
                 voice.reset()
+                applySpeakerPlan()
                 if (catchUp.holding) resumeHeldVideo()
                 cancelHold()
             }
@@ -399,8 +448,14 @@ class MainActivity : Activity() {
             val sub=runCatching { Bili.subtitles(item,cookie) }
             runOnUiThread {
                 if(id==generation){
-                    track=sub.getOrNull()
+                    val newTrack = sub.getOrNull()
+                    track = newTrack
                     caption.text=track?.let { "${it.language} · ${it.bounds.size/2} 条" } ?: "字幕不可用 · "+(sub.exceptionOrNull()?.message?.substringBefore('?') ?: "请求失败")
+                    val loadedClip = clip
+                    if (newTrack != null && loadedClip != null) {
+                        multiSpeaker.setTrack(loadedClip, cookie, newTrack)
+                        applySpeakerPlan()
+                    }
                 }
             }
         }
@@ -443,7 +498,7 @@ class MainActivity : Activity() {
             for(const event of ['seeking','ended'])v.addEventListener(event,()=>delete v.dataset.hold);
             v.addEventListener('seeked',()=>{v.dataset.jumps=String(+v.dataset.jumps+1);syncVol()})}
             $cmd;
-            return JSON.stringify({t:v.currentTime,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume})
+            return JSON.stringify({t:v.currentTime,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
         })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
     }
     private val tick=object:Runnable{
@@ -471,7 +526,10 @@ class MainActivity : Activity() {
                     else -> "播放"
                 }
                 playback.text="$phase · ${time/1000} 秒 · 跳转 $seekCount 次 · 实际音量 ${(100*data.getDouble("a")).toInt()}%"
+                val rawDuration = data.optDouble("d", 0.0)
+                val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
                 track?.let {
+                    multiSpeaker.onTick(time, durationMs, seekCount, ended, enabledVoice)
                     val i=active(it.bounds,time)
                     if (enabledVoice) {
                         voice.sync(it,i,time,running || held,seekCount,data.getDouble("r"),ended)
@@ -488,7 +546,9 @@ class MainActivity : Activity() {
                         }
                     }
                     val pos=if(i<0)"间隔" else "第 ${i+1} 条"
-                    caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos"
+                    val speaker = multiSpeaker.speakerAt(i)
+                    caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos" +
+                        if (speaker >= 0) " · 说话人 ${speaker + 1}" else ""
                     updateSubtitles(it, i)
                 }
                 val decision = playbackState.tick(
@@ -537,6 +597,7 @@ class MainActivity : Activity() {
         foreground=false
         playbackState.leaveForeground()
         CookieManager.getInstance().flush()
+        multiDialog?.onActivityPause()
         if (voicePicker != null) {
             // 试听面板打开时视频已被暂停，离开前台不应保留后台服务。
             voicePicker?.stopPreview()
@@ -554,7 +615,13 @@ class MainActivity : Activity() {
         backgroundPlayback(false)
         playbackState.reset()
         generation++
+        multiDialog?.dismiss()
+        multiDialog = null
         voicePicker?.dismiss()
+        if (::multiSpeaker.isInitialized) {
+            multiSpeaker.removeListener(multiListener)
+            multiSpeaker.close()
+        }
         voice.close()
         timer.removeCallbacksAndMessages(null);worker.shutdownNow()
         web.stopLoading();web.destroy();super.onDestroy()

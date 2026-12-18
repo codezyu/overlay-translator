@@ -1,0 +1,460 @@
+package app.interpreter.bili
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
+
+// 多人配音设置与试听：模型下载、启用开关、已识别说话人列表（原声试听 / 配音试听 / 手动选音）。
+// 不暂停视频；试听在独立 worker 上合成，关闭窗口即释放。
+class MultiSpeakerDialog(
+    private val activity: Activity,
+    private val engine: MultiSpeakerEngine,
+    private val onClose: () -> Unit = {},
+) {
+    private val app = activity.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val store = SpeakerModelStore(app)
+    private val downloads = SpeakerModelDownloads.get(app)
+    private val pvStore = VoicePackStore(app)
+    private val previewText = "你好，这是中文配音试听。今天的故事，从这里开始。"
+    private var latest: MultiSpeakerState? = null
+    private var closed = false
+    private var autoChain = false
+    private var settingSwitch = false
+    private var lastSpeakerSig = ""
+    private var lastModelsSig = ""
+    private var previewToken = 0
+    private var previewPlayer: MediaPlayer? = null
+    private var previewFile: File? = null
+    private var previewTts: SherpaTts? = null
+    private var previewPackId: String? = null
+    private val modelRows = mutableMapOf<String, ModelRow>()
+    private val worker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "multi-speaker-preview").apply { isDaemon = true }
+    }
+
+    private class ModelRow(val status: TextView, val action: Button)
+
+    private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
+
+    private fun label(text: String, size: Float, color: String, top: Int = 0, bottom: Int = 0) =
+        TextView(activity).apply {
+            this.text = text
+            textSize = size
+            setTextColor(Color.parseColor(color))
+            setPadding(0, dp(top), 0, dp(bottom))
+        }
+
+    private fun actionButton(text: String, color: String = "#EFF4FF") =
+        Button(activity).apply {
+            this.text = text
+            setAllCaps(false)
+            textSize = 14f
+            setTextColor(Color.parseColor(color))
+            setBackgroundColor(Color.TRANSPARENT)
+            setMinimumHeight(dp(40))
+            setMinimumWidth(0)
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+
+    private val statusView = label("", 14f, "#EFF4FF")
+    private val retryButton = actionButton("重试", "#6DE3C5")
+    private val enableSwitch = Switch(activity).apply {
+        text = "启用多人配音"
+        textSize = 15f
+        setTextColor(Color.parseColor("#EFF4FF"))
+        setMinimumHeight(dp(48))
+    }
+    private val packHint = label("", 13f, "#B3C0D4", top = 4, bottom = 4)
+    private val modelsTitle = label("识别模型（独立于音色包，共约 ${formatBytes(SpeakerModelCatalog.totalBytes)}）", 13f, "#9FACBF", top = 12, bottom = 2)
+    private val modelsBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val modelsAction = actionButton("全部下载")
+    private val speakersTitle = label("已识别说话人", 14f, "#EFF4FF", top = 12, bottom = 4)
+    private val speakersBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val auditionHint = label("", 13f, "#B3C0D4", top = 6)
+
+    private val content = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(8), dp(20), dp(10))
+    }
+
+    private val dialog = AlertDialog.Builder(activity)
+        .setTitle("多人配音")
+        .setView(ScrollView(activity).apply { addView(content) })
+        .setNegativeButton("关闭", null)
+        .create()
+
+    private val stateListener: (MultiSpeakerState) -> Unit = { state -> render(state) }
+
+    private val downloadListener: () -> Unit = {
+        if (!closed) {
+            renderModels()
+            renderStatus(latest)
+            val sig = modelsSignature()
+            if (sig != lastModelsSig) {
+                lastModelsSig = sig
+                engine.onModelsChanged()
+            }
+            if (autoChain && !downloads.isBusy()) advanceChain()
+        }
+    }
+
+    fun show() {
+        build()
+        dialog.setOnDismissListener {
+            closed = true
+            stopPreview()
+            engine.removeListener(stateListener)
+            downloads.removeListener(downloadListener)
+            worker.execute {
+                runCatching { previewTts?.close() }
+                previewTts = null
+                previewPackId = null
+            }
+            worker.shutdown()
+            onClose()
+        }
+        lastModelsSig = modelsSignature()
+        downloads.addListener(downloadListener)
+        engine.addListener(stateListener)
+        dialog.show()
+    }
+
+    fun dismiss() {
+        if (!closed) dialog.dismiss()
+    }
+
+    fun onActivityPause() {
+        if (!closed) stopPreview()
+    }
+
+    private fun build() {
+        val statusRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        statusRow.addView(statusView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        statusRow.addView(retryButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        retryButton.setOnClickListener { engine.retry() }
+        content.addView(statusRow)
+        enableSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!settingSwitch) engine.setEnabled(checked)
+        }
+        content.addView(enableSwitch)
+        content.addView(packHint)
+        content.addView(modelsTitle)
+        content.addView(modelsBox)
+        content.addView(modelsAction)
+        content.addView(speakersTitle)
+        content.addView(speakersBox)
+        content.addView(auditionHint)
+        buildModelRows()
+        modelsAction.setOnClickListener {
+            val missing = SpeakerModelCatalog.models.filter { store.installedDir(it) == null }
+            if (missing.isNotEmpty() && !downloads.isBusy()) {
+                autoChain = true
+                downloads.start(missing.first())
+            }
+        }
+        renderModels()
+    }
+
+    private fun buildModelRows() {
+        modelsBox.removeAllViews()
+        modelRows.clear()
+        for (model in SpeakerModelCatalog.models) {
+            val title = label(model.title, 14f, "#EFF4FF", top = 6)
+            val desc = label("${model.summary} · ${formatBytes(model.bytes)}", 12f, "#9FACBF")
+            val status = label("", 12f, "#6DE3C5", top = 2, bottom = 2)
+            val button = actionButton("下载")
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val textBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            textBox.addView(title)
+            textBox.addView(desc)
+            textBox.addView(status)
+            row.addView(textBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            modelsBox.addView(row)
+            modelRows[model.id] = ModelRow(status, button)
+            button.setOnClickListener {
+                val state = downloads.state(model)
+                when {
+                    state.downloading -> downloads.cancel(model)
+                    store.installedDir(model) != null -> Unit
+                    downloads.isBusy() -> Unit
+                    else -> downloads.start(model)
+                }
+            }
+        }
+    }
+
+    private fun modelsSignature(): String = SpeakerModelCatalog.models.joinToString(",") {
+        if (store.installedDir(it) != null) "1" else "0"
+    }
+
+    private fun advanceChain() {
+        val missing = SpeakerModelCatalog.models.filter { store.installedDir(it) == null }
+        if (missing.isEmpty() || SpeakerModelCatalog.models.any { downloads.state(it).notice != null }) {
+            autoChain = false
+            return
+        }
+        downloads.start(missing.first())
+    }
+
+    private fun renderModels() {
+        val busy = downloads.isBusy()
+        var anyMissing = false
+        for (model in SpeakerModelCatalog.models) {
+            val row = modelRows[model.id] ?: continue
+            val state = downloads.state(model)
+            val installed = store.installedDir(model) != null
+            if (!installed) anyMissing = true
+            row.status.text = when {
+                state.downloading -> {
+                    val percent = if (state.total > 0) (state.done * 100 / state.total).toInt() else 0
+                    "下载中 $percent%（${formatBytes(state.done)} / ${formatBytes(state.total)}）"
+                }
+                state.notice != null -> state.notice
+                installed -> "已安装 · ${formatBytes(model.bytes)}"
+                else -> "未下载 · ${formatBytes(model.bytes)}"
+            }
+            row.action.text = when {
+                state.downloading -> "取消"
+                installed -> "已安装"
+                else -> "下载"
+            }
+            row.action.isEnabled = state.downloading || (!installed && !busy)
+        }
+        modelsAction.isEnabled = !busy && anyMissing
+        modelsAction.text = if (busy) "下载中…" else "全部下载"
+    }
+
+    private fun render(state: MultiSpeakerState) {
+        if (closed) return
+        latest = state
+        renderStatus(state)
+        settingSwitch = true
+        if (enableSwitch.isChecked != state.enabled) enableSwitch.isChecked = state.enabled
+        settingSwitch = false
+        packHint.text = when {
+            !state.canUse && state.packId == null ->
+                "当前使用系统语音或默认音色，多人配音需要本地多说话人音色包。请在「音色与试听」里切换「多说话人 · VITS AISHELL-3」。"
+            !state.canUse ->
+                "当前音色包「${state.packTitle ?: state.packId ?: "当前音色"}」只有 1 位说话人，无法区分角色。请切换「多说话人 · VITS AISHELL-3」。"
+            !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
+            state.lineCount == 0 -> "载入带中文字幕的视频后自动分析说话人。"
+            else -> "同一人跨句沿用同一音色；已开始的句子不会被换音色打断，改动只影响后续句子和回放。"
+        }
+        val sig = buildString {
+            append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
+            for (row in state.speakers) {
+                append('|').append(row.id).append(',').append(row.lineCount).append(',').append(row.sid)
+                append(',').append(row.manual).append(',').append(row.manualSid).append(',').append(row.hasSample)
+            }
+        }
+        if (sig != lastSpeakerSig) {
+            lastSpeakerSig = sig
+            buildSpeakers(state)
+        }
+    }
+
+    private fun renderStatus(state: MultiSpeakerState?) {
+        if (closed) return
+        val s = state ?: return
+        val progressText = s.progress?.let { if (s.status.startsWith("正在")) " ${it}%" else "" }.orEmpty()
+        statusView.text = s.status + progressText
+        retryButton.visibility = if (s.status.startsWith("多人分析不可用")) View.VISIBLE else View.GONE
+    }
+
+    private fun buildSpeakers(state: MultiSpeakerState) {
+        speakersBox.removeAllViews()
+        if (state.speakers.isEmpty()) {
+            speakersBox.addView(label("尚未识别到说话人。开始播放后会自动分析当前视频里的说话人。", 13f, "#9FACBF"))
+            return
+        }
+        for (row in state.speakers) {
+            val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val voiceText = when {
+                row.sid == null -> "默认音色"
+                row.manual -> "音色 ${row.sid + 1}（手动）"
+                else -> "音色 ${row.sid + 1}（自动）"
+            }
+            val title = label("说话人 ${row.id + 1} · 已配音 ${row.lineCount} 句 · $voiceText", 14f, "#EFF4FF", top = 8)
+            val buttons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val raw = actionButton("原声试听")
+            val tts = actionButton("配音试听")
+            val pick = actionButton("选择音色")
+            raw.isEnabled = row.hasSample
+            raw.alpha = if (row.hasSample) 1f else 0.4f
+            tts.isEnabled = state.canUse
+            tts.alpha = if (state.canUse) 1f else 0.4f
+            pick.isEnabled = state.canUse
+            pick.alpha = if (state.canUse) 1f else 0.4f
+            buttons.addView(raw, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            buttons.addView(tts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            buttons.addView(pick, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            box.addView(title)
+            box.addView(buttons)
+            speakersBox.addView(box)
+            raw.setOnClickListener { auditionOriginal(row.id) }
+            tts.setOnClickListener { auditionTts(row) }
+            pick.setOnClickListener { pickVoice(row) }
+        }
+    }
+
+    private fun pickVoice(row: SpeakerRow) {
+        val state = latest ?: return
+        val pack = state.packId?.let { VoicePackCatalog.byId(it) } ?: return
+        if (pack.speakers <= 1) return
+        val count = pack.speakers
+        val labels = Array<CharSequence>(count + 1) { i ->
+            if (i == 0) "恢复自动分配" else "音色 ${i}（说话人 $i）"
+        }
+        val checked = row.manualSid?.takeIf { it in 0 until count }?.plus(1) ?: 0
+        AlertDialog.Builder(activity)
+            .setTitle("说话人 ${row.id + 1} 的音色")
+            .setSingleChoiceItems(labels, checked) { d, which ->
+                engine.assignVoice(row.id, if (which == 0) null else which - 1)
+                d.dismiss()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun auditionOriginal(speakerId: Int) {
+        stopPreview()
+        val samples = engine.sample(speakerId)
+        if (samples == null || samples.isEmpty()) {
+            auditionHint.text = "暂无该说话人的原声样本"
+            return
+        }
+        val token = previewToken
+        auditionHint.text = "正在准备原声…"
+        worker.execute {
+            if (closed) return@execute
+            val out = runCatching { File.createTempFile("speaker-raw-", ".wav", app.cacheDir) }.getOrNull()
+            val ok = out != null && runCatching {
+                writeWavMono16k(out, samples)
+                true
+            }.getOrDefault(false)
+            main.post {
+                if (closed || token != previewToken) {
+                    out?.delete()
+                    return@post
+                }
+                val wav = if (out != null && ok) out else null
+                if (wav == null) {
+                    out?.delete()
+                    auditionHint.text = "原声试听准备失败"
+                    return@post
+                }
+                playFile(wav, "正在播放说话人 ${speakerId + 1} 的原声…")
+            }
+        }
+    }
+
+    private fun auditionTts(row: SpeakerRow) {
+        val state = latest ?: return
+        val pack = state.packId?.let { VoicePackCatalog.byId(it) } ?: return
+        if (pack.speakers <= 1) {
+            Toast.makeText(activity, "请先切换多说话人本地音色包", Toast.LENGTH_SHORT).show()
+            return
+        }
+        stopPreview()
+        val token = previewToken
+        val sid = (row.sid ?: state.defaultSid).coerceIn(0, maxOf(0, pack.speakers - 1))
+        val line = engine.lineTextForSpeaker(row.id)?.let { if (it.length > 60) it.take(60) else it } ?: previewText
+        auditionHint.text = "正在加载音色并合成试听…"
+        worker.execute {
+            if (closed) return@execute
+            val dir = pvStore.installedDir(pack)
+            if (dir == null) {
+                main.post { if (!closed && token == previewToken) auditionHint.text = "音色包不可用，请重新下载" }
+                return@execute
+            }
+            val tts = runCatching {
+                if (previewTts == null || previewPackId != pack.id) {
+                    runCatching { previewTts?.close() }
+                    previewTts = null
+                    SherpaTts(pack, dir).also {
+                        previewTts = it
+                        previewPackId = pack.id
+                    }
+                } else previewTts!!
+            }.getOrNull()
+            if (tts == null) {
+                main.post { if (!closed && token == previewToken) auditionHint.text = "本地音色加载失败，无法试听" }
+                return@execute
+            }
+            val out = runCatching { File.createTempFile("speaker-tts-", ".wav", app.cacheDir) }.getOrNull()
+            val ok = out != null && runCatching { tts.synthesize(line, sid, out) }.getOrDefault(false)
+            main.post {
+                if (closed || token != previewToken) {
+                    out?.delete()
+                    return@post
+                }
+                val wav = if (out != null && ok) out else null
+                if (wav == null) {
+                    out?.delete()
+                    auditionHint.text = "配音试听失败：无法生成音频"
+                } else {
+                    playFile(wav, "正在播放配音试听（音色 ${sid + 1}）…")
+                }
+            }
+        }
+    }
+
+    private fun playFile(file: File, message: String) {
+        stopPreview()
+        val token = ++previewToken
+        runCatching {
+            val mp = MediaPlayer()
+            previewPlayer = mp
+            previewFile = file
+            mp.setDataSource(file.absolutePath)
+            mp.setOnCompletionListener { player ->
+                if (previewPlayer === player && token == previewToken) stopPreview()
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                stopPreview()
+                auditionHint.text = "试听播放失败"
+                true
+            }
+            mp.prepare()
+            mp.start()
+            auditionHint.text = message
+        }.onFailure {
+            stopPreview()
+            auditionHint.text = "试听播放失败：${it.message ?: "播放错误"}"
+        }
+    }
+
+    private fun stopPreview() {
+        previewToken++
+        previewPlayer?.let { p ->
+            runCatching { if (p.isPlaying) p.stop() }
+            runCatching { p.release() }
+        }
+        previewPlayer = null
+        previewFile?.delete()
+        previewFile = null
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024L * 1024 * 1024 -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
+        else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024))
+    }
+}

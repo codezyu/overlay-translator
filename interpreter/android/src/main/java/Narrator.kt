@@ -15,9 +15,15 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private val main = Handler(Looper.getMainLooper())
     private val cache = context.cacheDir
     private val ready = mutableMapOf<Int, File>()
-    private val failed = mutableSetOf<Int>()
+    private val readySid = mutableMapOf<Int, Int>()
+    private val failedSid = mutableMapOf<Int, Int>()
     private var pending: Job? = null
-    private data class Job(val index: Int, val file: File)
+    private var jobSeq = 0
+    private data class Job(val index: Int, val file: File, val sid: Int, val seq: Int)
+    // 多人配音方案：字幕行 -> 全局说话人编号，说话人 -> 当前音色包的 sid。planTrack 与当前 Track 不同时不生效。
+    private var planTrack: Track? = null
+    private var lineSpeakers: IntArray? = null
+    private var speakerSids: Map<Int, Int> = emptyMap()
     private var engineReady = false
     private var closed = false
     private var track: Track? = null
@@ -118,8 +124,11 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                 pending?.file?.delete()
                 pending = null
                 val keep = playback.line
-                ready.keys.filter { it != keep }.forEach { ready.remove(it)?.delete() }
-                failed.clear()
+                ready.keys.filter { it != keep }.forEach {
+                    ready.remove(it)?.delete()
+                    readySid.remove(it)
+                }
+                failedSid.clear()
             }
             val choice = VoiceChoice(localEngine(pack.id), target.toString())
             app.saveVoice(choice)
@@ -194,33 +203,50 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         onChoice(choice)
         speech?.engine?.setOnUtteranceProgressListener(object: UtteranceProgressListener() {
             override fun onStart(id: String) {}
-            override fun onDone(id: String) = finish(id,true)
-            override fun onError(id: String) = finish(id,false)
+            override fun onDone(id: String) = finishSystem(id,true)
+            override fun onError(id: String) = finishSystem(id,false)
         })
         engineReady = true
         status("系统中文语音已就绪")
     }
 
-    private fun finish(id: String, ok: Boolean) {
+    private fun finishSystem(id: String, ok: Boolean) {
         main.post {
             val job = pending
-            if (job == null || id != job.file.name) {
+            if (job == null || job.file.name != id) {
                 File(cache, id).delete()
                 return@post
             }
-            pending = null
-            if (ok && job.file.length()>0) {
-                if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
-                ready[job.index] = job.file
-            }
-            else {
-                job.file.delete()
-                failed.add(job.index)
-                status("第 ${job.index+1} 条合成失败，请检查中文语音")
-            }
+            finishJob(job, ok)
         }
     }
 
+    // 只接受仍是当前 pending 的任务结果；过期任务的文件直接删除，不覆盖新任务或清空它的状态。
+    private fun finishJob(job: Job, ok: Boolean) {
+        if (closed) {
+            job.file.delete()
+            return
+        }
+        if (pending !== job) {
+            job.file.delete()
+            return
+        }
+        pending = null
+        val current = if (track != null) resolvedSid(job.index) else job.sid
+        if (ok && job.file.length() > 0 && current == job.sid) {
+            if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
+            ready[job.index] = job.file
+            readySid[job.index] = job.sid
+        } else if (ok && current != job.sid) {
+            job.file.delete()
+        } else {
+            job.file.delete()
+            failedSid[job.index] = job.sid
+            status("第 ${job.index + 1} 条合成失败，请检查中文语音")
+        }
+    }
+
+    // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
     fun reset() {
         playback.clear()
         if (engineReady) speech?.engine?.stop()
@@ -228,39 +254,90 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         pending = null
         ready.values.forEach { it.delete() }
         ready.clear()
-        failed.clear()
+        readySid.clear()
+        failedSid.clear()
         queue = null
         track = null
         jumps = -1
     }
 
+    // 字幕行归属或说话人音色变化时调用（主线程）。只失效尚未开始播放的行中音色已变的预合成文件/失败标记，
+    // 正在朗读的行保持原音色；之后由 prepareAhead 按播放顺序重新合成。
+    fun setSpeakerPlan(track: Track?, lines: IntArray?, sids: Map<Int, Int>) {
+        planTrack = track
+        lineSpeakers = lines?.copyOf()
+        speakerSids = sids
+        reconcile()
+    }
+
+    private fun reconcile() {
+        val currentTrack = track ?: return
+        if (planTrack !== currentTrack) return
+        val q = queue ?: return
+        val indices = HashSet<Int>()
+        indices.addAll(ready.keys)
+        indices.addAll(readySid.keys)
+        indices.addAll(failedSid.keys)
+        pending?.let { indices.add(it.index) }
+        for (i in indices) {
+            if (i < q.next || i == playback.line) continue
+            val want = resolvedSid(i)
+            val rSid = readySid[i]
+            if (rSid != null && rSid != want) {
+                ready.remove(i)?.delete()
+                readySid.remove(i)
+            }
+            val job = pending
+            if (job != null && job.index == i && job.sid != want) {
+                pending = null
+                job.file.delete()
+            }
+            val fSid = failedSid[i]
+            if (fSid != null && fSid != want) failedSid.remove(i)
+        }
+    }
+
+    private fun resolvedSid(index: Int): Int {
+        val localTts = local ?: return 0
+        val maxSid = maxOf(0, localTts.speakers - 1)
+        if (localTts.speakers > 1 && planTrack === track) {
+            val lines = lineSpeakers
+            if (lines != null && index in lines.indices) {
+                val speaker = lines[index]
+                if (speaker >= 0) speakerSids[speaker]?.let { return it.coerceIn(0, maxSid) }
+            }
+        }
+        return localSid.coerceIn(0, maxSid)
+    }
+
     private fun prepareAhead(t: Track, cursor: Int) {
         if (pending != null) return
         val i = (cursor until minOf(t.lines.size,cursor+4)).firstOrNull {
-            it !in ready && it !in failed
+            it !in ready && it !in failedSid
         } ?: return
         val file = try {
             File.createTempFile("voice-", ".wav",cache)
         } catch (_:java.io.IOException) {
-            failed.add(i)
+            failedSid[i] = resolvedSid(i)
             status("无法写入配音缓存，请检查可用空间")
             return
         }
-        pending = Job(i,file)
+        val sid = resolvedSid(i)
+        val job = Job(i, file, sid, ++jobSeq)
+        pending = job
         if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
         val line = t.lines[i]
         val localTts = local
         if (localTts != null) {
-            val sid = localSid
             localWork.execute {
                 val ok = runCatching { localTts.synthesize(line, sid, file) }.getOrDefault(false)
-                finish(file.name, ok)
+                main.post { finishJob(job, ok) }
             }
             return
         }
         val system = speech
         if (system == null || system.engine.synthesizeToFile(line,android.os.Bundle(),file,file.name) != TextToSpeech.SUCCESS)
-            finish(file.name,false)
+            finishJob(job,false)
     }
 
     fun sync(t: Track, index: Int, ms: Long, running: Boolean, seeks: Int,
@@ -275,8 +352,11 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val q = queue ?: return
         now = ms
         rate = speed
-        while (q.next in failed) q.advance()
-        ready.keys.filter { it < q.next }.forEach { ready.remove(it)?.delete() }
+        while (q.next in failedSid) q.advance()
+        ready.keys.filter { it < q.next }.forEach {
+            ready.remove(it)?.delete()
+            readySid.remove(it)
+        }
         prepareAhead(t, q.next)
         playback.sync(
             index = q.next,
