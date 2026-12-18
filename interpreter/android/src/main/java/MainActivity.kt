@@ -619,7 +619,7 @@ class MainActivity : Activity() {
         val old = track
         if (old === updated) return
         if (old != null && updated.lines.size >= old.lines.size &&
-            old.lines.indices.all { old.lines[it] == updated.lines[it] } &&
+            old.lines.indices.all { old.lines[it] == updated.lines[it] && old.spoken(it) == updated.spoken(it) && old.readings.getOrNull(it) == updated.readings.getOrNull(it) } &&
             old.bounds.indices.all { old.bounds[it] == updated.bounds[it] }) {
             voice.extend(old,updated)
         }

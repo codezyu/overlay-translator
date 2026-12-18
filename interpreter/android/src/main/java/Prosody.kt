@@ -49,7 +49,7 @@ fun sentencePlan(lines: List<Cue>, ends: JSONArray? = null): List<Cue> {
             (ends != null || next.start - cue.end <= 450)
         if (!join) { first = i+1; length = 0 }
         val mark = if (cue.text.last() in stops + marks) "" else boundaries[i].orEmpty()
-        cue.copy(text = cue.text + mark, reading = Reading(join))
+        cue.copy(text = cue.text + mark, spoken = cue.spoken + mark, reading = Reading(join))
     }
 }
 

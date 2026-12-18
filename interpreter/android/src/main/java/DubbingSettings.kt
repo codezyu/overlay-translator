@@ -276,7 +276,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         }.show()
     }
     val polish = CheckBox(this).apply {
-        this.text = "也为中文字幕补标点"
+        this.text = "也为中文字幕补标点（Go 同时生成英文读音）"
         isChecked = old.polish
         minHeight = dp(48)
         group.addView(this)

@@ -385,7 +385,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val job = Job(i,file,resolvedVoice(i),++jobSeq)
         pending = job
         if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
-        synthesize(job,t.lines.subList(i,end+1).joinToString(""),job.voice)
+        synthesize(job,(i..end).joinToString("") { t.spoken(it) },job.voice)
     }
 
     // Only the immutable suffix changed. Keep the active MediaPlayer and pending synthesis.

@@ -46,7 +46,7 @@ class ScriptTimeline(val duration: Long) {
             val cues = (anchor until limit).flatMap { minutes.getValue(it) }
             snapshot = Track("中文配音", LongArray(cues.size * 2) { n ->
                 if (n % 2 == 0) cues[n/2].start else cues[n/2].end
-            }, cues.map { it.text }, cues.map { it.reading })
+            }, cues.map { it.text }, cues.map { it.reading }, cues.map { it.spoken })
         }
         return snapshot
     }
@@ -54,7 +54,7 @@ class ScriptTimeline(val duration: Long) {
 
 private class ScriptStore(private val dir: File) {
     init { dir.mkdirs() }
-    fun read(key: String): List<Cue>? = runCatching {
+    fun read(key: String, requireReadings: Boolean = false): List<Cue>? = runCatching {
         val json = AtomicFile(File(dir,"$key.json")).readFully().decodeToString()
         val envelope = JSONObject(json)
         val data = envelope.getString("data")
@@ -62,9 +62,11 @@ private class ScriptStore(private val dir: File) {
         val array = JSONArray(data)
         List(array.length()) { i ->
             val row = array.getJSONArray(i)
+            if (requireReadings && row.length() < 8 && row.getString(2).any { it in 'a'..'z' || it in 'A'..'Z' })
+                return@runCatching null
             Cue(row.getLong(0),row.getLong(1),row.getString(2),
                 Reading(row.optBoolean(3,false), row.optString(4,"neutral"),
-                    row.optDouble(5,1.0),row.optInt(6,0))).also {
+                    row.optDouble(5,1.0),row.optInt(6,0)),row.optString(7,row.getString(2))).also {
                 require(it.start >= 0 && it.end > it.start && it.text.isNotBlank())
             }
         }
@@ -75,7 +77,7 @@ private class ScriptStore(private val dir: File) {
         lines.forEach {
             val r = it.reading
             rows.put(JSONArray().put(it.start).put(it.end).put(it.text)
-                .put(r.join).put(r.tone).put(r.speed).put(r.pause))
+                .put(r.join).put(r.tone).put(r.speed).put(r.pause).put(it.spoken))
         }
         val data = rows.toString()
         val bytes = JSONObject().put("hash",digestKey(data)).put("data",data).toString().toByteArray()
@@ -121,7 +123,7 @@ class DubbingPipeline(
         val translations = ScriptStore(File(base,translationKey))
         val sentences = ScriptStore(File(base,splitKey))
         val script = if (!options.analyzing) translations else ScriptStore(File(base,outputKey))
-        fun ScriptStore.checked(key: String) = read(key)?.takeUnless { cues ->
+        fun ScriptStore.checked(key: String) = read(key,options.service == TextService.GO && (!chinese || options.polish))?.takeUnless { cues ->
             englishScript(cues.map { it.text })
         }
         var degraded = false
@@ -181,7 +183,7 @@ class DubbingPipeline(
                         val tail = offset + group.size
                         val after = lines.subList(tail,minOf(lines.size,tail+4)).map { it.text } + following
                         val texts = api.translate(group.map { it.text },chinese,before,after)
-                        translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n]) })
+                        translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n].text,spoken = texts[n].spoken) })
                     }
                 }.also { translations.save("m$i",it) }
                 if (!options.analyzing || translated.isEmpty()) {

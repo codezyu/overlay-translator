@@ -18,7 +18,7 @@ object AsrModels {
     val all = listOf(vad,sense,whisper)
 }
 
-data class Cue(val start: Long, val end: Long, val text: String, val reading: Reading = Reading())
+data class Cue(val start: Long, val end: Long, val text: String, val reading: Reading = Reading(), val spoken: String = text)
 
 fun interface AsrProvider { fun recognize(samples: FloatArray): String }
 

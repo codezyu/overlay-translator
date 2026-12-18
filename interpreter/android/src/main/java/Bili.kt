@@ -9,7 +9,10 @@ data class Clip(val id: String, val cid: Long, val title: String, val durationMs
     val params get() = "bvid=$id&cid=$cid"
 }
 data class SubtitleInput(val track: Track, val chinese: Boolean, val key: String)
-data class Track(val language: String, val bounds: LongArray, val lines: List<String>, val readings: List<Reading> = emptyList())
+data class Track(val language: String, val bounds: LongArray, val lines: List<String>, val readings: List<Reading> = emptyList(),
+                 val speech: List<String> = emptyList()) {
+    fun spoken(i: Int) = speech.getOrNull(i) ?: lines[i]
+}
 
 object Bili {
     const val api = "https://api.bilibili.com"

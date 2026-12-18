@@ -135,8 +135,11 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
     private fun roleKey(clip: Clip) = "roles-v1-${clip.id}-${clip.cid}"
+    private val pinned = mutableMapOf<Int,RoleVoice>()
+    private fun pinKey(item: Clip, id: Int) = "cast-voice-${item.id}-${item.cid}-${config.types}-$id"
+    private fun manualVoices() = if (config.types.isEmpty()) roles.manual() else pinned.toMap()
     private fun effectiveVoices(ids: List<Int>) = castVoices(ids, installed,
-        packId?.let { RoleVoice(it,defaultSid) },roles.manual(),config)
+        packId?.let { RoleVoice(it,defaultSid) },manualVoices(),config)
     private val samples = HashMap<Int, FloatArray>()
     private var statusText = "等待载入视频"
     private var progress: Int? = null
@@ -199,9 +202,9 @@ class MultiSpeakerEngine(context: Context) {
     private fun buildState(): MultiSpeakerState {
         val canUse = installed.isNotEmpty()
         val ids = speakerIds
-        val rolesHere = this.ids()
+        val rolesHere = if (clip == null) emptyList() else this.ids()
         val effective = effectiveVoices(rolesHere)
-        val manual = roles.manual()
+        val manual = manualVoices()
         val rows = rolesHere.map { id ->
             val voice = effective[id]
             val type = config.type(id)?.title
@@ -235,6 +238,12 @@ class MultiSpeakerEngine(context: Context) {
     fun setTrack(clip: Clip, cookie: String?, track: Track, settings: DubbingOptions, keepText: Boolean = false) {
         options = settings
         config = CastConfig.decode(prefs.getString(castKey(clip),prefs.getString("cast-default",null)))
+        pinned.clear()
+        for (id in config.types.indices) {
+            val saved = prefs.getString(pinKey(clip,id),null) ?: continue
+            val sid = saved.substringAfterLast(':').toIntOrNull() ?: continue
+            pinned[id] = RoleVoice(saved.substringBeforeLast(':'),sid)
+        }
         ai.reset(clip,config,settings,keepText)
         merged.clear()
         sessionId++
@@ -252,8 +261,7 @@ class MultiSpeakerEngine(context: Context) {
         atEnd = false
         jumpGen = 0
         lastSeek = -1
-        positionMs = 0L
-        durationMs = 0L
+        if (!keepText) { positionMs = 0L; durationMs = clip.durationMs }
         retryToken++
         cancelGeneration++
         progress = null
@@ -274,6 +282,7 @@ class MultiSpeakerEngine(context: Context) {
 
     fun reset() {
         config = CastConfig.decode(prefs.getString("cast-default",null))
+        pinned.clear()
         ai.reset(null,config,DubbingOptions())
         merged.clear()
         sessionId++
@@ -406,13 +415,18 @@ class MultiSpeakerEngine(context: Context) {
         val current = clip ?: return
         if (speakerId !in ids()) return
         if (voice != null && installed.none(voice::validFor)) return
-        roles.choose(speakerId,voice,mappedTurns)
-        prefs.edit().putString(roleKey(current),roles.encode()).apply()
+        if (config.types.isEmpty()) {
+            roles.choose(speakerId,voice,mappedTurns)
+            prefs.edit().putString(roleKey(current),roles.encode()).apply()
+        } else {
+            if (voice == null) pinned.remove(speakerId) else pinned[speakerId] = voice
+            prefs.edit().putString(pinKey(current,speakerId),voice?.let { "${it.packId}:${it.sid}" }).apply()
+        }
         notifyListeners()
     }
 
     fun plan(): SpeakerPlanSnapshot {
-        if (!planActive() || ids().isEmpty()) return SpeakerPlanSnapshot(null,emptyMap())
+        if (!planActive() || ids().isEmpty() && config.mode == CastMode.LOCAL) return SpeakerPlanSnapshot(null,emptyMap())
         return SpeakerPlanSnapshot(speakerIds?.copyOf(),effectiveVoices(ids()))
     }
 
@@ -426,10 +440,10 @@ class MultiSpeakerEngine(context: Context) {
 
     fun lineTextForSpeaker(speakerId: Int): String? {
         val ids = speakerIds ?: return null
-        val lines = track?.lines ?: return null
+        val current = track ?: return null
         for (i in ids.indices) {
             if (ids[i] == speakerId) {
-                val text = lines.getOrNull(i)?.trim().orEmpty()
+                val text = current.spoken(i).trim()
                 if (text.isNotEmpty()) return text
             }
         }
