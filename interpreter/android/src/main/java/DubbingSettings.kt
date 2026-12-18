@@ -59,6 +59,8 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         setText(initial)
         content.addView(this)
     }
+    label("快速选择 · 仍可单独调整各项，保存后生效")
+    val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; content.addView(this) }
     label("优先中文字幕，其次外语字幕。确认无字幕时才识别音轨。")
     val asr = select(Recognition.values().map { it.label }, old.recognition.ordinal)
     val workspace = field("阿里云北京 Workspace ID", old.workspace)
@@ -97,6 +99,21 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val model = field("模型 ID（按账号可用型号填写）", old.model)
     val url = field("自定义 HTTPS 完整对话地址", old.endpoint)
     val key = field("文本 API Key（切换服务需重新填写）", "", true)
+    fun preset(title: String, recognition: Recognition, service: TextService) {
+        val button = Button(this).apply {
+            this.text = title
+            setOnClickListener {
+                asr.setSelection(recognition.ordinal)
+                text.setSelection(service.ordinal)
+                key.text.clear()
+                if (service != old.service) model.text.clear()
+            }
+        }
+        presets.addView(button,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
+    }
+    preset("纯本地", Recognition.SENSE, TextService.LOCAL)
+    preset("混合", Recognition.SENSE, TextService.GO)
+    preset("云端优先", Recognition.CLOUD, TextService.GO)
     val polish = CheckBox(this).apply { this.text = "同时为中文字幕补标点"; isChecked = old.polish; content.addView(this) }
     val wait = CheckBox(this).apply { this.text = "等待全片脚本完成后再配音"; isChecked = old.waitAll; content.addView(this) }
     label("云端识别会上传人声音频，云端翻译或补标点会发送字幕，可能计费。默认关闭。密钥仅本次会话有效。保存后重新载入视频生效。")

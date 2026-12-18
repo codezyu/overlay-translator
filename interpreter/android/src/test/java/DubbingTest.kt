@@ -70,6 +70,20 @@ class DubbingTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun translationMatchesIdsAndRejectsMissingOrInventedLines() {
+        val input = listOf("one","two")
+        assertEquals(listOf("一","二"),parseTranslation(input,"""{"1":"二","0":"一"}""",false))
+        assertTrue(runCatching { parseTranslation(input,"""{"0":"一"}""",false) }.isFailure)
+        assertTrue(runCatching { parseTranslation(input,"""{"0":"一","2":"三"}""",false) }.isFailure)
+        assertTrue(runCatching { parseTranslation(input,"""{"0":"一","1":null}""",false) }.isFailure)
+    }
+
+    @Test fun punctuationCannotRewriteChineseDialogue() {
+        val input = listOf("你好","你说呢")
+        assertEquals(listOf("你好！","你说呢"),parseTranslation(input,
+            """{"0":"你好！","1":"完全改写了"}""",true))
+    }
+
     @Test fun rejectInsecureCustomEndpoint() {
         assertTrue(runCatching { DubbingOptions(service=TextService.CUSTOM,
             endpoint="http://example.org/v1/chat/completions").textUrl() }.isFailure)

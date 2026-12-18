@@ -76,8 +76,8 @@ android {
         applicationId = "app.interpreter.bili"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.14"
+        versionCode = 11
+        versionName = "0.15"
     }
     signingConfigs {
         if (hasStableSigning) {
@@ -113,4 +113,5 @@ dependencies {
     implementation(files(prepareSherpa.flatMap { it.outputDir.file("classes.jar") }).builtBy(prepareSherpa))
     implementation("org.apache.commons:commons-compress:1.27.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

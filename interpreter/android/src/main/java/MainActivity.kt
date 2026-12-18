@@ -84,6 +84,7 @@ class MainActivity : Activity() {
                 playbackState.notificationResumed()
                 js(PLAY_VIDEO)
             } else {
+                scriptWaiting = false
                 playbackState.notificationPaused()
                 voice.pause()
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
@@ -278,6 +279,10 @@ class MainActivity : Activity() {
         action(R.id.ai_settings) {
             dubbingSettings(options) {
                 options = it
+                if (script != null && currentOptions.waitAll != it.waitAll) {
+                    currentOptions = currentOptions.copy(waitAll = it.waitAll)
+                    allowOriginal = false
+                }
                 analysisState.text = "已保存 · 重新载入后生效 · ${it.recognition.label} / ${it.service.label}"
             }
         }
@@ -327,6 +332,7 @@ class MainActivity : Activity() {
         }
         action(R.id.pause) {
             cancelHold()
+            scriptWaiting = false
             playbackState.userPausedInApp()
             voice.pause()
             js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
@@ -538,6 +544,10 @@ class MainActivity : Activity() {
         val timeline = script ?: return
         val ready = timeline.ready(time) && (!currentOptions.waitAll || timeline.complete || allowOriginal)
         if (ready) timeline.view(time)?.let { installTrack(it) }
+        if (pausedForScript && !scriptWaiting) {
+            js("delete v.dataset.scriptHold")
+            return
+        }
         if (!ready && enabledVoice && !allowOriginal && !ended && running) {
             scriptWaiting = true
             js("if(!v.paused && !v.seeking){v.dataset.scriptHold='1';v.pause()}")
@@ -618,7 +628,7 @@ class MainActivity : Activity() {
                 playback.text="$phase · ${time/1000} 秒 · 跳转 $seekCount 次 · 实际音量 ${(100*data.getDouble("a")).toInt()}%"
                 val rawDuration = data.optDouble("d", 0.0)
                 val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
-                if (script?.ready(time) == false || scriptHold) voice.pause()
+                if (script?.ready(time) == false || scriptHold || (script?.complete == false && currentOptions.waitAll && !allowOriginal)) voice.pause()
                 else track?.let {
                     multiSpeaker.onTick(time, durationMs, seekCount, ended, enabledVoice)
                     val i=active(it.bounds,time)

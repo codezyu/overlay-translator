@@ -23,7 +23,7 @@ class ScriptTimeline(val duration: Long) {
     val count = ((duration + WINDOW_MS - 1) / WINDOW_MS).toInt()
     private val minutes = mutableMapOf<Int,List<Cue>>()
     private var anchor = -1
-    private var until = -1
+    private var limit = -1
     private var snapshot: Track? = null
     val complete get() = minutes.size == count
     fun publish(i: Int, lines: List<Cue>) {
@@ -35,15 +35,15 @@ class ScriptTimeline(val duration: Long) {
     fun view(ms: Long): Track? {
         val i = minute(ms)
         if (i !in minutes) return null
-        if (i < anchor || i > until || anchor < 0) {
+        if (i < anchor || i > limit || anchor < 0) {
             anchor = i
-            until = i
+            limit = i
             snapshot = null
         }
-        val before = until
-        while (until in minutes) until++
-        if (before != until || snapshot == null) {
-            val cues = (anchor until until).flatMap { minutes.getValue(it) }
+        val before = limit
+        while (limit in minutes) limit++
+        if (before != limit || snapshot == null) {
+            val cues = (anchor until limit).flatMap { minutes.getValue(it) }
             snapshot = Track("中文配音", LongArray(cues.size * 2) { n ->
                 if (n % 2 == 0) cues[n/2].start else cues[n/2].end
             }, cues.map { it.text })

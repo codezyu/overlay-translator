@@ -31,8 +31,9 @@ private class FloatList {
 
 // 从 B 站 DASH 音轨取视频原声：解析音轨地址、下载到 cacheDir/multi-speaker/<cid>/、按媒体区间解码。
 // 独立于 WebView 播放音量，也不修改播放器状态；任何失败都抛 AudioException，由上层回退单音色。
-class AudioSource(context: Context, folder: String = "multi-speaker") {
-    private val root = File(context.applicationContext.cacheDir, folder)
+class AudioSource(context: Context, private val folder: String = "multi-speaker") {
+    private val cache = context.applicationContext.cacheDir
+    private val root = File(cache, folder)
 
     // 只保留指定分 P 的缓存；传 null 清空。
     fun cleanup(keepCid: Long?) {
@@ -44,6 +45,14 @@ class AudioSource(context: Context, folder: String = "multi-speaker") {
     }
 
     fun prepare(clip: Clip, cookie: String?, onStatus: (String, Int?) -> Unit, cancelled: () -> Boolean): File {
+        // ASR publishes only complete files. The independent speaker worker may reuse those
+        // files but must never delete a file while recognition is still reading it.
+        if (folder == "multi-speaker") {
+            val shared = File(cache, "asr-audio/${clip.cid}")
+            val sharedFile = File(shared, "audio.m4a")
+            val length = runCatching { File(shared,"audio.ready").readText().substringAfter('\t').trim().toLong() }.getOrNull()
+            if (length != null && length > 0 && sharedFile.length() == length) return sharedFile
+        }
         val dir = File(root, clip.cid.toString())
         val file = File(dir, "audio.m4a")
         val part = File(dir, "audio.part")
