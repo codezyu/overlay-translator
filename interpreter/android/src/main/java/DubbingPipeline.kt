@@ -19,6 +19,15 @@ fun nextMinute(done: BooleanArray, position: Long): Int {
     return done.indexOfFirst { !it }
 }
 
+// Only an explicitly unfinished tail can delay playback. Preserve every
+// original interval and never hold beyond the next available window.
+fun unfinishedFrom(lines: List<Cue>): Int {
+    if (lines.lastOrNull()?.reading?.openEnd != true) return lines.size
+    var i = lines.lastIndex
+    while (i > 0 && lines[i-1].reading.join && lines.size-i < 4) i--
+    return i
+}
+
 class ScriptTimeline(val duration: Long) {
     val count = ((duration + WINDOW_MS - 1) / WINDOW_MS).toInt()
     private val minutes = mutableMapOf<Int,List<Cue>>()
@@ -27,10 +36,24 @@ class ScriptTimeline(val duration: Long) {
     private var snapshot: Track? = null
     val complete get() = minutes.size == count
     fun publish(i: Int, lines: List<Cue>) {
-        require(i in 0 until count && i !in minutes)
+        require(i in 0 until count)
+        minutes[i]?.let { old ->
+            val keep = unfinishedFrom(old)
+            require(keep < old.size && i+1 !in minutes && old.take(keep) == lines.take(keep))
+            snapshot = null
+        }
         minutes[i] = lines
     }
-    fun ready(ms: Long) = minute(ms) in minutes
+    private fun visible(i: Int): List<Cue> {
+        val lines = minutes.getValue(i)
+        return if (i == count-1 || i+1 in minutes) lines else lines.take(unfinishedFrom(lines))
+    }
+    fun ready(ms: Long): Boolean {
+        val i = minute(ms)
+        val lines = minutes[i] ?: return false
+        if (i == count-1 || i+1 in minutes) return true
+        return lines.getOrNull(unfinishedFrom(lines))?.let { ms < it.start } ?: true
+    }
     private fun minute(ms: Long) = (ms.coerceAtLeast(0) / WINDOW_MS).toInt().coerceAtMost(count-1)
     fun view(ms: Long): Track? {
         val i = minute(ms)
@@ -43,7 +66,7 @@ class ScriptTimeline(val duration: Long) {
         val before = limit
         while (limit in minutes) limit++
         if (before != limit || snapshot == null) {
-            val cues = (anchor until limit).flatMap { minutes.getValue(it) }
+            val cues = (anchor until limit).flatMap { visible(it) }
             snapshot = Track("中文配音", LongArray(cues.size * 2) { n ->
                 if (n % 2 == 0) cues[n/2].start else cues[n/2].end
             }, cues.map { it.text }, cues.map { it.reading }, cues.map { it.spoken })
@@ -159,6 +182,26 @@ class DubbingPipeline(
                 prefs.getBoolean("multi_speaker_enabled",true) && it.mode != CastMode.LOCAL &&
                 it.max > 1 && it.model.ifBlank { options.model } == options.model }
         val tails = mutableMapOf<Int,List<String>>()
+        val pending = mutableMapOf<Int,Pair<List<Cue>,List<Cue>>>()
+        fun reviseTail(i: Int, count: Int, results: List<RenderedCue>) {
+            val old = pending.remove(i)?.first ?: return
+            val revised = old.dropLast(count) + old.takeLast(count).mapIndexed { n,c ->
+                val result = results[n]
+                val mark = result.punct.takeIf { result.end == true && it in listOf("。","？","！","；","，") &&
+                    result.text.last() !in "。！？；，" }.orEmpty()
+                c.copy(text=result.text+mark,spoken=result.spoken+mark,reading=c.reading.copy(
+                    join=n < count-1 && result.end == false,openEnd=n == count-1 && result.end == false))
+            }
+            val turns = revised.flatMap(::dialogueTurns)
+            // A retranslation may split the last ASR interval differently. Do
+            // not rewrite a part that is already visible or was already heard.
+            val prior = old.flatMap(::dialogueTurns)
+            val keep = unfinishedFrom(prior)
+            if (keep == prior.size || prior.take(keep) != turns.take(keep)) return
+            script.save(key(i),revised)
+            publish(i,turns)
+            originalReady(turns)
+        }
         fun accept(i: Int, lines: List<Cue>, sourceLines: List<Cue>?,
                    cfg: CastConfig? = null, batchResults: List<RenderedCue> = emptyList()) {
             if (options.service == TextService.GO && options.textKey.isNotBlank())
@@ -180,6 +223,10 @@ class DubbingPipeline(
                 }
             }
             tails[i] = turns.takeLast(4).map { it.text }
+            val cut = unfinishedFrom(lines)
+            if (cut < lines.size && i < done.lastIndex && !done[i+1] && sourceLines?.size == lines.size)
+                pending[i] = lines to sourceLines.drop(cut)
+            pending.remove(i-1)
             originalReady(castLines)
             done[i] = true
             finished++
@@ -208,7 +255,9 @@ class DubbingPipeline(
             }
             while (finished < done.size) {
                 if (cancelled()) throw TaskCancelled()
-                val i = nextMinute(done, position())
+                val now = position()
+                val current = (now / WINDOW_MS).toInt().coerceIn(done.indices)
+                val i = if (current in pending && !done[current+1]) current+1 else nextMinute(done,now)
                 val start = i * WINDOW_MS
                 val end = minOf(start + WINDOW_MS,duration)
                 val rawLines = raw.read("m$i") ?: run {
@@ -279,24 +328,42 @@ class DubbingPipeline(
                 val joint = options.combineSplit(chinese)
                 val cast = castSettings()
                 val boundaries = mutableListOf<RenderedCue>()
-                val translated = translations.checked(key(i)) ?: lines.chunked(24).flatMapIndexed { batch, group ->
-                    val key = "b$i-$batch" + suffix[i].orEmpty()
-                    translations.checked(key) ?: run {
-                        val offset = batch * 24
-                        val before = previous + if (boundaries.size == offset) boundaries.takeLast(4).map { it.text }
-                            else lines.subList(maxOf(0,offset-4),offset).map { it.text }
-                        val tail = offset + group.size
+                val translated = translations.checked(key(i)) ?: run {
+                    val output = mutableListOf<Cue>()
+                    var offset = 0
+                    while (offset < lines.size) {
+                        if (cancelled()) throw TaskCancelled()
+                        val carry = if (offset == 0 && joint) pending[i-1]?.second.orEmpty() else emptyList()
+                        val tail = minOf(lines.size,offset+24-carry.size)
+                        val group = carry + lines.subList(offset,tail)
+                        val before = previous.dropLast(carry.size) + output.takeLast(4).map { it.text }
                         val after = lines.subList(tail,minOf(lines.size,tail+4)).map { it.text } + following
-                        if (cast != null) status("批量翻译${if (joint) "、断句" else ""}与分角色 · 第 ${i+1} 段")
+                        val batchKey = "part-$i-$offset-$tail" + suffix[i].orEmpty()
+                        val cached = if (carry.isEmpty() && !joint) translations.checked(batchKey) else null
+                        if (cached != null) { output.addAll(cached); offset = tail; continue }
+                        if (carry.isNotEmpty()) status("衔接上段未完句 · 第 ${i+1} 段")
+                        else if (cast != null) status("批量翻译${if (joint) "、断句" else ""}与分角色 · 第 ${i+1} 段")
                         else if (joint) status("翻译与断句 · 同一次请求 · 第 ${i+1} 段")
-                        val gaps = group.mapIndexed { n,c -> lines.getOrNull(offset+n+1)?.let { it.start-c.end } ?: 0L }
+                        val gaps = group.mapIndexed { n,c -> (group.getOrNull(n+1) ?: lines.getOrNull(tail))?.let { it.start-c.end } ?: 0L }
                         val identified = cast?.copy(names=CastRoster(context,clip,cast).read(),
                             background=CastRoster(context,clip,cast).contextFor(clip.title))
                         val texts = api.translate(group.map { it.text },chinese,before,after,gaps,identified)
-                        if (joint || cast != null) boundaries.addAll(texts)
-                        translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n].text,spoken = texts[n].spoken) })
+                        if (cancelled()) throw TaskCancelled()
+                        if (carry.isNotEmpty() && texts.take(carry.size).all { it.end != null })
+                            reviseTail(i-1,carry.size,texts)
+                        val fresh = texts.drop(carry.size)
+                        var take = fresh.size
+                        if (joint && tail < lines.size) {
+                            while (take > 1 && fresh.size-take < 4 && fresh[take-1].end == false) take--
+                        }
+                        val accepted = fresh.take(take)
+                        if (joint || cast != null) boundaries.addAll(accepted)
+                        val rows = accepted.mapIndexed { n,r -> lines[offset+n].copy(text=r.text,spoken=r.spoken) }
+                        output.addAll(if (joint) rows else translations.save(batchKey,rows))
+                        offset += take
                     }
-                }.also { translations.save(key(i),it) }
+                    translations.save(key(i),output)
+                }
                 if (!options.analyzing || translated.isEmpty()) {
                     accept(i,if (options.analyzing) script.save(key(i),translated) else translated,lines,cast,boundaries)
                     continue
