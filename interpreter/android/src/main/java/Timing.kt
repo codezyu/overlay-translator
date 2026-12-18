@@ -8,12 +8,17 @@ fun chineseRank(code: String): Int? = when (val lang = code.lowercase()) {
 }
 
 // Caption times decide when a line may start. Only completion advances the queue.
-class SpeechQueue(private val bounds: LongArray, active: Int, position: Long) {
+class SpeechQueue(private var bounds: LongArray, active: Int, position: Long) {
     var next = if (active >= 0) active else 0
         private set
 
     init {
         while (next < bounds.size / 2 && bounds[next*2+1] <= position) next++
+    }
+
+    fun extend(updated: LongArray) {
+        require(updated.size >= bounds.size && bounds.indices.all { updated[it] == bounds[it] })
+        bounds = updated
     }
 
     fun due(now: Long) = next < bounds.size / 2 && bounds[next*2] <= now

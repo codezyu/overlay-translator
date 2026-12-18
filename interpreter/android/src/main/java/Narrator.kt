@@ -340,6 +340,13 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             finishJob(job,false)
     }
 
+    // Only the immutable suffix changed. Keep the active MediaPlayer and pending synthesis.
+    fun extend(old: Track, updated: Track) {
+        if (track !== old) return
+        queue?.extend(updated.bounds)
+        track = updated
+    }
+
     fun sync(t: Track, index: Int, ms: Long, running: Boolean, seeks: Int,
              speed: Double, ended: Boolean) {
         if (!engineReady || closed) return

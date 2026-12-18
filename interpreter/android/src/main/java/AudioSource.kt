@@ -31,8 +31,8 @@ private class FloatList {
 
 // 从 B 站 DASH 音轨取视频原声：解析音轨地址、下载到 cacheDir/multi-speaker/<cid>/、按媒体区间解码。
 // 独立于 WebView 播放音量，也不修改播放器状态；任何失败都抛 AudioException，由上层回退单音色。
-class AudioSource(context: Context) {
-    private val root = File(context.applicationContext.cacheDir, "multi-speaker")
+class AudioSource(context: Context, folder: String = "multi-speaker") {
+    private val root = File(context.applicationContext.cacheDir, folder)
 
     // 只保留指定分 P 的缓存；传 null 清空。
     fun cleanup(keepCid: Long?) {

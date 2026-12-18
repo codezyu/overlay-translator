@@ -34,6 +34,11 @@
                 <Switch android:id="@+id/auto_voice" style="@style/Line" android:minHeight="48dp" android:text="中文配音" android:textSize="18sp" android:textColor="#FFFFFF" android:textStyle="bold" android:checked="true"/>
                 <Button android:id="@+id/voice_options" style="@style/Action" android:layout_width="match_parent" android:layout_weight="0" android:layout_marginBottom="10dp" android:gravity="center_vertical|start" android:paddingHorizontal="14dp" android:maxLines="2" android:ellipsize="end" android:text="音色与试听"/>
                 <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="#6DE3C5" android:text="正在连接系统中文语音…"/>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                    <Button android:id="@+id/ai_settings" style="@style/Action" android:text="AI 配音设置"/>
+                    <Button android:id="@+id/original_video" style="@style/Action" android:text="继续原视频"/>
+                </LinearLayout>
+                <TextView android:id="@+id/analysis_state" style="@style/Line" android:textColor="#9FACBF" android:textSize="13sp" android:text="优先使用中文字幕 · 默认不上传音频"/>
                 <Button android:id="@+id/multi_speaker" style="@style/Action" android:layout_width="match_parent" android:layout_weight="0" android:layout_marginTop="8dp" android:layout_marginBottom="4dp" android:gravity="center_vertical|start" android:paddingHorizontal="14dp" android:maxLines="2" android:ellipsize="end" android:text="多人配音"/>
                 <TextView android:id="@+id/multi_state" style="@style/Line" android:layout_marginBottom="6dp" android:textColor="#9FACBF" android:textSize="12sp" android:text="多人配音"/>
                 <TextView android:id="@+id/caption" style="@style/Line" android:layout_marginTop="5dp" android:text="等待加载字幕时间轴"/>

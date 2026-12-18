@@ -207,6 +207,13 @@ class MultiSpeakerEngine(context: Context) {
         notifyListeners()
     }
 
+    fun updateScript(updated: Track) {
+        track = updated
+        recomputeSpeakers()
+        publishControl()
+        notifyListeners()
+    }
+
     fun reset() {
         sessionId++
         clip = null

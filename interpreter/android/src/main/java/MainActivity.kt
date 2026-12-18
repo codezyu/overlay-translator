@@ -23,7 +23,18 @@ class MainActivity : Activity() {
     private lateinit var caption: TextView
     private val worker = Executors.newFixedThreadPool(2)
     private val timer = Handler(Looper.getMainLooper())
-    private var generation = 0
+    @Volatile private var generation = 0
+    @Volatile private var analysisPosition = 0L
+    private var options = DubbingOptions()
+    private var currentOptions = options
+    private var script: ScriptTimeline? = null
+    private var scriptWaiting = false
+    private var allowOriginal = false
+    private var analysisCookie: String? = null
+    private var speakerStarted = false
+    private val analysisWorker = Executors.newSingleThreadExecutor()
+    private val analysisState by lazy { findViewById<TextView>(R.id.analysis_state) }
+
     private var clip: Clip? = null
     private var track: Track? = null
     private var login = false
@@ -75,7 +86,7 @@ class MainActivity : Activity() {
             } else {
                 playbackState.notificationPaused()
                 voice.pause()
-                js("delete v.dataset.hold;v.pause()")
+                js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             }
             if (serviceActive) PlaybackService.setPlaying(!playbackState.userPaused)
         }
@@ -113,6 +124,13 @@ class MainActivity : Activity() {
 
     private fun resetSession() {
         cancelHold()
+        script = null
+        analysisPosition = 0
+        allowOriginal = false
+        scriptWaiting = false
+        speakerStarted = false
+        analysisCookie = null
+        analysisState.text = ""
         playbackState.reset()
         clearSubtitles()
         backgroundPlayback(false)
@@ -257,6 +275,17 @@ class MainActivity : Activity() {
         fun action(id: Int, click: () -> Unit) {
             findViewById<Button>(id).setOnClickListener { click() }
         }
+        action(R.id.ai_settings) {
+            dubbingSettings(options) {
+                options = it
+                analysisState.text = "已保存 · 重新载入后生效 · ${it.recognition.label} / ${it.service.label}"
+            }
+        }
+        action(R.id.original_video) {
+            allowOriginal = true
+            if (scriptWaiting) js("if(v.dataset.scriptHold){delete v.dataset.scriptHold;v.play().catch(e=>v.dataset.playError=e.name)}")
+            scriptWaiting = false
+        }
         action(R.id.load) { load() }
         action(R.id.history) { showHistory() }
         action(R.id.packs) { showVoicePacks() }
@@ -300,7 +329,7 @@ class MainActivity : Activity() {
             cancelHold()
             playbackState.userPausedInApp()
             voice.pause()
-            js("delete v.dataset.hold;v.pause()")
+            js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
         }
         action(R.id.forward) { cancelHold();voice.pause();js("delete v.dataset.hold;v.currentTime=Math.min(v.duration,v.currentTime+30)") }
         val vol=findViewById<TextView>(R.id.volume_label)
@@ -425,6 +454,8 @@ class MainActivity : Activity() {
     private fun load(){
         val text=input.text.toString()
         val id=++generation
+        val config = options
+        currentOptions = config
         voicePicker?.dismiss()
         resetSession()
         showLogin(false)
@@ -433,7 +464,9 @@ class MainActivity : Activity() {
         web.loadUrl("about:blank")
         titleView.text="正在解析分享链接…";caption.text="";playback.text="等待载入"
         val cookie=CookieManager.getInstance().getCookie(Bili.api+"/x/player/wbi/v2")
-        worker.execute {
+        analysisCookie = cookie
+        analysisState.text = "正在读取字幕轨道"
+        analysisWorker.execute {
             val result=runCatching { Bili.resolve(text) }
             runOnUiThread {
                 if(id!=generation)return@runOnUiThread
@@ -445,20 +478,73 @@ class MainActivity : Activity() {
                 }
             }
             val item=result.getOrNull() ?: return@execute
-            val sub=runCatching { Bili.subtitles(item,cookie) }
-            runOnUiThread {
-                if(id==generation){
-                    val newTrack = sub.getOrNull()
-                    track = newTrack
-                    caption.text=track?.let { "${it.language} · ${it.bounds.size/2} 条" } ?: "字幕不可用 · "+(sub.exceptionOrNull()?.message?.substringBefore('?') ?: "请求失败")
-                    val loadedClip = clip
-                    if (newTrack != null && loadedClip != null) {
-                        multiSpeaker.setTrack(loadedClip, cookie, newTrack)
-                        applySpeakerPlan()
+            fun post(block: () -> Unit) = runOnUiThread { if (id == generation) block() }
+            try {
+                val source = Bili.subtitles(item,cookie)
+                if (id != generation) return@execute
+                if (source?.chinese == true && !config.polish) {
+                    post {
+                        installTrack(source.track)
+                        analysisState.text = "直接使用中文字幕 · 无需识别或翻译"
                     }
+                    return@execute
+                }
+                check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在 AI 配音中开启语音识别" }
+                check(source == null || source.chinese || config.service != TextService.OFF) { "外语字幕需要选择翻译服务" }
+                val duration = maxOf(item.durationMs, source?.track?.bounds?.lastOrNull() ?: 0L)
+                check(duration > 0) { "无法确定视频时长" }
+                val timeline = ScriptTimeline(duration)
+                post { script = timeline; caption.text = "正在准备配音" }
+                DubbingPipeline(applicationContext,item,cookie,config,{ id != generation },
+                    { analysisPosition }, { message -> post { analysisState.text = message } },
+                    { minute, lines -> post { timeline.publish(minute,lines) } }).run(source,duration)
+            } catch (e: Exception) {
+                post {
+                    val reason = when (e) {
+                        is org.json.JSONException -> "返回数据格式异常"
+                        is java.io.IOException -> "网络或文件读写失败"
+                        is IllegalStateException, is AudioException -> e.message?.substringBefore('?')?.take(80)
+                        else -> "请检查服务配置或模型文件"
+                    }
+                    analysisState.text = "$reason · 重新载入可重试"
+                    caption.text = "配音未完成，可继续原视频"
+                    allowOriginal = true
                 }
             }
         }
+    }
+
+    private fun installTrack(updated: Track) {
+        val item = clip ?: return
+        val old = track
+        if (old === updated) return
+        if (old != null && updated.lines.size >= old.lines.size &&
+            old.lines.indices.all { old.lines[it] == updated.lines[it] } &&
+            old.bounds.indices.all { old.bounds[it] == updated.bounds[it] }) {
+            voice.extend(old,updated)
+        }
+        track = updated
+        if (!speakerStarted) {
+            speakerStarted = true
+            multiSpeaker.setTrack(item,analysisCookie,updated)
+        } else multiSpeaker.updateScript(updated)
+        applySpeakerPlan()
+        caption.text = "${updated.language} · ${updated.lines.size} 条"
+    }
+
+    private fun updateScript(time: Long, running: Boolean, ended: Boolean, pausedForScript: Boolean) {
+        analysisPosition = time
+        val timeline = script ?: return
+        val ready = timeline.ready(time) && (!currentOptions.waitAll || timeline.complete || allowOriginal)
+        if (ready) timeline.view(time)?.let { installTrack(it) }
+        if (!ready && enabledVoice && !allowOriginal && !ended && running) {
+            scriptWaiting = true
+            js("if(!v.paused && !v.seeking){v.dataset.scriptHold='1';v.pause()}")
+        } else if (pausedForScript && (ready || !enabledVoice || allowOriginal)) {
+            js("if(v.dataset.scriptHold && v.paused && !v.seeking){delete v.dataset.scriptHold;v.play().catch(e=>v.dataset.playError=e.name)}")
+            scriptWaiting = false
+        }
+        if (!ready) caption.text = if (allowOriginal) "此段配音准备中 · 播放原视频" else "等待配音脚本"
     }
 
     private fun resumeHeldVideo() {
@@ -493,12 +579,12 @@ class MainActivity : Activity() {
             if(!v.dataset.timeline){v.dataset.timeline='1';v.dataset.jumps='0';
             const syncVol=()=>{const t=+v.dataset.targetVolume;
                 if(!isNaN(t)&&(Math.abs(v.volume-t)>0.001||v.muted!==(t<=0))){v.volume=t;v.muted=(t<=0)}};
-            v.addEventListener('play',()=>{delete v.dataset.hold;delete v.dataset.playError;syncVol()});
+            v.addEventListener('play',()=>{delete v.dataset.scriptHold;delete v.dataset.hold;delete v.dataset.playError;syncVol()});
             v.addEventListener('volumechange',syncVol);
-            for(const event of ['seeking','ended'])v.addEventListener(event,()=>delete v.dataset.hold);
+            for(const event of ['seeking','ended'])v.addEventListener(event,()=>{delete v.dataset.scriptHold;delete v.dataset.hold});
             v.addEventListener('seeked',()=>{v.dataset.jumps=String(+v.dataset.jumps+1);syncVol()})}
             $cmd;
-            return JSON.stringify({t:v.currentTime,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
+            return JSON.stringify({t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
         })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
     }
     private val tick=object:Runnable{
@@ -518,7 +604,10 @@ class MainActivity : Activity() {
                 val ended = data.getBoolean("ended")
                 val held = data.getBoolean("held") && catchUp.holding
                 val running = !data.getBoolean("p")
+                val scriptHold = data.optBoolean("scriptHold")
+                updateScript(time,running,ended,scriptHold)
                 val phase = when {
+                    scriptHold -> "等待配音脚本"
                     held -> "等待配音"
                     ended -> "已结束"
                     data.optString("error").isNotEmpty() -> "请点视频画面播放"
@@ -528,7 +617,8 @@ class MainActivity : Activity() {
                 playback.text="$phase · ${time/1000} 秒 · 跳转 $seekCount 次 · 实际音量 ${(100*data.getDouble("a")).toInt()}%"
                 val rawDuration = data.optDouble("d", 0.0)
                 val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
-                track?.let {
+                if (script?.ready(time) == false) voice.pause()
+                else track?.let {
                     multiSpeaker.onTick(time, durationMs, seekCount, ended, enabledVoice)
                     val i=active(it.bounds,time)
                     if (enabledVoice) {
@@ -553,7 +643,7 @@ class MainActivity : Activity() {
                 }
                 val decision = playbackState.tick(
                     paused = data.getBoolean("paused"),
-                    held = held,
+                    held = held || scriptHold,
                     ended = ended,
                     voiceFinishing = ended && enabledVoice && voice.finishing(time),
                     playError = data.optString("error"),
@@ -623,7 +713,7 @@ class MainActivity : Activity() {
             multiSpeaker.close()
         }
         voice.close()
-        timer.removeCallbacksAndMessages(null);worker.shutdownNow()
+        timer.removeCallbacksAndMessages(null);worker.shutdownNow();analysisWorker.shutdownNow()
         web.stopLoading();web.destroy();super.onDestroy()
     }
 

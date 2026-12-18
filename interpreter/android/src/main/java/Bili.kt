@@ -5,9 +5,10 @@ import java.net.URL
 import android.net.Uri
 import org.json.JSONObject
 
-data class Clip(val id: String, val cid: Long, val title: String) {
+data class Clip(val id: String, val cid: Long, val title: String, val durationMs: Long = 0) {
     val params get() = "bvid=$id&cid=$cid"
 }
+data class SubtitleInput(val track: Track, val chinese: Boolean, val key: String)
 data class Track(val language: String, val bounds: LongArray, val lines: List<String>)
 
 object Bili {
@@ -44,21 +45,25 @@ object Bili {
         val p = Regex("""[?&]p=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
         val data = json("$api/x/web-interface/view?bvid=$id")
         val page = data.getJSONArray("pages").optJSONObject(p-1) ?: error("分 P 不存在")
-        return Clip(id,page.getLong("cid"),"P$p · "+data.getString("title"))
+        return Clip(id,page.getLong("cid"),"P$p · "+data.getString("title"), page.optLong("duration") * 1000L)
     }
 
-    fun subtitles(clip: Clip, cookie: String?): Track {
+    fun subtitles(clip: Clip, cookie: String?): SubtitleInput? {
         val data = json("$api/x/player/wbi/v2?${clip.params}",cookie)
-        val tracks = data.optJSONObject("subtitle")?.optJSONArray("subtitles")
-        val available = (0 until (tracks?.length() ?: 0)).map { tracks!!.getJSONObject(it) }
-            .filter { it.optString("subtitle_url").isNotEmpty() }
-        check(available.isNotEmpty()) {
-            if (data.optBoolean("need_login_subtitle") || data.optLong("login_mid")==0L)
-                "请先登录 B 站后重试" else "未返回可用字幕轨"
+        val tracks = data.getJSONObject("subtitle").getJSONArray("subtitles")
+        if (tracks.length() == 0) {
+            check(!data.optBoolean("need_login_subtitle") && data.optLong("login_mid") != 0L) {
+                "请先登录 B 站后重试"
+            }
+            return null
         }
-        val track = available.filter { chineseRank(it.optString("lan")) != null }
-            .minByOrNull { chineseRank(it.optString("lan"))!! }
-            ?: error("当前分 P 没有独立中文字幕")
+        val available = (0 until tracks.length()).map { tracks.getJSONObject(it) }
+            .filter { it.optString("subtitle_url").isNotEmpty() }
+        check(available.isNotEmpty()) { "字幕地址不可用，请重新登录" }
+        val track = available.minByOrNull { chineseRank(it.optString("lan")) ?: Int.MAX_VALUE }!!
+        check(!data.optBoolean("need_login_subtitle") || chineseRank(track.optString("lan")) != null) {
+            "请先登录 B 站后重试"
+        }
         val path = track.getString("subtitle_url")
         val url = Uri.parse(if(path.startsWith("//")) "https:$path" else path)
         check(url.scheme=="https" && url.host in setOf("aisubtitle.hdslb.com","subtitle.bilibili.com","i0.hdslb.com")) { "未支持的字幕来源" }
@@ -67,9 +72,10 @@ object Bili {
             .filter { it.optString("content").isNotBlank() && it.optDouble("to")>it.optDouble("from") }
             .sortedBy { it.getDouble("from") }
         check(segments.isNotEmpty()) { "字幕为空" }
-        return Track(track.optString("lan_doc"),LongArray(segments.size*2) { i ->
+        return SubtitleInput(Track(track.optString("lan_doc"),LongArray(segments.size*2) { i ->
             (segments[i/2].getDouble(if(i%2==0)"from" else "to")*1000).toLong()
-        }, segments.map { it.getString("content").trim() })
+        }, segments.map { it.getString("content").trim() }),
+            chineseRank(track.getString("lan")) != null, track.optString("id_str") + ":" + track.getString("lan"))
     }
 
     const val PLAYER_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
