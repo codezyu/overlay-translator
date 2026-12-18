@@ -41,7 +41,9 @@ class SherpaTts(pack: VoicePack, dir: File) {
             model = model,
             ruleFsts = rules,
             maxNumSentences = 1,
-            silenceScale = 0.0f,
+            // sherpa-onnx 要求 silence_scale 在 [0.01, 10]；0 会被 Validate 拒绝，
+            // 报 "failed to create native OfflineTts"。取最小值以减少句尾静音。
+            silenceScale = 0.01f,
         )
         tts = OfflineTts(null, config)
         speakers = tts.numSpeakers()
