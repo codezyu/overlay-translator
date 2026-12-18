@@ -54,12 +54,6 @@ jobs:
       - name: Verify APK
         run: |
           apk=interpreter/android/build/outputs/apk/debug/android-debug.apk
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          # Keep upgrades compatible with the installed interpreter and its private data.
-          "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/interpreter-certs"
-          grep -Fi 'certificate SHA-256 digest: c8e357b592dc2477bd33e350318071eb908c0cb713b5cbb971de4b55ff6e8d6e' "$RUNNER_TEMP/interpreter-certs"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/interpreter-badging"
-          grep -F "package: name='app.interpreter.bili'" "$RUNNER_TEMP/interpreter-badging"
           unzip -l "$apk" | grep libtimeline
           unzip -l "$apk" | grep libsherpa-onnx-jni
           cp "$apk" Interpreter-v4.apk

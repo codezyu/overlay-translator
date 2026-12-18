@@ -250,7 +250,7 @@ class MainActivity : Activity() {
         System.loadLibrary("timeline")
         setContentView(R.layout.player)
         options = runCatching { settingsStore.read() }.getOrElse {
-            Toast.makeText(this,"无法解密原配置，已停用云端，请重新设置",Toast.LENGTH_LONG).show()
+            Toast.makeText(this,"无法读取原配置，已停用云端，请重新设置",Toast.LENGTH_LONG).show()
             DubbingOptions()
         }
         val screen = findViewById<ScrollView>(R.id.screen)
@@ -285,7 +285,7 @@ class MainActivity : Activity() {
         action(R.id.ai_settings) {
             dubbingSettings(options) {
                 if (runCatching { settingsStore.save(it) }.isFailure) {
-                    Toast.makeText(this,"加密保存失败，未应用新配置",Toast.LENGTH_LONG).show()
+                    Toast.makeText(this,"保存失败，未应用新配置",Toast.LENGTH_LONG).show()
                     return@dubbingSettings
                 }
                 options = it
