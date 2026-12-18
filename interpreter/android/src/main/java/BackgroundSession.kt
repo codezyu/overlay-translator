@@ -88,7 +88,7 @@ class BackgroundSession {
              playError: String, now: Long): BackgroundTick {
         val playing = !paused && !ended
         if (foreground) {
-            lastPlaying = playing
+            lastPlaying = playing || (held && !ended && !userPaused)
             if (playing) {
                 userPaused = false
                 keepPausedService = false

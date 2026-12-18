@@ -11,6 +11,19 @@ class BackgroundSessionTest {
                        ended: Boolean = false, voiceFinishing: Boolean = false, playError: String = "") =
         s.tick(paused = true, held = held, ended = ended, voiceFinishing = voiceFinishing, playError = playError, now = now)
 
+    @Test fun leavingWhileWaitingForDubbingKeepsPlaybackIntent() {
+        val session = BackgroundSession()
+        playing(session)
+        paused(session,held=true)
+        session.leaveForeground()
+        assertTrue(session.backgroundWanted)
+        assertTrue(paused(session,held=true).serviceWanted)
+        session.notificationPaused()
+        assertTrue(paused(session).pauseVoice)
+        session.notificationResumed()
+        assertTrue(session.backgroundWanted)
+    }
+
     @Test fun foregroundPlayingKeepsServiceAndLeavingStartsBackground() {
         val s = BackgroundSession()
         assertTrue(playing(s).serviceWanted)

@@ -89,6 +89,9 @@ class MainActivity : Activity() {
     private var serviceActive = false
     private var lastStartFailed = 0L
     private val playbackState = BackgroundSession()
+    private val backgroundAudio by lazy { BackgroundAudio(applicationContext,worker) }
+    private var videoMs = 0L
+    private var videoRate = 1.0
     private val catchUp = CatchUp()
     private lateinit var subtitleScroll: ScrollView
     private lateinit var subtitleList: LinearLayout
@@ -123,10 +126,11 @@ class MainActivity : Activity() {
             cancelHold()
             if (resume) {
                 playbackState.notificationResumed()
-                js(PLAY_VIDEO)
+                if (!backgroundAudio.active) js(PLAY_VIDEO)
             } else {
                 scriptWaiting = false
                 playbackState.notificationPaused()
+                backgroundAudio.play(false)
                 voice.pause()
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             }
@@ -165,6 +169,9 @@ class MainActivity : Activity() {
     }
 
     private fun resetSession() {
+        backgroundAudio.close()
+        videoMs = 0L
+        videoRate = 1.0
         cancelHold()
         script = null
         analysisPosition = 0
@@ -691,9 +698,56 @@ class MainActivity : Activity() {
             return JSON.stringify({t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
         })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
     }
+    private fun backgroundTick() {
+        val audio = backgroundAudio
+        audio.poll()
+        if (audio.failed) {
+            restoreWebPlayback()
+            return
+        }
+        if (!audio.ready || playbackState.userPaused) return
+        val time = audio.position
+        videoMs = time
+        analysisPosition = time
+        val timeline = script
+        val available = timeline == null || timeline.ready(time) &&
+            (!currentOptions.waitAll || timeline.complete || allowOriginal)
+        if (available) timeline?.view(time)?.let { installTrack(it) }
+        if (!available && enabledVoice && !allowOriginal && !audio.ended) {
+            audio.play(false)
+            voice.pause()
+            return
+        }
+        if (available && enabledVoice) track?.let {
+            multiSpeaker.onTick(time,audio.duration,seekCount,audio.ended,true)
+            voice.sync(it,active(it.bounds,time),time,!audio.ended,seekCount,audio.rate,audio.ended)
+            catchUp.update(voice.lag(),!catchUp.holding,catchUp.holding)
+        } else voice.pause()
+        audio.play(!catchUp.holding && !audio.ended)
+        if (audio.ended && !(enabledVoice && voice.finishing(time))) {
+            playbackState.abandonBackground()
+            backgroundPlayback(false)
+        }
+    }
+
+    private fun restoreWebPlayback() {
+        val audio = backgroundAudio
+        if (!audio.active) return
+        val resume = !playbackState.userPaused && !audio.ended
+        val seconds = audio.position / 1000.0
+        audio.close()
+        cancelHold()
+        scriptWaiting = false
+        voice.pause()
+        val action = if (resume) PLAY_VIDEO else "v.pause()"
+        js("delete v.dataset.scriptHold;delete v.dataset.hold;v.currentTime=$seconds;$action")
+    }
+
     private val tick=object:Runnable{
         override fun run(){
-            if (voicePicker == null && (foreground || serviceActive)) js(""){ raw ->
+            if (!foreground && backgroundAudio.active) {
+                if (serviceActive) backgroundTick()
+            } else if (voicePicker == null && (foreground || serviceActive)) js(""){ raw ->
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
@@ -705,6 +759,8 @@ class MainActivity : Activity() {
                     return@js
                 }
                 val time=(data.getDouble("t")*1000).toLong()
+                videoMs = time
+                videoRate = data.getDouble("r")
                 seekCount=data.getInt("n")
                 val ended = data.getBoolean("ended")
                 val held = data.getBoolean("held") && catchUp.holding
@@ -793,6 +849,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        restoreWebPlayback()
         playbackState.enterForeground()
         refreshLoginState()
     }
@@ -817,6 +874,11 @@ class MainActivity : Activity() {
             playbackState.abandonBackground()
             backgroundPlayback(false)
             voice.pause()
+        } else if (serviceActive && playbackState.backgroundWanted && !isFinishing && clip != null) {
+            commandVersion++
+            voice.pause()
+            js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
+            backgroundAudio.open(requireNotNull(clip),analysisCookie,videoMs,videoRate,volume)
         } else if (!serviceActive) voice.pause()
         super.onPause()
     }
@@ -835,6 +897,7 @@ class MainActivity : Activity() {
             multiSpeaker.removeListener(multiListener)
             multiSpeaker.close()
         }
+        backgroundAudio.close()
         voice.close()
         timer.removeCallbacksAndMessages(null);worker.shutdownNow();analysisWorker.shutdownNow()
         web.stopLoading();web.destroy();super.onDestroy()
