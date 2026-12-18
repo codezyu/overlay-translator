@@ -29,7 +29,8 @@ data class DubbingOptions(
     val split: AnalysisMode = AnalysisMode.OFF,
     val tone: AnalysisMode = AnalysisMode.OFF,
     val splitModel: String = "",
-    val toneModel: String = ""
+    val toneModel: String = "",
+    val prompts: Map<PromptTask,PromptProfile> = emptyMap()
 ) {
     val analyzing get() = split != AnalysisMode.OFF || tone == AnalysisMode.GO
     val goProfile get() = if (service == TextService.GO) ServiceProfile(model,textKey)
@@ -88,6 +89,10 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         setBackgroundResource(R.drawable.button)
         content.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
+    val promptDraft = old.prompts.toMutableMap()
+    content.addView(page.action("提示词　·　翻译、断句、语气与补标点　›").apply {
+        setOnClickListener { promptPages(promptDraft) }
+    },MATCH_PARENT,WRAP_CONTENT)
     section("外语字幕怎么读？","有中文字幕时直接朗读。只有外语字幕时，用这里的服务翻译成中文。")
     val translation = group
     section("没有字幕怎么办？","选一个语音识别方式。已有字幕的视频会自动跳过这一步。")
@@ -313,7 +318,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             audioKey.text.toString().trim(), active.key, saved,
             AnalysisMode.values()[split.selectedItemPosition],
             if (tone.selectedItemPosition == 1) AnalysisMode.GO else AnalysisMode.OFF,
-            sentenceField.text.toString().trim(), toneField.text.toString().trim())
+            sentenceField.text.toString().trim(), toneField.text.toString().trim(),promptDraft.toMap())
         fun missing(field: EditText, message: String) {
             field.requestFocus()
             field.error = message

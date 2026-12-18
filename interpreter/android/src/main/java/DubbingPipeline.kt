@@ -106,12 +106,17 @@ class DubbingPipeline(
         val raw = ScriptStore(File(base,"source"))
         val chinese = source?.chinese ?: (options.service == TextService.OFF)
         fun stage(vararg keys: Any) = digestKey(JSONArray(keys.map { it.toString() }).toString())
+        fun withPrompt(key: String, task: PromptTask, active: Boolean = true): String {
+            val prompt = options.prompt(task)
+            return if (active && prompt != task.standard) stage(key,task.name,prompt) else key
+        }
         val translationKey = if (chinese && !options.polish) "original" else
-            stage("v1",options.service,options.model,options.endpoint,options.polish)
-        val splitKey = stage("split-v1",translationKey,options.split,
-            if (options.split == AnalysisMode.GO) options.sentenceId else "")
-        val outputKey = stage("read-v1",splitKey,options.tone,
-            if (options.tone == AnalysisMode.GO) options.toneId else "")
+            withPrompt(stage("v1",options.service,options.model,options.endpoint,options.polish),
+                if (chinese) PromptTask.POLISH else PromptTask.TRANSLATE)
+        val splitKey = withPrompt(stage("split-v1",translationKey,options.split,
+            if (options.split == AnalysisMode.GO) options.sentenceId else ""),PromptTask.SPLIT,options.split == AnalysisMode.GO)
+        val outputKey = withPrompt(stage("read-v1",splitKey,options.tone,
+            if (options.tone == AnalysisMode.GO) options.toneId else ""),PromptTask.TONE,options.tone == AnalysisMode.GO)
         val translations = ScriptStore(File(base,translationKey))
         val sentences = ScriptStore(File(base,splitKey))
         val script = if (!options.analyzing) translations else ScriptStore(File(base,outputKey))
@@ -186,7 +191,7 @@ class DubbingPipeline(
                     AnalysisMode.GO -> {
                         status("正在断句 · 第 ${i+1} 段")
                         val result = api.analyze(options.sentenceId,
-                            """合并同一句的碎字幕，换人、完整句意、明显停顿时断开。每句不超过45字。按顺序列出句末编号和标点，必须以最后一条结束。格式 {"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
+                            """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，必须以最后一条结束。格式 {"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
                             analysisInput(translated,before,following))
                         try { sentencePlan(translated,result.getJSONArray("sentences")) }
                         catch (_: Exception) { valid = false; sentencePlan(translated) }
@@ -195,7 +200,7 @@ class DubbingPipeline(
                 val output = if (options.tone == AnalysisMode.GO) {
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
                     val result = api.analyze(options.toneId,
-                        """每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",
+                        """${options.prompt(PromptTask.TONE)}。每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",
                         analysisInput(planned,before,following))
                     try { applyTones(planned,result) }
                     catch (_: Exception) { valid = false; planned }
