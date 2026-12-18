@@ -157,13 +157,14 @@ class MultiSpeakerEngine(context: Context) {
             assignments.sids(pack.id, profiles.map { it.id }, pack.speakers)
         } else emptyMap()
         val rows = profiles.map { p ->
+            val sample = samples[p.id]
             SpeakerRow(
                 id = p.id,
                 lineCount = ids?.count { it == p.id } ?: 0,
                 sid = effective[p.id],
                 manual = pack != null && assignments.isManual(pack.id, p.id),
                 manualSid = pack?.let { assignments.manualSid(it.id, p.id) },
-                hasSample = !samples[p.id].isNullOrEmpty(),
+                hasSample = sample != null && sample.isNotEmpty(),
             )
         }
         return MultiSpeakerState(
@@ -245,6 +246,18 @@ class MultiSpeakerEngine(context: Context) {
             progress = null
             statusText = statusForIdle()
         }
+        publishControl()
+        notifyListeners()
+    }
+
+    fun setAutoVoice(value: Boolean) {
+        if (autoVoice == value) return
+        autoVoice = value
+        if (!value) {
+            cancelGeneration++
+            progress = null
+        }
+        statusText = statusForIdle()
         publishControl()
         notifyListeners()
     }
