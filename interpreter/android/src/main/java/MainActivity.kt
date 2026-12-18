@@ -478,6 +478,7 @@ class MainActivity : Activity() {
                 }
             }
             val item=result.getOrNull() ?: return@execute
+            if (id != generation) return@execute
             fun post(block: () -> Unit) = runOnUiThread { if (id == generation) block() }
             try {
                 val source = Bili.subtitles(item,cookie)
@@ -617,7 +618,7 @@ class MainActivity : Activity() {
                 playback.text="$phase · ${time/1000} 秒 · 跳转 $seekCount 次 · 实际音量 ${(100*data.getDouble("a")).toInt()}%"
                 val rawDuration = data.optDouble("d", 0.0)
                 val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
-                if (script?.ready(time) == false) voice.pause()
+                if (script?.ready(time) == false || scriptHold) voice.pause()
                 else track?.let {
                     multiSpeaker.onTick(time, durationMs, seekCount, ended, enabledVoice)
                     val i=active(it.bounds,time)

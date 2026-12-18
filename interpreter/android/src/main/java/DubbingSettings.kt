@@ -10,7 +10,7 @@ enum class Recognition(val label: String) {
     OFF("关闭 · 只用字幕"), SENSE("本机 SenseVoice"), WHISPER("本机 Whisper Tiny"), CLOUD("阿里云 Qwen3-ASR-Flash")
 }
 enum class TextService(val label: String) {
-    OFF("关闭 · 保留中文原文"), GO("OpenCode Go"), LOCAL("本机 Qwen · 兼容服务"), CUSTOM("自定义 OpenAI 兼容服务")
+    OFF("关闭 · 仅中文音轨或中文字幕"), GO("OpenCode Go"), LOCAL("本机服务 · Qwen / MNN-Pocket"), CUSTOM("自定义 OpenAI 兼容服务")
 }
 
 data class DubbingOptions(

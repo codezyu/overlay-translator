@@ -48,6 +48,28 @@ class DubbingTest {
         assertEquals(32767,wav.getShort(48).toInt())
     }
 
+    @Test fun cachedAudioSurvivesQueueCleanupAndRejectsCorruption() {
+        val dir = java.nio.file.Files.createTempDirectory("dubbing").toFile()
+        try {
+            val cache = DubbingAudioCache(dir)
+            val scratch = dir.resolve("active.wav")
+            var calls = 0
+            fun synth(): Boolean {
+                calls++
+                scratch.writeBytes(wav16(floatArrayOf(0.1f,0.2f)))
+                return true
+            }
+            assertTrue(cache.render("voice-a",scratch,::synth))
+            scratch.delete()
+            assertTrue(cache.render("voice-a",scratch,::synth))
+            assertEquals(1,calls)
+            dir.resolve("dubbing-audio").listFiles()!!.single().writeText("broken")
+            assertTrue(cache.render("voice-a",scratch,::synth))
+            assertTrue(cache.render("voice-b",scratch,::synth))
+            assertEquals(3,calls)
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun rejectInsecureCustomEndpoint() {
         assertTrue(runCatching { DubbingOptions(service=TextService.CUSTOM,
             endpoint="http://example.org/v1/chat/completions").textUrl() }.isFailure)

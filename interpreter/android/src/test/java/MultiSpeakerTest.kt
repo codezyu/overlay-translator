@@ -27,9 +27,12 @@ class SpeakerLogicTest {
 
         val cleaned = cleanTurns(listOf(Turn(0, 5000, 1), Turn(2000, 3000, 2)))
         assertEquals(
-            listOf(Turn(0, 2000, 1), Turn(2000, 3000, 2), Turn(3000, 5000, 1)),
+            listOf(Turn(0, 2000, 1), Turn(3000, 5000, 1)),
             cleaned,
         )
+        // Neither speaker owns the simultaneous interval, even for fully nested turns.
+        assertEquals(-1, SpeakerMatcher.assign(longArrayOf(2000, 3000),
+            listOf(Turn(0, 5000, 1), Turn(2000, 3000, 2))).single())
         assertTrue(cleanTurns(listOf(Turn(0, 10, -1), Turn(10, 5, 0), Turn(2, 2, 0))).isEmpty())
     }
 

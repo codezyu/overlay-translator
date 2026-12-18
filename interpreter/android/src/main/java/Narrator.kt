@@ -14,6 +14,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                private val status: (String) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val cache = context.cacheDir
+    private val audioCache = DubbingAudioCache(cache)
     private val ready = mutableMapOf<Int, File>()
     private val readySid = mutableMapOf<Int, Int>()
     private val failedSid = mutableMapOf<Int, Int>()
@@ -329,8 +330,12 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val line = t.lines[i]
         val localTts = local
         if (localTts != null) {
+            val pack = localPack
+            val identity = "sherpa-1.13.8|${pack?.id}|${pack?.files}|$sid|$line"
             localWork.execute {
-                val ok = runCatching { localTts.synthesize(line, sid, file) }.getOrDefault(false)
+                val ok = runCatching {
+                    audioCache.render(identity,file) { localTts.synthesize(line, sid, file) }
+                }.getOrDefault(false)
                 main.post { finishJob(job, ok) }
             }
             return
