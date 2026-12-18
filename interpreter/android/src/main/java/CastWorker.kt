@@ -15,6 +15,9 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
     private var item: Clip? = null
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val biographyWorker = Executors.newSingleThreadExecutor()
+    private var bioVersion = 0
+    val bios = mutableMapOf<Int,String>()
     private val chunks = sortedMapOf<Long,List<Cue>>()
     private val done = mutableSetOf<Long>()
     val hints = mutableMapOf<CueTime,CastHint>()
@@ -38,6 +41,9 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         if (!keepText) { chunks.clear(); position = 0L }
         hints.clear()
         names.clear()
+        bios.clear()
+        bioVersion++
+        if (clip != null) bios.putAll(CastRoster(app,clip,cfg).descriptions())
         if (clip != null) names.putAll(CastRoster(app,clip,cfg).read())
         done.clear()
         active = false
@@ -62,7 +68,31 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
     }
 
     fun retry() { failed = false; schedule() }
-    fun close() { generation++; executor.shutdownNow() }
+    fun close() { generation++; executor.shutdownNow(); biographyWorker.shutdownNow() }
+
+    fun refreshProfiles() {
+        val current = item ?: return
+        val cfg = config
+        val opts = options
+        if (!active || cfg.mode == CastMode.LOCAL || opts.goProfile.key.isBlank()) return
+        val token = generation
+        val serial = ++bioVersion
+        main.postDelayed({
+            if (serial != bioVersion || token != generation) return@postDelayed
+            biographyWorker.execute {
+                val roster = CastRoster(app,current,cfg)
+                runCatching { roster.describe(current,opts) { token != generation } }
+                val latest = roster.descriptions()
+                main.post {
+                    if (token == generation && bios != latest) {
+                        bios.clear()
+                        bios.putAll(latest)
+                        changed()
+                    }
+                }
+            }
+        },1200)
+    }
 
     private fun schedule() {
         if (!active || busy || failed || config.mode == CastMode.LOCAL || config.max == 1) return
@@ -117,6 +147,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                 }
                 identities.learn(classified,lines) { profiles ->
                     main.post {
+                        if (generation == token && (bios.keys != profiles.keys || names != profiles)) refreshProfiles()
                         if (generation == token && names != profiles) {
                             names.putAll(profiles)
                             changed()

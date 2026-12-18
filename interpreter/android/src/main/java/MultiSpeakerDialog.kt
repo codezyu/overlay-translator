@@ -284,7 +284,7 @@ class MultiSpeakerDialog(
             append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
             for (row in state.speakers) {
                 append('|').append(row.id).append(',').append(row.lineCount).append(',').append(row.voice)
-                append(',').append(row.manual).append(row.label).append(row.warning).append(row.hasSample)
+                append(',').append(row.manual).append(row.label).append(row.warning).append(row.hasSample).append(engine.identity(row.id))
             }
         }
         if (sig != lastSpeakerSig) {
@@ -326,7 +326,7 @@ class MultiSpeakerDialog(
             top.addView(info,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             val others = state.speakers.filter { it.id != row.id }
             if (others.isNotEmpty() && engine.config.types.isEmpty()) {
-                top.addView(actionButton("•••","#ACBDD6").apply {
+                top.addView(actionButton("⋯","#ACBDD6").apply {
                     contentDescription = "合并角色"
                     setOnClickListener {
                         AlertDialog.Builder(activity).setTitle("本次播放 · 将${engine.speakerLabel(row.id)}合并到")
@@ -336,6 +336,9 @@ class MultiSpeakerDialog(
                 },dp(48),dp(44))
             }
             box.addView(top)
+            box.addView(label("身份  " + engine.identity(row.id),14f,"#CDDAEC",10,0).apply {
+                setLineSpacing(dp(3).toFloat(),1f)
+            })
             val pick = actionButton((row.voice?.label() ?: "默认音色") + "   ›").apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 background = rounded("#111B29")

@@ -62,6 +62,11 @@ class DialogueTest {
         assertEquals(listOf(0,2),correctionChoices(1,listOf(2,0,1),CastConfig()))
     }
 
+    @Test fun profileNumbersAreScopedToKnownPeople() {
+        val json = org.json.JSONObject("""{"1":"提问的记者","2":"接受采访的研究者","3":"额外角色"}""")
+        assertEquals(mapOf(0 to "提问的记者",1 to "接受采访的研究者"),parseIdentities(json,setOf(0,1)))
+    }
+
     @Test fun conciseProfile() {
         assertEquals("主持人，用户纠正的发言「你爱读书吗？」",shortProfile("主持人","你爱读书吗？",true))
         assertEquals("受访者",shortProfile("受访者",null,false))

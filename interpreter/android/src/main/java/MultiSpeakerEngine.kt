@@ -439,8 +439,19 @@ class MultiSpeakerEngine(context: Context) {
         if (t !== track || expected < 0 || (i..end).any { speakerAt(it) != expected }) return
         if (replacement != null && replacement !in 0 until config.max) return
         for (n in i..end) feedback?.set(t,n,replacement,replacement?.let(::speakerLabel).orEmpty())
+        ai.refreshProfiles()
         recomputeSpeakers()
         notifyListeners()
+    }
+
+    fun identity(id: Int): String {
+        ai.bios[id]?.let { return it }
+        val name = speakerLabel(id)
+        return when {
+            name.contains("主持") || name.contains("采访者") -> "负责提问、引导话题的采访者"
+            name.contains("受访") || name.contains("嘉宾") -> "接受采访并回答问题的嘉宾"
+            else -> name
+        }
     }
 
     fun speakerLabel(id: Int) = config.names[id] ?: ai.names[id] ?: "说话人 ${id+1}"
