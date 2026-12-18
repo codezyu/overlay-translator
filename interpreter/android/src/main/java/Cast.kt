@@ -137,3 +137,15 @@ fun alignIdentities(hints: Map<CueTime,CastHint>, known: Map<Int,String>): Map<C
     }
     return hints.mapValues { (_,h) -> h.copy(id=assignments[h.id] ?: h.id) }
 }
+
+// Keep tentative playback assignments out of the acoustic clustering model.
+fun playbackRoles(cfg: CastConfig, local: IntArray, hints: List<CastHint?>): IntArray {
+    val ids = resolveCast(cfg,local,hints)
+    var previous = ids.firstOrNull { it >= 0 } ?: 0
+    for (i in ids.indices) {
+        val guess = hints[i]?.id?.takeIf { it in 0 until cfg.max }
+        if (ids[i] < 0) ids[i] = guess ?: previous
+        previous = ids[i]
+    }
+    return ids
+}

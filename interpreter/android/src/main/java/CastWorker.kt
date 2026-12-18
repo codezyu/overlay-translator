@@ -100,9 +100,9 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                 val task = opts.prompt(PromptTask.CAST) + """
                     $IDENTITY_RULE
                     background 为人物背景，roles 给出可用编号和配音偏好。结合已知身份匹配编号，不能仅按性别猜测。
-                    连续的采访提问和第一人称回答通常来自不同人。结合上下文区分提问者、回答者和自问自答，反复问答时保持身份一致。无法确定时标为未知。min 是参考，max 是硬上限。
+                    连续的采访提问和第一人称回答通常来自不同人。结合上下文区分提问者、回答者和自问自答，反复问答时保持身份一致。有歧义时选最可能的已有角色。min 是参考，max 是硬上限。
                     按输入顺序逐条返回 {"roles":[{"i":0,"role":1,"confidence":95,"name":"主持人"}]}。
-                    role 从 1 到 max，未知用 0。confidence 为 0 到 100 的整数。name 无依据则留空。
+                    role 从 1 到 max，必须给出编号。confidence 为 0 到 100 的整数。name 填最可能的姓名或身份。
                 """.trimIndent()
                 val file = File(dir,digestKey("v2|$scope|$model|$task|" + castRequest(cfg,lines,emptyMap(),emptyList()))+".json")
                 val joint = jointCastFile(dir,scope,cfg,opts,lines)

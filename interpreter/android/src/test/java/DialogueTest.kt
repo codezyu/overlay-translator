@@ -32,10 +32,13 @@ class DialogueTest {
         assertNull(jointRoles(turns,result.cast,1))
     }
 
-    @Test fun identitiesRequireDistinctObservationsAndRespectManualNames() {
+    @Test fun immediateIdentitiesRespectManualNamesAndDeduplicateReplays() {
         val history = IdentityHistory()
         repeat(3) { history.observe(0,CueTime(1,2),"采访者","你爱读书吗？") }
-        assertEquals("",history.profile(0,null).getString("identity"))
+        assertEquals("采访者",history.profile(0,null).getString("identity"))
+        assertEquals(1,org.json.JSONObject(history.toString()).getJSONObject("0").length())
+        assertArrayEquals(intArrayOf(1,1),playbackRoles(CastConfig(CastMode.BOTH,2,2),
+            intArrayOf(-1,-1),listOf(CastHint(1,40,"采访者"),null)))
         history.observe(0,CueTime(3,4),"采访者","你常读什么？")
         val reopened = IdentityHistory(org.json.JSONObject(history.toString()))
         assertEquals("采访者",reopened.profile(0,null).getString("identity"))

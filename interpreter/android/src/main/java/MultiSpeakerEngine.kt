@@ -217,7 +217,6 @@ class MultiSpeakerEngine(context: Context) {
             }
             SpeakerRow(id,ids?.count { it == id } ?: 0,voice,manual[id],sample(id) != null,label,warning)
         }
-        val pending = ids?.count { it < 0 } ?: 0
         return MultiSpeakerState(
             enabled = enabled,
             modelsInstalled = isModelsInstalled(),
@@ -225,7 +224,7 @@ class MultiSpeakerEngine(context: Context) {
             packId = packId,
             packTitle = packTitle,
             packSpeakers = packSpeakers,
-            status = listOf(statusText,ai.state,if (pending > 0 && enabled) "$pending 条待确认" else "")
+            status = listOf(statusText,ai.state)
                 .filter { it.isNotBlank() }.joinToString(" · "),
             progress = progress,
             speakers = rows,
@@ -679,7 +678,7 @@ class MultiSpeakerEngine(context: Context) {
         val covered: (Long, Long) -> Boolean = { start, end -> atEnd || coveredBy(analyzed, start, end) }
         val local = SpeakerMatcher.assign(t.bounds, turns, covered)
         val hints = t.lines.indices.map { ai.hints[CueTime(t.bounds[it*2],t.bounds[it*2+1])] }
-        val resolved = resolveCast(config,local,hints)
+        val resolved = playbackRoles(config,local,hints)
         val mapping = mutableMapOf<Int,MutableList<Int>>()
         mappedTurns = resolved.indices.mapNotNull { i ->
             val id = merged[resolved[i]] ?: resolved[i]

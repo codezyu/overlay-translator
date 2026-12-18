@@ -59,7 +59,7 @@ fun Activity.castPage(engine: MultiSpeakerEngine) {
     val custom = field("按角色顺序填写，如 女男女",old.types.replace('M','男').replace('F','女'))
     val voiceNote = page.text("按角色顺序从已下载的推荐音色中匹配，优先不重复。男声可下载「科技解说」。数量不足时复用同类声音，手选优先。",14f)
     root.addView(voiceNote)
-    note("最多 12 人。下限仅作参考，证据不足时保留待确认。角色编号按配置顺序，本地声纹按首次识别顺序匹配。")
+    note("最多 12 人。下限仅作参考，自动分配最可能的角色，后续随分析修正。角色编号按配置顺序，本地声纹按首次识别顺序匹配。")
     val names = field("角色名按顺序填写，用逗号隔开", (0..(old.names.keys.maxOrNull() ?: -1)).joinToString("，") { old.names[it].orEmpty() })
     val background = field("背景，例如女主持人采访一位男嘉宾",old.background)
     fun update() {
