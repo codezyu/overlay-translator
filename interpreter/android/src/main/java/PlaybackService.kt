@@ -25,7 +25,7 @@ class PlaybackService : Service() {
         )
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "interpreter:playback")
-        if (!promote()) return
+        startForeground(NOTIFICATION_ID, buildNotification(this, playing), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         if (playing) wake.acquire()
     }
 
@@ -49,17 +49,9 @@ class PlaybackService : Service() {
         applyState()
     }
 
-    private fun promote(): Boolean = try {
-        startForeground(NOTIFICATION_ID, buildNotification(this, playing), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        true
-    } catch (_: RuntimeException) {
-        stopSelf()
-        false
-    }
-
     private fun applyState() {
         // 再次调用 startForeground 同时更新通知，也满足通知按钮拉起服务时的 startForeground 要求。
-        if (!promote()) return
+        startForeground(NOTIFICATION_ID, buildNotification(this, playing), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         if (playing) {
             if (!wake.isHeld) wake.acquire()
         } else if (wake.isHeld) wake.release()

@@ -14,7 +14,7 @@ fun Activity.showLastExit() {
         val exit = runCatching {
             app.getSystemService(ActivityManager::class.java)
                 .getHistoricalProcessExitReasons(null,0,10)
-                .firstOrNull { it.processName == app.packageName || it.processName == app.packageName + ":speech" }
+                .firstOrNull { it.processName == app.packageName }
         }.getOrNull() ?: return@Thread
         val reason = when (exit.reason) {
             ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生组件崩溃"
@@ -25,13 +25,12 @@ fun Activity.showLastExit() {
         }
         val prefs = app.getSharedPreferences("exit-report",0)
         if (exit.timestamp <= prefs.getLong("shown",0L)) return@Thread
-        val process = if (exit.processName.endsWith(":speech")) "本地配音" else "主程序"
         val date = java.text.SimpleDateFormat("MM-dd HH:mm:ss",java.util.Locale.ROOT).format(java.util.Date(exit.timestamp))
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
                 prefs.edit().putLong("shown",exit.timestamp).apply()
                 AlertDialog.Builder(this).setTitle("上次异常退出")
-                    .setMessage("$date · $process\n$reason（系统状态码 ${exit.status}）")
+                    .setMessage("$date\n$reason（系统状态码 ${exit.status}）")
                     .setPositiveButton("知道了",null).show()
             }
         }

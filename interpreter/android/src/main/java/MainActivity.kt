@@ -365,7 +365,27 @@ class MainActivity : Activity() {
             titleView.text = "请在 B 站页面登录，完成后返回播放器"
             web.loadUrl("https://passport.bilibili.com/login")
         }
-        web = configurePlayer(findViewById(R.id.web))
+        web=findViewById<WebView>(R.id.web).apply {
+            settings.javaScriptEnabled=true
+            settings.domStorageEnabled=true
+            settings.mediaPlaybackRequiresUserGesture=false
+            settings.allowFileAccess=false
+            settings.allowContentAccess=false
+            CookieManager.getInstance().setAcceptCookie(true)
+            webViewClient=object: WebViewClient(){
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (login) {
+                        CookieManager.getInstance().flush()
+                        refreshLoginState()
+                    }
+                }
+
+                override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
+                    val host=request.url.host.orEmpty()
+                    return request.url.scheme!="https" || !(host=="bilibili.com" || host.endsWith(".bilibili.com"))
+                }
+            }
+        }
         action(R.id.back_to_player) {
             CookieManager.getInstance().flush()
             refreshLoginState()
@@ -445,48 +465,6 @@ class MainActivity : Activity() {
         if(input.text.isNotBlank()) load()
         timer.post(tick)
         showLastExit()
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun configurePlayer(player: WebView): WebView {
-        return player.apply {
-            settings.javaScriptEnabled=true
-            settings.domStorageEnabled=true
-            settings.mediaPlaybackRequiresUserGesture=false
-            settings.allowFileAccess=false
-            settings.allowContentAccess=false
-            CookieManager.getInstance().setAcceptCookie(true)
-            webViewClient=object: WebViewClient(){
-                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    if (view !== web || isDestroyed) return true
-                    generation++
-                    clip = null
-                    track = null
-                    resetSession()
-                    val stage = findViewById<FrameLayout>(R.id.stage)
-                    stage.removeView(view)
-                    view.destroy()
-                    web = configurePlayer(WebView(this@MainActivity).apply { id = R.id.web })
-                    stage.addView(web,FrameLayout.LayoutParams(-1,-1))
-                    showLogin(false)
-                    titleView.visibility = View.VISIBLE
-                    titleView.text = "视频页面已退出，请重新打开视频"
-                    return true
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    if (login) {
-                        CookieManager.getInstance().flush()
-                        refreshLoginState()
-                    }
-                }
-
-                override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
-                    val host=request.url.host.orEmpty()
-                    return request.url.scheme!="https" || !(host=="bilibili.com" || host.endsWith(".bilibili.com"))
-                }
-            }
-        }
     }
 
     private fun showHistory() {
@@ -699,7 +677,7 @@ class MainActivity : Activity() {
             v.addEventListener('seeked',()=>{v.dataset.jumps=String(+v.dataset.jumps+1);syncVol()})}
             $cmd;
             return JSON.stringify({t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
-        })()"""){ if(!isDestroyed && id==generation && version==commandVersion && !it.isNullOrBlank() && it!="null")callback?.invoke(it) }
+        })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
     }
     private val tick=object:Runnable{
         override fun run(){

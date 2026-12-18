@@ -53,14 +53,7 @@ class SpeakerDiarizer(paths: SpeakerModelPaths, private val numThreads: Int = 2)
     ): List<WindowSpeaker> {
         if (pcm.isEmpty() || retainedEndMs <= retainedStartMs) return emptyList()
         val diarizePcm = if (diarizerRate == 16_000) pcm else resampleLinear(pcm, 16_000, diarizerRate)
-        val segments = diarizer.processWithCallback(diarizePcm, { processed, total, _ ->
-            if (cancelled()) {
-                1
-            } else {
-                if (total > 0) onProgress((processed * 100 / total).coerceIn(0, 100))
-                0
-            }
-        }, 0L)
+        val segments = diarizer.processWithCallback(diarizePcm, DiarizationProgress(cancelled,onProgress), 0L)
         if (cancelled()) throw TaskCancelled()
         val raw = ArrayList<Turn>(segments.size)
         for (s in segments) {

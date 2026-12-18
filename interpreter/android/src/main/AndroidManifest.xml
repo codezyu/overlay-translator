@@ -5,7 +5,6 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
     <application android:networkSecurityConfig="@xml/dubbing_network" android:icon="@drawable/wave" android:label="同传 · 中文配音" android:theme="@style/VoiceTheme" android:allowBackup="false">
-        <service android:name=".LocalSpeechService" android:process=":speech" android:exported="false"/>
         <service android:name=".PlaybackService" android:exported="false"
             android:stopWithTask="true" android:foregroundServiceType="mediaPlayback"/>
         <activity android:name=".MainActivity" android:launchMode="singleTask" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
