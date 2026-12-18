@@ -18,6 +18,14 @@ class RecognitionReviewTest {
         assertEquals(fixed,applyReview(lines,listOf(suspect),null))
     }
 
+    @Test fun longPairsAreReviewedButRetainedOnNetworkFailure() {
+        val raw = "My secret in 1980s America in 1980s America, I was fast."
+        val cues = listOf(Cue(0,9500,raw))
+        val items = suspectedLoops(cues)
+        assertEquals("My secret in 1980s America, I was fast.",items.single().clean)
+        assertEquals(cues,applyReview(cues,items,null))
+    }
+
     @Test fun normalEmphasisAndDifferentNumbersSurvive() {
         for (line in listOf("No, no, no!", "真的真的很重要。","in 1980, in 1981, in 1982","谢谢！谢谢！","Yes, yes.")) {
             assertEquals(line,collapseLoops(line))

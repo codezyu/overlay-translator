@@ -11,7 +11,7 @@ enum class ReviewMode(val label: String) {
 // Match words in Latin scripts and individual Han characters. Compare normalized
 // tokens but retain the exact spelling and punctuation outside a repeated run.
 private val units = Regex("""[㐀-鿿]|[A-Za-z0-9À-ɏ]+(?:['’][A-Za-z]+)*|[ぁ-ヿ가-힣]""")
-fun collapseLoops(text: String): String {
+fun collapseLoops(text: String, includePairs: Boolean = true): String {
     val matches = units.findAll(text).toList()
     val tokens = matches.map { it.value.lowercase(Locale.ROOT) }
     val out = StringBuilder()
@@ -20,11 +20,13 @@ fun collapseLoops(text: String): String {
     while (i < tokens.size) {
         var longest = 0
         var width = 0
-        for (k in 1..minOf(32,(tokens.size-i)/3)) {
+        for (k in 1..minOf(32,(tokens.size-i)/2)) {
             var n = k
             while (i+n < tokens.size && tokens[i+n] == tokens[i+n%k]) n++
             val repeats = n/k
+            if (repeats < 2) continue
             val minimum = when {
+                includePairs && k >= 3 && (k >= 8 || tokens.subList(i,i+k).sumOf { it.length } >= 12) -> 2
                 k == 1 -> 5
                 k == 2 && tokens[i].length == 1 && tokens[i+1].length == 1 -> 4
                 else -> 3
@@ -72,7 +74,7 @@ fun applyReview(lines: List<Cue>, items: List<ReviewItem>, answer: JSONObject?):
     if (answer != null) require(answer.length() == items.size)
     val output = lines.toMutableList()
     for (item in items) {
-        val selected = if (answer == null) item.alternate ?: item.clean
+        val selected = if (answer == null) item.alternate ?: collapseLoops(item.original,false)
             else item.choice(answer.getString(item.index.toString()))
         output[item.index] = lines[item.index].copy(text=selected,spoken=selected)
     }

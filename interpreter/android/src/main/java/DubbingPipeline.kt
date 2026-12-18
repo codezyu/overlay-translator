@@ -213,9 +213,10 @@ class DubbingPipeline(
                                             if (it.isNotBlank()) other.save(token,listOf(Cue(cue.start,cue.end,it)))
                                         }
                                     }.getOrNull() else null
-                                item.copy(alternate=alternate?.takeIf {
-                                    it.isNotBlank() && it != item.original && collapseLoops(it) == it
-                                })
+                                val candidate = alternate?.takeIf {
+                                    it.isNotBlank() && it != item.original && collapseLoops(it,false) == it
+                                }?.let { collapseLoops(it) }
+                                item.copy(alternate=candidate?.takeIf { it != item.clean })
                             }
                         } finally { backup?.close() }
                         if (cancelled()) throw TaskCancelled()

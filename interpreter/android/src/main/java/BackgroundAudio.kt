@@ -68,7 +68,7 @@ class BackgroundAudio(private val app: Context, private val worker: Executor) {
                     }
                     mp.setVolume(volume.toFloat(),volume.toFloat())
                     if (source.startsWith("/")) mp.setDataSource(source)
-                    else mp.setDataSource(source,mapOf("Referer" to "https://www.bilibili.com/","User-Agent" to Bili.PLAYER_UA))
+                    else mp.setDataSource(app,android.net.Uri.parse(source),mapOf("Referer" to "https://www.bilibili.com/","User-Agent" to Bili.PLAYER_UA))
                     mp.prepareAsync()
                 }.onFailure { failed = true }
             }
