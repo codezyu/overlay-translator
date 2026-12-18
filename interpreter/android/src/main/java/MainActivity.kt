@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Typeface
 import android.view.inputmethod.EditorInfo
 import android.text.format.DateFormat
 import android.os.*
@@ -34,18 +35,70 @@ class MainActivity : Activity() {
     private var voicePicker: VoicePicker? = null
     private var foreground = false
     private var serviceActive = false
+    private var lastStartFailed = 0L
+    private val playbackState = BackgroundSession()
     private val catchUp = CatchUp()
+    private lateinit var subtitleScroll: ScrollView
+    private lateinit var subtitleList: LinearLayout
+    private var subtitleTrack: Track? = null
+    private var subtitleFirst = 0
+    private var subtitleFocus = -1
+    private val subtitleRows = mutableListOf<TextView>()
+    private var scrollTarget: Pair<Int, Boolean>? = null
+    private val subtitlePreDraw = ViewTreeObserver.OnPreDrawListener {
+        val pending = scrollTarget
+        scrollTarget = null
+        if (pending != null) {
+            val row = subtitleRows.getOrNull(pending.first)
+            if (row != null && row.parent === subtitleList) {
+                val maxScroll = (subtitleList.height - subtitleScroll.height).coerceAtLeast(0)
+                val target = (row.top + row.height / 2 - subtitleScroll.height / 2).coerceIn(0, maxScroll)
+                if (pending.second) subtitleScroll.smoothScrollTo(0, target) else subtitleScroll.scrollTo(0, target)
+            }
+        }
+        true
+    }
     private var commandVersion = 0
     private val serviceIntent by lazy { Intent(this,PlaybackService::class.java) }
     private val history by lazy { VideoHistory(this) }
+    private val onPlaybackToggle: (Boolean) -> Unit = { resume ->
+        if (!isFinishing && !isDestroyed) {
+            cancelHold()
+            if (resume) {
+                playbackState.notificationResumed()
+                js(PLAY_VIDEO)
+            } else {
+                playbackState.notificationPaused()
+                voice.pause()
+                js("delete v.dataset.hold;v.pause()")
+            }
+            if (serviceActive) PlaybackService.setPlaying(!playbackState.userPaused)
+        }
+    }
 
     private fun backgroundPlayback(active: Boolean) {
         if (active == serviceActive) return
         if (active) {
-            if (!foreground) return
-            startForegroundService(serviceIntent)
-        } else stopService(serviceIntent)
-        serviceActive = active
+            val now = SystemClock.elapsedRealtime()
+            if (lastStartFailed != 0L && now - lastStartFailed < 1000) return
+            try {
+                PlaybackService.setPlaying(!playbackState.userPaused)
+                startForegroundService(serviceIntent)
+                serviceActive = true
+                lastStartFailed = 0L
+            } catch (_: RuntimeException) {
+                // Android 12+ 后台不允许新起前台服务：放弃本次后台会话，避免反复拉起。
+                serviceActive = false
+                lastStartFailed = now
+                if (!foreground) {
+                    playbackState.abandonBackground()
+                    voice.pause()
+                }
+            }
+        } else {
+            stopService(serviceIntent)
+            serviceActive = false
+        }
     }
 
     private fun cancelHold() {
@@ -55,8 +108,83 @@ class MainActivity : Activity() {
 
     private fun resetSession() {
         cancelHold()
+        playbackState.reset()
+        clearSubtitles()
         backgroundPlayback(false)
         voice.reset()
+    }
+
+    private fun clearSubtitles() {
+        subtitleTrack = null
+        subtitleFirst = 0
+        subtitleFocus = -1
+        scrollTarget = null
+        subtitleRows.clear()
+        if (::subtitleList.isInitialized) {
+            subtitleList.removeAllViews()
+            subtitleScroll.visibility = View.GONE
+        }
+    }
+
+    private fun applySubtitleHighlight() {
+        for ((pos, row) in subtitleRows.withIndex()) {
+            val on = subtitleFirst + pos == subtitleFocus
+            row.setTextColor(if (on) 0xFF6DE3C5.toInt() else 0xFFB3C0D4.toInt())
+            row.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun requestSubtitleScroll(highlight: Int, smooth: Boolean) {
+        val pos = highlight - subtitleFirst
+        if (highlight < 0 || pos !in subtitleRows.indices) {
+            scrollTarget = null
+            return
+        }
+        scrollTarget = pos to smooth
+        subtitleScroll.invalidate()
+    }
+
+    // 只渲染当前朗读行附近的一段字幕；行号没变时不重建、不重绘。
+    private fun updateSubtitles(track: Track, activeLine: Int) {
+        val count = track.lines.size
+        if (count == 0) {
+            if (subtitleTrack !== track) {
+                clearSubtitles()
+                subtitleTrack = track
+            }
+            return
+        }
+        val highlight = if (activeLine in 0 until count) activeLine else subtitleFocus
+        val focus = if (highlight >= 0) highlight else 0
+        val rebuild = subtitleTrack !== track || subtitleRows.isEmpty() ||
+            focus < subtitleFirst || focus >= subtitleFirst + subtitleRows.size
+        if (rebuild) {
+            val range = subtitleWindow(focus, count)
+            subtitleTrack = track
+            subtitleFirst = range.first
+            subtitleRows.clear()
+            subtitleList.removeAllViews()
+            val pad = (6 * resources.displayMetrics.density).toInt()
+            for (idx in range) {
+                val row = TextView(this).apply {
+                    text = track.lines[idx].ifBlank { "…" }
+                    textSize = 15f
+                    setLineSpacing(0f, 1.15f)
+                    setPadding(0, pad, 0, pad)
+                }
+                subtitleList.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                subtitleRows.add(row)
+            }
+            subtitleFocus = highlight
+            applySubtitleHighlight()
+            subtitleScroll.visibility = View.VISIBLE
+            requestSubtitleScroll(highlight, smooth = false)
+        } else if (highlight != subtitleFocus) {
+            subtitleFocus = highlight
+            applySubtitleHighlight()
+            requestSubtitleScroll(highlight, smooth = true)
+        }
     }
     private external fun active(bounds: LongArray,time: Long): Int
 
@@ -75,6 +203,9 @@ class MainActivity : Activity() {
         titleView = findViewById(R.id.video_title)
         playback = findViewById(R.id.playback)
         caption = findViewById(R.id.caption)
+        subtitleScroll = findViewById(R.id.subtitle_scroll)
+        subtitleList = findViewById(R.id.subtitle_list)
+        subtitleScroll.viewTreeObserver.addOnPreDrawListener(subtitlePreDraw)
         findViewById<View>(R.id.stage).apply {
             clipToOutline = true
             addOnLayoutChangeListener { _,l,_,r,_,oldL,_,oldR,_ ->
@@ -123,9 +254,14 @@ class MainActivity : Activity() {
                 titleView.text="请选择视频"
             }
         }
-        action(R.id.play) { cancelHold();js("delete v.dataset.hold;v.dataset.playError='';v.play().catch(e=>v.dataset.playError=e.name)") }
+        action(R.id.play) {
+            cancelHold()
+            playbackState.userPlayedInApp()
+            js(PLAY_VIDEO)
+        }
         action(R.id.pause) {
             cancelHold()
+            playbackState.userPausedInApp()
             voice.pause()
             js("delete v.dataset.hold;v.pause()")
         }
@@ -163,6 +299,7 @@ class MainActivity : Activity() {
                 cancelHold()
             }
         }
+        PlaybackBridge.toggle = onPlaybackToggle
         if(input.text.isNotBlank()) load()
         timer.post(tick)
     }
@@ -283,9 +420,20 @@ class MainActivity : Activity() {
         }
         val id=generation
         val version=commandVersion
-        web.evaluateJavascript("""(()=>{const v=document.querySelector('video');if(!v)return JSON.stringify({missing:true});
+        web.evaluateJavascript("""(()=>{
+            if(!window.__interpVisible){window.__interpVisible=1;
+                try{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false})}catch(e){}
+                try{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'})}catch(e){}
+                try{Object.defineProperty(document,'webkitHidden',{configurable:true,get:()=>false});
+                    Object.defineProperty(document,'webkitVisibilityState',{configurable:true,get:()=>'visible'})}catch(e){}
+                try{const stop=e=>e.stopImmediatePropagation();
+                    document.addEventListener('visibilitychange',stop,true);
+                    document.addEventListener('webkitvisibilitychange',stop,true)}catch(e){}
+            }
+            const v=document.querySelector('video');if(!v)return JSON.stringify({missing:true});
             if(!v.dataset.timeline){v.dataset.timeline='1';v.volume=$volume;v.dataset.jumps='0';
-            for(const event of ['play','seeking','ended'])v.addEventListener(event,()=>delete v.dataset.hold);
+            v.addEventListener('play',()=>{delete v.dataset.hold;delete v.dataset.playError});
+            for(const event of ['seeking','ended'])v.addEventListener(event,()=>delete v.dataset.hold);
             v.addEventListener('seeked',()=>v.dataset.jumps=String(+v.dataset.jumps+1))}
             $cmd;
             return JSON.stringify({t:v.currentTime,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume})
@@ -297,6 +445,7 @@ class MainActivity : Activity() {
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
+                    playbackState.abandonBackground()
                     backgroundPlayback(false)
                     playback.text = "等待视频加载，配音尚未同步"
                     voice.pause()
@@ -333,9 +482,20 @@ class MainActivity : Activity() {
                     }
                     val pos=if(i<0)"间隔" else "第 ${i+1} 条"
                     caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos"
+                    updateSubtitles(it, i)
                 }
-                backgroundPlayback(!data.getBoolean("paused") || held ||
-                    (ended && enabledVoice && voice.finishing(time)))
+                val decision = playbackState.tick(
+                    paused = data.getBoolean("paused"),
+                    held = held,
+                    ended = ended,
+                    voiceFinishing = ended && enabledVoice && voice.finishing(time),
+                    playError = data.optString("error"),
+                    now = SystemClock.elapsedRealtime()
+                )
+                if (decision.pauseVoice) voice.pause()
+                backgroundPlayback(decision.serviceWanted)
+                if (serviceActive) PlaybackService.setPlaying(!playbackState.userPaused)
+                if (decision.playVideo) js(PLAY_VIDEO)
             }
             timer.postDelayed(this,100)
         }
@@ -353,6 +513,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        playbackState.enterForeground()
         refreshLoginState()
     }
 
@@ -367,18 +528,32 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         foreground=false
+        playbackState.leaveForeground()
         CookieManager.getInstance().flush()
-        voicePicker?.stopPreview()
-        if (!serviceActive) voice.pause()
+        if (voicePicker != null) {
+            // 试听面板打开时视频已被暂停，离开前台不应保留后台服务。
+            voicePicker?.stopPreview()
+            playbackState.abandonBackground()
+            backgroundPlayback(false)
+            voice.pause()
+        } else if (!serviceActive) voice.pause()
         super.onPause()
     }
 
     override fun onDestroy(){
+        if (PlaybackBridge.toggle === onPlaybackToggle) PlaybackBridge.toggle = null
+        subtitleScroll.viewTreeObserver.removeOnPreDrawListener(subtitlePreDraw)
+        clearSubtitles()
         backgroundPlayback(false)
+        playbackState.reset()
         generation++
         voicePicker?.dismiss()
         voice.close()
         timer.removeCallbacksAndMessages(null);worker.shutdownNow()
         web.stopLoading();web.destroy();super.onDestroy()
+    }
+
+    private companion object {
+        const val PLAY_VIDEO = "delete v.dataset.hold;v.dataset.playError='';v.play().catch(e=>v.dataset.playError=e.name)"
     }
 }

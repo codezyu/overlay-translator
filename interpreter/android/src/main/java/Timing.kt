@@ -54,6 +54,16 @@ class VoicePace {
     }
 }
 
+// 字幕滚动面板只渲染当前朗读行附近的一段，返回包含该行的半开区间 [first, last)。
+fun subtitleWindow(focus: Int, count: Int, half: Int = 10): IntRange {
+    if (count <= 0) return IntRange.EMPTY
+    val size = 2 * half + 1
+    val center = if (focus in 0 until count) focus else 0
+    val first = (center - half).coerceIn(0, maxOf(0, count - size))
+    val last = minOf(count, first + size)
+    return first until last
+}
+
 enum class VideoAction { HOLD, RESUME, NONE }
 
 class CatchUp {

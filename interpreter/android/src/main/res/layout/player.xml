@@ -35,6 +35,9 @@
                 <Button android:id="@+id/voice_options" style="@style/Action" android:layout_width="match_parent" android:layout_weight="0" android:layout_marginBottom="10dp" android:gravity="center_vertical|start" android:paddingHorizontal="14dp" android:maxLines="2" android:ellipsize="end" android:text="音色与试听"/>
                 <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="#6DE3C5" android:text="正在连接系统中文语音…"/>
                 <TextView android:id="@+id/caption" style="@style/Line" android:layout_marginTop="5dp" android:text="等待加载字幕时间轴"/>
+                <ScrollView android:id="@+id/subtitle_scroll" android:layout_width="match_parent" android:layout_height="148dp" android:layout_marginTop="8dp" android:background="@drawable/subtitle_panel" android:paddingHorizontal="12dp" android:paddingVertical="6dp" android:scrollbars="none" android:overScrollMode="never" android:visibility="gone">
+                    <LinearLayout android:id="@+id/subtitle_list" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+                </ScrollView>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginVertical="14dp" android:background="#334054"/>
                 <TextView android:id="@+id/volume_label" style="@style/Line" android:textColor="#EFF4FF" android:text="视频原声    20%"/>
                 <SeekBar android:id="@+id/volume" android:layout_width="match_parent" android:layout_height="48dp" android:contentDescription="视频原声音量" android:max="100" android:progress="20"/>
