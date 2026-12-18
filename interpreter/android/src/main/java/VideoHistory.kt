@@ -10,6 +10,7 @@ data class HistoryEntry(
     val cid: Long,
     val title: String,
     val time: Long,
+    val cover: String = "",
 )
 
 // 最近解析成功的视频链接，存在应用私有 SharedPreferences 里，覆盖升级后保留。
@@ -31,6 +32,7 @@ class VideoHistory(context: Context) {
                     cid = item.optLong("cid"),
                     title = item.optString("title"),
                     time = item.optLong("time"),
+                    cover = item.optString("cover"),
                 )
             }
         }.getOrDefault(emptyList())
@@ -39,8 +41,16 @@ class VideoHistory(context: Context) {
     fun record(input: String, clip: Clip) {
         val link = input.trim()
         if (link.isEmpty()) return
-        val entry = HistoryEntry(link, clip.id, clip.cid, clip.title, System.currentTimeMillis())
+        val entry = HistoryEntry(link, clip.id, clip.cid, clip.title, System.currentTimeMillis(), clip.cover)
         val updated = (listOf(entry) + list().filterNot { it.bvid == clip.id && it.cid == clip.cid }).take(MAX)
+        write(updated)
+    }
+
+    fun remove(entry: HistoryEntry) {
+        write(list().filterNot { it.bvid == entry.bvid && it.cid == entry.cid })
+    }
+
+    private fun write(updated: List<HistoryEntry>) {
         val array = JSONArray()
         for (item in updated) {
             array.put(
@@ -50,6 +60,7 @@ class VideoHistory(context: Context) {
                     .put("cid", item.cid)
                     .put("title", item.title)
                     .put("time", item.time)
+                    .put("cover", item.cover)
             )
         }
         prefs.edit().putString(KEY, array.toString()).apply()

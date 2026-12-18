@@ -5,7 +5,7 @@ import java.net.URL
 import android.net.Uri
 import org.json.JSONObject
 
-data class Clip(val id: String, val cid: Long, val title: String, val durationMs: Long = 0) {
+data class Clip(val id: String, val cid: Long, val title: String, val durationMs: Long = 0, val cover: String = "") {
     val params get() = "bvid=$id&cid=$cid"
 }
 data class SubtitleInput(val track: Track, val chinese: Boolean, val key: String)
@@ -45,7 +45,7 @@ object Bili {
         val p = Regex("""[?&]p=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
         val data = json("$api/x/web-interface/view?bvid=$id")
         val page = data.getJSONArray("pages").optJSONObject(p-1) ?: error("分 P 不存在")
-        return Clip(id,page.getLong("cid"),"P$p · "+data.getString("title"), page.optLong("duration") * 1000L)
+        return Clip(id,page.getLong("cid"),"P$p · "+data.getString("title"), page.optLong("duration") * 1000L, data.optString("pic"))
     }
 
     fun subtitles(clip: Clip, cookie: String?): SubtitleInput? {

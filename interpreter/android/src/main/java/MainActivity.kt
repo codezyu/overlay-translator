@@ -6,7 +6,8 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
 import android.view.inputmethod.EditorInfo
-import android.text.format.DateFormat
+import android.text.TextWatcher
+import android.text.Editable
 import android.os.*
 import android.view.*
 import android.webkit.*
@@ -40,6 +41,42 @@ class MainActivity : Activity() {
     private var clip: Clip? = null
     private var track: Track? = null
     private var login = false
+    private var opening = false
+    private var openedLink = ""
+    private var failedLink = ""
+    private var reloadNeeded = false
+    private var pauseAction = false
+
+    private fun updateOpenButton() {
+        val link = input.text.toString().trim()
+        val state = openState(link, opening, openedLink, failedLink, reloadNeeded)
+        findViewById<Button>(R.id.load).apply {
+            text = state.label
+            isEnabled = state.enabled
+        }
+    }
+
+    private fun updateSummary() {
+        val recognition = when (options.recognition) {
+            Recognition.OFF -> "只读字幕"
+            Recognition.SENSE -> "SenseVoice 识别"
+            Recognition.WHISPER -> "Whisper 识别"
+            Recognition.CLOUD -> "阿里云识别"
+        }
+        findViewById<TextView>(R.id.setup_summary).text = when (options.service) {
+            TextService.OFF -> if (options.recognition == Recognition.OFF)
+                "当前只读中文字幕。外语或无字幕视频请在这里设置。" else "$recognition · 不翻译"
+            else -> "$recognition · ${options.service.label} 翻译"
+        }
+    }
+
+    private fun mediaVisible(visible: Boolean) {
+        findViewById<View>(R.id.stage).visibility = if (visible || login) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.media_controls).visibility = if (visible && !login) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.empty).visibility = if (!visible && !login) View.VISIBLE else View.GONE
+        titleView.visibility = if (visible || login) View.VISIBLE else View.GONE
+        if (!visible) findViewById<View>(R.id.original_video).visibility = View.GONE
+    }
     private var seekCount = 0
     private var volume = 0.2
     private lateinit var voice: Narrator
@@ -274,10 +311,18 @@ class MainActivity : Activity() {
                 if (r-l != oldR-oldL) resizeStage()
             }
         }
+        updateSummary()
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { updateOpenButton() }
+        })
         input.setText(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
         input.setOnEditorActionListener { _,action,_ ->
-            if (action == EditorInfo.IME_ACTION_GO) load()
-            false
+            if (action == EditorInfo.IME_ACTION_GO) {
+                findViewById<Button>(R.id.load).let { if (it.isEnabled) it.performClick() }
+                true
+            } else false
         }
         fun action(id: Int, click: () -> Unit) {
             findViewById<Button>(id).setOnClickListener { click() }
@@ -293,11 +338,16 @@ class MainActivity : Activity() {
                     currentOptions = currentOptions.copy(waitAll = it.waitAll)
                     allowOriginal = false
                 }
-                analysisState.text = "已保存 · 重新载入后生效 · ${it.recognition.label} / ${it.service.label}"
+                updateSummary()
+                reloadNeeded = clip != null && currentOptions != it
+                updateOpenButton()
+                val feedback = if (reloadNeeded) "设置已保存，点「重新打开」应用到当前视频" else "配音设置已保存"
+                Toast.makeText(this,feedback,Toast.LENGTH_SHORT).show()
             }
         }
         action(R.id.original_video) {
             allowOriginal = true
+            findViewById<View>(R.id.original_video).visibility = View.GONE
             if (scriptWaiting) js("if(v.dataset.scriptHold){delete v.dataset.scriptHold;v.play().catch(e=>v.dataset.playError=e.name)}")
             scriptWaiting = false
         }
@@ -345,17 +395,16 @@ class MainActivity : Activity() {
         }
         action(R.id.play) {
             cancelHold()
-            playbackState.userPlayedInApp()
-            js(PLAY_VIDEO)
+            if (pauseAction) {
+                scriptWaiting = false
+                playbackState.userPausedInApp()
+                voice.pause()
+                js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
+            } else {
+                playbackState.userPlayedInApp()
+                js(PLAY_VIDEO)
+            }
         }
-        action(R.id.pause) {
-            cancelHold()
-            scriptWaiting = false
-            playbackState.userPausedInApp()
-            voice.pause()
-            js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
-        }
-        action(R.id.forward) { cancelHold();voice.pause();js("delete v.dataset.hold;v.currentTime=Math.min(v.duration,v.currentTime+30)") }
         val vol=findViewById<TextView>(R.id.volume_label)
         findViewById<SeekBar>(R.id.volume).apply {
             progress = playerPrefs.getInt("original-volume",20).coerceIn(0,100)
@@ -416,27 +465,10 @@ class MainActivity : Activity() {
     }
 
     private fun showHistory() {
-        val entries = history.list()
-        if (entries.isEmpty()) {
-            Toast.makeText(this, "暂无历史视频", Toast.LENGTH_SHORT).show()
-            return
+        historyPage(history) { entry ->
+            input.setText(entry.input)
+            load()
         }
-        val format = DateFormat.getDateFormat(this)
-        val timeFormat = DateFormat.getTimeFormat(this)
-        val labels = Array<CharSequence>(entries.size) { i ->
-            val entry = entries[i]
-            val whenText = if (entry.time > 0) " · " + format.format(java.util.Date(entry.time)) + " " + timeFormat.format(java.util.Date(entry.time)) else ""
-            "${entry.title.ifBlank { entry.bvid }}$whenText\n${entry.input}"
-        }
-        AlertDialog.Builder(this)
-            .setTitle("历史视频")
-            .setItems(labels) { _, which ->
-                input.setText(entries[which].input)
-                load()
-            }
-            .setNeutralButton("清空") { _, _ -> history.clear() }
-            .setNegativeButton("关闭", null)
-            .show()
     }
 
     private fun showVoicePacks() {
@@ -478,12 +510,17 @@ class MainActivity : Activity() {
         login=visible
         findViewById<View>(R.id.back_to_player).visibility=if (visible) View.VISIBLE else View.GONE
         findViewById<View>(R.id.controls).visibility=if (visible) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.empty).visibility=if (visible) View.GONE else View.VISIBLE
+        opening = false
+        openedLink = ""
+        failedLink = ""
+        mediaVisible(false)
+        updateOpenButton()
         resizeStage()
     }
 
     private fun load(){
-        val text=input.text.toString()
+        val text=input.text.toString().trim()
+        if (text.isEmpty()) return
         val id=++generation
         val config = options
         currentOptions = config
@@ -491,6 +528,12 @@ class MainActivity : Activity() {
         resetSession()
         showLogin(false)
         clip=null;track=null;seekCount=0
+        opening = true
+        reloadNeeded = false
+        updateOpenButton()
+        titleView.visibility = View.VISIBLE
+        pauseAction = false
+        findViewById<Button>(R.id.play).apply { isEnabled = false; this.text = "播放" }
         getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
         web.loadUrl("about:blank")
         titleView.text="正在解析分享链接…";caption.text="";playback.text="等待载入"
@@ -501,9 +544,17 @@ class MainActivity : Activity() {
             val result=runCatching { Bili.resolve(text) }
             runOnUiThread {
                 if(id!=generation)return@runOnUiThread
-                result.onFailure { titleView.text=it.message ?: "解析失败" }.onSuccess {
+                opening = false
+                result.onFailure {
+                    failedLink = text
+                    titleView.text = if (it is java.io.IOException) "无法连接 B 站，请检查网络后重试" else it.message ?: "无法打开，请检查视频链接"
+                    updateOpenButton()
+                }.onSuccess {
+                    openedLink = text
+                    reloadNeeded = options != config
+                    updateOpenButton()
                     history.record(text, it)
-                    findViewById<View>(R.id.empty).visibility=View.GONE
+                    mediaVisible(true)
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
                     web.loadUrl("https://player.bilibili.com/player.html?${it.params}&autoplay=0&danmaku=0")
                 }
@@ -538,7 +589,9 @@ class MainActivity : Activity() {
                         is IllegalStateException, is AudioException -> e.message?.substringBefore('?')?.take(80)
                         else -> "请检查服务配置或模型文件"
                     }
-                    analysisState.text = "$reason · 重新载入可重试"
+                    failedLink = text
+                    updateOpenButton()
+                    analysisState.text = "$reason · 点上方「重试」"
                     caption.text = "配音未完成，可继续原视频"
                     allowOriginal = true
                 }
@@ -629,6 +682,7 @@ class MainActivity : Activity() {
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
+                    findViewById<Button>(R.id.play).isEnabled = false
                     playbackState.abandonBackground()
                     backgroundPlayback(false)
                     playback.text = "等待视频加载，配音尚未同步"
@@ -650,9 +704,19 @@ class MainActivity : Activity() {
                     data.getBoolean("p") -> "暂停"
                     else -> "播放"
                 }
-                playback.text="$phase · ${time/1000} 秒 · 跳转 $seekCount 次 · 实际音量 ${(100*data.getDouble("a")).toInt()}%"
+                pauseAction = !ended && (!data.getBoolean("paused") || scriptHold || held)
+                val label = if (ended) "重播" else if (pauseAction) "暂停" else "播放"
+                findViewById<Button>(R.id.play).apply {
+                    isEnabled = true
+                    if (text != label) text = label
+                }
+                findViewById<View>(R.id.original_video).visibility =
+                    if (scriptHold && !allowOriginal) View.VISIBLE else View.GONE
                 val rawDuration = data.optDouble("d", 0.0)
                 val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
+                val clock = mediaTime(time) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
+                val status = if (phase == "暂停" || phase == "播放") clock else "$phase  ·  $clock"
+                if (playback.text != status) playback.text = status
                 if (script?.ready(time) == false || scriptHold || (script?.complete == false && currentOptions.waitAll && !allowOriginal)) voice.pause()
                 else track?.let {
                     multiSpeaker.onTick(time, durationMs, seekCount, ended, enabledVoice)
