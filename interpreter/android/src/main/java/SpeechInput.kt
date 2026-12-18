@@ -52,6 +52,11 @@ class SpeechInput(context: Context, private val mode: Recognition, api: DubbingA
         } finally { stream.release() }
     }
 
+    fun recognizeClip(pcm: PcmWindow): String {
+        check(local != null && pcm.samples.isNotEmpty())
+        return provider.recognize(pcm.samples).trim()
+    }
+
     fun scan(pcm: PcmWindow, cancelled: () -> Boolean, transcribe: (Long, Long, () -> String) -> String): List<Cue> {
         check(pcm.samples.isNotEmpty()) { "音轨解码为空" }
         val vad = Vad(config = VadModelConfig(sileroVadModelConfig =

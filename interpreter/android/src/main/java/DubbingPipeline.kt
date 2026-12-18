@@ -126,7 +126,23 @@ class DubbingPipeline(
         fun ScriptStore.checked(key: String) = read(key,options.service == TextService.GO && (!chinese || options.polish))?.takeUnless { cues ->
             englishScript(cues.map { it.text })
         }
+        val review = source == null && options.reviewEnabled
+        val fixes = ScriptStore(File(base,"reviewed"))
+        val alternateMode = if (options.recognition == Recognition.SENSE) Recognition.WHISPER else Recognition.SENSE
+        val other by lazy {
+            val alternateId = digestKey("$duration:asr-v1-$alternateMode")
+            ScriptStore(File(base.parentFile,"$alternateId/source"))
+        }
+        val alternateAvailable by lazy {
+            SpeakerModelStore(context).installedDir(if (alternateMode == Recognition.SENSE) AsrModels.sense else AsrModels.whisper) != null
+        }
+        val suffix = mutableMapOf<Int,String>()
+        fun key(i: Int) = "m$i" + suffix[i].orEmpty()
+        fun reviewSuffix(lines: List<Cue>) = "-" + stage("review-v1",options.reviewId,options.prompt(PromptTask.REVIEW),
+            alternateMode,alternateAvailable,lines.map { listOf(it.start,it.end,it.text) })
         var degraded = false
+        var reviewFallback = false
+        var reviewedCount = 0
         val done = BooleanArray(((duration + WINDOW_MS - 1) / WINDOW_MS).toInt())
         var finished = 0
         fun accept(i: Int, lines: List<Cue>) {
@@ -143,8 +159,16 @@ class DubbingPipeline(
         try {
             for (i in done.indices) {
                 if (cancelled()) throw TaskCancelled()
-                script.checked("m$i")?.let {
-                    originalReady(byMinute?.get(i) ?: raw.read("m$i") ?: it)
+                var cachedSource = byMinute?.get(i) ?: raw.read("m$i")
+                if (review) {
+                    val originalLines = cachedSource ?: continue
+                    if (suspectedLoops(originalLines).isNotEmpty()) {
+                        suffix[i] = reviewSuffix(originalLines)
+                        cachedSource = fixes.read(key(i)) ?: continue
+                    }
+                }
+                script.checked(key(i))?.let {
+                    originalReady(cachedSource ?: it)
                     accept(i,it)
                 }
             }
@@ -153,7 +177,7 @@ class DubbingPipeline(
                 val i = nextMinute(done, position())
                 val start = i * WINDOW_MS
                 val end = minOf(start + WINDOW_MS,duration)
-                val lines = raw.read("m$i") ?: run {
+                val rawLines = raw.read("m$i") ?: run {
                     val cues = if (byMinute != null) byMinute[i].orEmpty() else {
                         if (input == null) input = SpeechInput(context,options.recognition,api)
                         val pcm = audio.decode(file,start,end,cancelled)
@@ -168,6 +192,49 @@ class DubbingPipeline(
                     raw.save("m$i",cues)
                 }
                 if (cancelled()) throw TaskCancelled()
+                val suspect = if (review) suspectedLoops(rawLines) else emptyList()
+                val lines = if (suspect.isEmpty()) rawLines else {
+                    suffix[i] = reviewSuffix(rawLines)
+                    fixes.read(key(i)) ?: run {
+                        status("复核重复人声 · 第 ${i+1} 段 · ${suspect.size} 条")
+                        val otherLines = other.read("m$i").orEmpty()
+                        var backup: SpeechInput? = null
+                        val items = try {
+                            suspect.map { item ->
+                                if (cancelled()) throw TaskCancelled()
+                                val cue = rawLines[item.index]
+                                val token = "u${cue.start}-${cue.end}"
+                                val alternate = otherLines.firstOrNull { it.start == cue.start && it.end == cue.end }?.text
+                                    ?: other.read(token)?.singleOrNull()?.text
+                                    ?: if (alternateAvailable) runCatching {
+                                        if (backup == null) backup = SpeechInput(context,alternateMode,api)
+                                        val pcm = audio.decode(file,cue.start,cue.end,cancelled)
+                                        backup!!.recognizeClip(pcm).also {
+                                            if (it.isNotBlank()) other.save(token,listOf(Cue(cue.start,cue.end,it)))
+                                        }
+                                    }.getOrNull() else null
+                                item.copy(alternate=alternate?.takeIf {
+                                    it.isNotBlank() && it != item.original && collapseLoops(it) == it
+                                })
+                            }
+                        } finally { backup?.close() }
+                        if (cancelled()) throw TaskCancelled()
+                        val response = runCatching {
+                            val answer = api.analyze(options.reviewId,options.prompt(PromptTask.REVIEW) +
+                                """每条按 i 选择 original 原文、clean 去重版或 alternate 另一份转写（仅在提供时可用）。输出如 {"2":"alternate","5":"clean"}。不要改写或翻译。""",
+                                reviewInput(rawLines,items))
+                            applyReview(rawLines,items,answer)
+                        }
+                        if (cancelled()) throw TaskCancelled()
+                        reviewedCount += items.size
+                        response.getOrNull()?.let { fixes.save(key(i),it) } ?: run {
+                            reviewFallback = true
+                            val fallback = applyReview(rawLines,items,null)
+                            suffix[i] = "-fallback-" + stage(fallback.map { it.text })
+                            fallback
+                        }
+                    }
+                }
                 originalReady(lines)
                 check(!chinese || !englishScript(lines.map { it.text }) || options.service != TextService.OFF) {
                     "已识别出英文，请在 AI 配音中选择翻译服务并重新打开"
@@ -175,8 +242,8 @@ class DubbingPipeline(
                 status(if (chinese) "处理中文字幕 · 第 ${i+1} 段" else "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段")
                 val previous = (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
                 val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
-                val translated = translations.checked("m$i") ?: lines.chunked(24).flatMapIndexed { batch, group ->
-                    val key = "b$i-$batch"
+                val translated = translations.checked(key(i)) ?: lines.chunked(24).flatMapIndexed { batch, group ->
+                    val key = "b$i-$batch" + suffix[i].orEmpty()
                     translations.checked(key) ?: run {
                         val offset = batch * 24
                         val before = previous + lines.subList(maxOf(0,offset-4),offset).map { it.text }
@@ -185,14 +252,14 @@ class DubbingPipeline(
                         val texts = api.translate(group.map { it.text },chinese,before,after)
                         translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n].text,spoken = texts[n].spoken) })
                     }
-                }.also { translations.save("m$i",it) }
+                }.also { translations.save(key(i),it) }
                 if (!options.analyzing || translated.isEmpty()) {
-                    accept(i,if (options.analyzing) script.save("m$i",translated) else translated)
+                    accept(i,if (options.analyzing) script.save(key(i),translated) else translated)
                     continue
                 }
-                val before = translations.checked("m${i-1}")?.takeLast(4)?.map { it.text } ?: previous
+                val before = translations.checked(key(i-1))?.takeLast(4)?.map { it.text } ?: previous
                 var valid = true
-                val planned = sentences.checked("m$i") ?: when (options.split) {
+                val planned = sentences.checked(key(i)) ?: when (options.split) {
                     AnalysisMode.OFF -> translated
                     AnalysisMode.RULE -> sentencePlan(translated)
                     AnalysisMode.GO -> {
@@ -203,7 +270,7 @@ class DubbingPipeline(
                         try { sentencePlan(translated,result.getJSONArray("sentences")) }
                         catch (_: Exception) { valid = false; sentencePlan(translated) }
                     }
-                }.also { if (valid) sentences.save("m$i",it) }
+                }.also { if (valid) sentences.save(key(i),it) }
                 val output = if (options.tone == AnalysisMode.GO) {
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
                     val result = api.analyze(options.toneId,
@@ -212,10 +279,15 @@ class DubbingPipeline(
                     try { applyTones(planned,result) }
                     catch (_: Exception) { valid = false; planned }
                 } else planned
-                if (valid) script.save("m$i",output) else degraded = true
+                if (valid) script.save(key(i),output) else degraded = true
                 accept(i,output)
             }
-            status(if (degraded) "部分分析格式异常，已用规则或默认语气，重开可重试" else "配音脚本已保存 · ${done.size} 段")
+            status(when {
+                reviewFallback -> "部分纠错请求失败，已用本地候选，重新打开可重试"
+                degraded -> "部分分析格式异常，已用规则或默认语气，重开可重试"
+                reviewedCount > 0 -> "配音脚本已保存 · 已复核 $reviewedCount 条疑似重复"
+                else -> "配音脚本已保存 · ${done.size} 段"
+            })
         } finally { input?.close() }
     }
 }

@@ -18,6 +18,7 @@ object OptionsCodec {
             .put("polish",value.polish).put("waitAll",value.waitAll).put("audioKey",value.audioKey)
         json.put("split",value.split.name).put("tone",value.tone.name)
             .put("splitModel",value.splitModel).put("toneModel",value.toneModel)
+        json.put("review",value.review.name).put("reviewModel",value.reviewModel)
         json.put("prompts",encodePrompts(value.prompts))
         return json.toString()
     }
@@ -35,7 +36,8 @@ object OptionsCodec {
             json.getString("endpoint"),json.getString("workspace"),json.getBoolean("polish"),
             json.getBoolean("waitAll"),json.getString("audioKey"),active.key,profiles,
             AnalysisMode.valueOf(json.optString("split","OFF")),AnalysisMode.valueOf(json.optString("tone","OFF")),
-            json.optString("splitModel"),json.optString("toneModel"),decodePrompts(json.optJSONObject("prompts")))
+            json.optString("splitModel"),json.optString("toneModel"),decodePrompts(json.optJSONObject("prompts")),
+            ReviewMode.valueOf(json.optString("review","AUTO")),json.optString("reviewModel"))
     }
 }
 

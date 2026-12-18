@@ -30,11 +30,14 @@ data class DubbingOptions(
     val tone: AnalysisMode = AnalysisMode.OFF,
     val splitModel: String = "",
     val toneModel: String = "",
-    val prompts: Map<PromptTask,PromptProfile> = emptyMap()
+    val prompts: Map<PromptTask,PromptProfile> = emptyMap(),
+    val review: ReviewMode = ReviewMode.AUTO, val reviewModel: String = ""
 ) {
     val analyzing get() = split != AnalysisMode.OFF || tone == AnalysisMode.GO
     val goProfile get() = if (service == TextService.GO) ServiceProfile(model,textKey)
         else profiles[TextService.GO] ?: ServiceProfile("","")
+    val reviewId get() = reviewModel.ifBlank { goProfile.model }
+    val reviewEnabled get() = review == ReviewMode.GO || review == ReviewMode.AUTO && service == TextService.GO
     val sentenceId get() = splitModel.ifBlank { goProfile.model }
     val toneId get() = toneModel.ifBlank { goProfile.model }
     override fun toString() = "DubbingOptions($recognition, $service, <redacted>)"
@@ -90,7 +93,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         content.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
     val promptDraft = old.prompts.toMutableMap()
-    content.addView(page.action("提示词　·　翻译、角色、断句与语气　›").apply {
+    content.addView(page.action("提示词　·　纠错、翻译、角色、断句与语气　›").apply {
         setOnClickListener { promptPages(promptDraft) }
     },MATCH_PARENT,WRAP_CONTENT)
     section("外语字幕怎么读？","有中文字幕时直接朗读。只有外语字幕时，用这里的服务翻译成中文。")
@@ -218,6 +221,10 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         }
         override fun afterTextChanged(s: android.text.Editable?) {}
     })
+    section("语音识别纠错","发现单句内明显重复时，用上下文和可用的第二份识别结果让 Go 复核。只发送文字，按异常段额外调用。已有字幕不受影响。")
+    val review = select(ReviewMode.values().map { it.label },old.review.ordinal)
+    val reviewField = field("纠错模型 ID · 留空用 Go 默认模型",old.reviewModel)
+    val reviewPicker = picker.button(group,reviewField)
     section("怎么断句？","把相邻的碎字幕合成一句。规则模式不调用云端；关闭时保留原分段。")
     val split = select(AnalysisMode.values().map { it.label },old.split.ordinal)
     val sentenceField = field("断句模型 ID · 留空用 Go 默认模型",old.splitModel)
@@ -230,7 +237,10 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     fun showService(service: TextService) {
         val useSplit = split.selectedItemPosition == AnalysisMode.GO.ordinal
         val useTone = tone.selectedItemPosition == 1
-        val needsGo = service == TextService.GO || useSplit || useTone
+        val useReview = review.selectedItemPosition == ReviewMode.GO.ordinal ||
+            review.selectedItemPosition == ReviewMode.AUTO.ordinal && service == TextService.GO
+        val needsGo = service == TextService.GO || useSplit || useTone || useReview
+        for (view in listOf(reviewField,reviewPicker)) view.visibility = if (useReview) View.VISIBLE else View.GONE
         for ((type, controls) in fields) {
             val visible = if (type == TextService.GO) needsGo else service == type
             val visibility = if (visible) View.VISIBLE else View.GONE
@@ -253,6 +263,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             showService(TextService.values()[text.selectedItemPosition])
         }
     }
+    review.onItemSelectedListener = modeListener
     split.onItemSelectedListener = modeListener
     tone.onItemSelectedListener = modeListener
     presets.setOnClickListener {
@@ -267,6 +278,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             "混合 · 本地识别 + OpenCode Go", "云端 · 阿里云识别 + OpenCode Go"
         )) { _, i ->
             val (a,t) = choices[i]
+            review.setSelection(ReviewMode.AUTO.ordinal)
             split.setSelection(if (i == 0) 0 else AnalysisMode.RULE.ordinal)
             tone.setSelection(0)
             asr.setSelection(a.ordinal)
@@ -318,12 +330,15 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             audioKey.text.toString().trim(), active.key, saved,
             AnalysisMode.values()[split.selectedItemPosition],
             if (tone.selectedItemPosition == 1) AnalysisMode.GO else AnalysisMode.OFF,
-            sentenceField.text.toString().trim(), toneField.text.toString().trim(),promptDraft.toMap())
+            sentenceField.text.toString().trim(), toneField.text.toString().trim(),promptDraft.toMap(),
+            ReviewMode.values()[review.selectedItemPosition],reviewField.text.toString().trim())
         fun missing(field: EditText, message: String) {
             field.requestFocus()
             field.error = message
         }
         when {
+            choice.reviewEnabled && choice.goProfile.key.isBlank() -> missing(go.third,"识别纠错需要 OpenCode Go 密钥")
+            choice.reviewEnabled && choice.reviewId.isBlank() -> missing(reviewField,"请选择纠错模型或 Go 默认模型")
             (choice.split == AnalysisMode.GO || choice.tone == AnalysisMode.GO) && choice.goProfile.key.isBlank() ->
                 missing(go.third,"断句或语气分析需要 OpenCode Go 密钥")
             choice.split == AnalysisMode.GO && choice.sentenceId.isBlank() -> missing(sentenceField,"请选择断句模型或 Go 默认模型")
