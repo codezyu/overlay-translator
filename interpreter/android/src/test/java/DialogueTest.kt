@@ -1,0 +1,37 @@
+package app.interpreter.bili
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class DialogueTest {
+    @Test fun rapidInterviewKeepsSpeechAndTiming() {
+        val text = "你读很多书吗？我读很多书。你读很多科幻小说吗？我读很多科学类书籍。你青少年时读什么？科技界很多人……你知道，我读 Isaac Asmov"
+        val cue = Cue(79462,90556,text,Reading(pause=150),text.replace("Isaac Asmov","艾萨克阿西莫夫"))
+        val turns = dialogueTurns(cue)
+        assertEquals(6,turns.size)
+        assertEquals(cue.start,turns.first().start)
+        assertEquals(cue.end,turns.last().end)
+        assertTrue(turns.zipWithNext().all { (a,b) -> a.end == b.start && !a.reading.join && a.reading.pause == 0 })
+        assertEquals(cue.reading,turns.last().reading)
+        assertEquals(text,turns.joinToString("") { it.text })
+        assertEquals(cue.spoken,turns.joinToString("") { it.spoken })
+    }
+
+    @Test fun batchCastKeepsQuestionAndAnswerSeparate() {
+        val raw = """{"0":{"text":"你读书吗？我常读。","end":true,"cast":[[1,97],[2,95]]}}"""
+        val result = parseRendered(listOf("Do you read? I do."),raw,false).single()
+        val turns = dialogueTurns(Cue(0,3000,result.text))
+        val json = requireNotNull(jointRoles(turns,result.cast,2))
+        val hints = readHints(json,turns,2)
+        val ids = resolveCast(CastConfig(CastMode.BOTH,2,2),intArrayOf(0,0),turns.map { hints[it.timeKey()] })
+        assertArrayEquals(intArrayOf(0,1),ids)
+        assertNull(jointRoles(turns,result.cast.take(1),2))
+        assertNull(jointRoles(turns,result.cast,1))
+    }
+
+    @Test fun leavesPlainOrUnalignedSpeechIntact() {
+        for (cue in listOf(Cue(0,5000,"一句。两句。"),Cue(0,5000,"你呢？我也是。",spoken="我也是。"),Cue(0,300,"谁？我。"))) {
+            assertEquals(listOf(cue),dialogueTurns(cue))
+        }
+    }
+}

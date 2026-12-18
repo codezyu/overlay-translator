@@ -97,12 +97,15 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                 val input = castRequest(cfg,lines,roster,before)
                 val task = opts.prompt(PromptTask.CAST) + """
                     background 为人物背景，roles 给出可用编号和配音偏好。结合已知身份匹配编号，不能仅按性别猜测。
-                    如果同一条有多个人对白且无法确定主讲人，标为未知。min 是参考，max 是硬上限。
+                    连续的采访提问和第一人称回答通常来自不同人。结合上下文区分提问者、回答者和自问自答，反复问答时保持身份一致。无法确定时标为未知。min 是参考，max 是硬上限。
                     按输入顺序逐条返回 {"roles":[{"i":0,"role":1,"confidence":95,"name":"主持人"}]}。
                     role 从 1 到 max，未知用 0。confidence 为 0 到 100 的整数。name 无依据则留空。
                 """.trimIndent()
                 val file = File(dir,digestKey("v1|$scope|$model|$task|$input")+".json")
-                val cached = runCatching { readHints(JSONObject(file.readText()),lines,cfg.max) }.getOrNull()
+                val joint = jointCastFile(dir,scope,cfg,opts,lines)
+                val cached = listOf(joint,file).firstNotNullOfOrNull { path ->
+                    runCatching { readHints(JSONObject(path.readText()),lines,cfg.max) }.getOrNull()
+                }
                 cached ?: run {
                     val json = DubbingApi(opts,GoSession.forClip(app,current)) { token != generation }.analyze(model,task,input)
                     val parsed = readHints(json,lines,cfg.max)

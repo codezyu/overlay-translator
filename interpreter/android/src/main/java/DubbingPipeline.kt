@@ -152,10 +152,32 @@ class DubbingPipeline(
         var reviewedCount = 0
         val done = BooleanArray(((duration + WINDOW_MS - 1) / WINDOW_MS).toInt())
         var finished = 0
-        fun accept(i: Int, lines: List<Cue>) {
+        val prefs = context.getSharedPreferences("narration",Context.MODE_PRIVATE)
+        fun castSettings() = CastConfig.decode(prefs.getString("cast-v1-${clip.id}-${clip.cid}",prefs.getString("cast-default",null)))
+            .takeIf { options.service == TextService.GO && (!chinese || options.polish) &&
+                prefs.getBoolean("multi_speaker_enabled",true) && it.mode != CastMode.LOCAL &&
+                it.max > 1 && it.model.ifBlank { options.model } == options.model }
+        fun accept(i: Int, lines: List<Cue>, sourceLines: List<Cue>?,
+                   cfg: CastConfig? = null, batchResults: List<RenderedCue> = emptyList()) {
+            val turns = lines.flatMap(::dialogueTurns)
+            val castLines = if (turns.size != lines.size) turns else sourceLines ?: lines
+            if (cfg != null && batchResults.size == lines.size && lines.indices.all {
+                    batchResults[it].cast.size == dialogueTurns(lines[it]).size }) {
+                val roles = batchResults.flatMap { it.cast }
+                val dir = File(context.cacheDir,"speaker-text")
+                castLines.chunked(32).forEachIndexed { n, group ->
+                    val start = n*32
+                    val data = jointRoles(group,roles.subList(start,start+group.size),cfg.max)
+                    if (data != null) runCatching {
+                        dir.mkdirs()
+                        jointCastFile(dir,"${clip.id}-${clip.cid}",cfg,options,group).writeText(data.toString())
+                    }
+                }
+            }
+            originalReady(castLines)
             done[i] = true
             finished++
-            publish(i,lines)
+            publish(i,turns)
             status("已分析 $finished / ${done.size} 段 · 每段约 1 分钟")
         }
         val file by lazy {
@@ -175,8 +197,7 @@ class DubbingPipeline(
                     }
                 }
                 script.checked(key(i))?.let {
-                    originalReady(cachedSource ?: it)
-                    accept(i,it)
+                    accept(i,it,cachedSource)
                 }
             }
             while (finished < done.size) {
@@ -243,7 +264,6 @@ class DubbingPipeline(
                         }
                     }
                 }
-                originalReady(lines)
                 check(!chinese || !englishScript(lines.map { it.text }) || options.service != TextService.OFF) {
                     "已识别出英文，请在 AI 配音中选择翻译服务并重新打开"
                 }
@@ -251,6 +271,7 @@ class DubbingPipeline(
                 val previous = (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
                 val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
                 val joint = options.combineSplit(chinese)
+                val cast = castSettings()
                 val boundaries = mutableListOf<RenderedCue>()
                 val translated = translations.checked(key(i)) ?: lines.chunked(24).flatMapIndexed { batch, group ->
                     val key = "b$i-$batch" + suffix[i].orEmpty()
@@ -259,15 +280,16 @@ class DubbingPipeline(
                         val before = previous + lines.subList(maxOf(0,offset-4),offset).map { it.text }
                         val tail = offset + group.size
                         val after = lines.subList(tail,minOf(lines.size,tail+4)).map { it.text } + following
-                        if (joint) status("翻译与断句 · 同一次请求 · 第 ${i+1} 段")
+                        if (cast != null) status("批量翻译${if (joint) "、断句" else ""}与分角色 · 第 ${i+1} 段")
+                        else if (joint) status("翻译与断句 · 同一次请求 · 第 ${i+1} 段")
                         val gaps = group.mapIndexed { n,c -> lines.getOrNull(offset+n+1)?.let { it.start-c.end } ?: 0L }
-                        val texts = api.translate(group.map { it.text },chinese,before,after,gaps)
-                        if (joint) boundaries.addAll(texts)
+                        val texts = api.translate(group.map { it.text },chinese,before,after,gaps,cast)
+                        if (joint || cast != null) boundaries.addAll(texts)
                         translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n].text,spoken = texts[n].spoken) })
                     }
                 }.also { translations.save(key(i),it) }
                 if (!options.analyzing || translated.isEmpty()) {
-                    accept(i,if (options.analyzing) script.save(key(i),translated) else translated)
+                    accept(i,if (options.analyzing) script.save(key(i),translated) else translated,lines,cast,boundaries)
                     continue
                 }
                 val before = translations.checked(key(i-1))?.takeLast(4)?.map { it.text } ?: previous
@@ -275,7 +297,7 @@ class DubbingPipeline(
                 val planned = sentences.checked(key(i)) ?: when (options.split) {
                     AnalysisMode.OFF -> translated
                     AnalysisMode.RULE -> sentencePlan(translated)
-                    AnalysisMode.GO -> combinedPlan(translated,boundaries) ?: run {
+                    AnalysisMode.GO -> (if (joint) combinedPlan(translated,boundaries) else null) ?: run {
                         status("正在断句 · 第 ${i+1} 段")
                         val result = optionalAnalysis(options.sentenceId,
                             """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，必须以最后一条结束。格式 {"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
@@ -293,7 +315,7 @@ class DubbingPipeline(
                     catch (_: Exception) { valid = false; planned }
                 } else planned
                 if (valid) script.save(key(i),output) else degraded = true
-                accept(i,output)
+                accept(i,output,lines,cast,boundaries)
             }
             status(when {
                 reviewFallback -> "部分纠错请求失败，已用本地候选，重新打开可重试"

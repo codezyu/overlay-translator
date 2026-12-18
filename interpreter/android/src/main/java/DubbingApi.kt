@@ -85,7 +85,7 @@ class DubbingApi(private val options: DubbingOptions,
 
     override fun render(lines: List<String>, chinese: Boolean) = translate(lines,chinese,emptyList(),emptyList()).map { it.text }
 
-    fun translate(lines: List<String>, chinese: Boolean, before: List<String>, after: List<String>, gaps: List<Long> = emptyList()): List<RenderedCue> {
+    fun translate(lines: List<String>, chinese: Boolean, before: List<String>, after: List<String>, gaps: List<Long> = emptyList(), cast: CastConfig? = null): List<RenderedCue> {
         if (lines.isEmpty() || (chinese && !options.polish)) return lines.map { RenderedCue(it,it) }
         val url = options.textUrl()
         check(options.model.isNotBlank()) { "请填写文本模型 ID" }
@@ -98,7 +98,7 @@ class DubbingApi(private val options: DubbingOptions,
                 options.combineSplit(chinese) -> combinedInstruction(options.prompt(PromptTask.SPLIT))
                 options.service == TextService.GO -> GO_READING
                 else -> "值为非空字幕字符串。"
-            }
+            } + (cast?.let { jointCastPrompt(it,options.prompt(PromptTask.CAST)) }.orEmpty())
         val input = JSONObject()
         lines.forEachIndexed { i, line ->
             if (options.combineSplit(chinese)) input.put(i.toString(),JSONObject().put("text",line).put("gapMs",gaps.getOrNull(i) ?: 0L))
@@ -134,7 +134,8 @@ fun combinedInstruction(splitPrompt: String) = """
     保留英文专名和缩写，同时在 read 中返回其汉字读音。没有英文时可省略 read。
 """.trimIndent()
 
-data class RenderedCue(val text: String, val spoken: String, val end: Boolean? = null, val punct: String = "")
+data class RenderedCue(val text: String, val spoken: String, val end: Boolean? = null, val punct: String = "",
+                       val cast: List<Pair<Int,Int>> = emptyList())
 
 fun combinedPlan(lines: List<Cue>, rendered: List<RenderedCue>): List<Cue>? {
     if (lines.isEmpty() || rendered.size != lines.size || rendered.any { it.end == null }) return null
@@ -162,7 +163,14 @@ fun parseRendered(lines: List<String>, raw: String, chinese: Boolean): List<Rend
             reads.optString(match.value).takeIf { it.length in 1..60 && it.all { c -> c in '一'..'鿿' || c == ' ' } && it.isNotBlank() }
                 ?: match.value
         }
-        RenderedCue(display,speech,obj?.opt("end") as? Boolean,obj?.optString("punct").orEmpty())
+        val cast = runCatching {
+            val rows = obj?.optJSONArray("cast") ?: return@runCatching emptyList<Pair<Int,Int>>()
+            (0 until rows.length()).map { n ->
+                val row = rows.getJSONArray(n)
+                row.getInt(0) to row.getInt(1)
+            }
+        }.getOrDefault(emptyList())
+        RenderedCue(display,speech,obj?.opt("end") as? Boolean,obj?.optString("punct").orEmpty(),cast)
     }
 }
 
