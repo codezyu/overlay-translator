@@ -434,6 +434,12 @@ class MainActivity : Activity() {
             scriptWaiting = false
         }
         action(R.id.load) { load() }
+        action(R.id.refresh_link) {
+            if (openedLink.isNotBlank()) {
+                input.setText(openedLink)
+                load(refresh=true)
+            }
+        }
         action(R.id.history) { showHistory() }
         action(R.id.packs) { showVoicePacks() }
         action(R.id.login) {
@@ -601,7 +607,7 @@ class MainActivity : Activity() {
         resizeStage()
     }
 
-    private fun load(){
+    private fun load(refresh: Boolean = false){
         val text=input.text.toString().trim()
         if (text.isEmpty()) return
         val id=++generation
@@ -623,8 +629,20 @@ class MainActivity : Activity() {
         val cookie=CookieManager.getInstance().getCookie(Bili.api+"/x/player/wbi/v2")
         analysisCookie = cookie
         analysisState.text = "正在读取字幕轨道"
-        analysisWorker.execute {
-            val result=runCatching { Bili.resolve(text) }
+        findViewById<TextView>(R.id.voice_state).text = "等待配音"
+        val store = ResolvedVideo(applicationContext)
+        timer.postDelayed({
+            if (generation == id && opening) {
+                generation++
+                opening = false
+                failedLink = text
+                titleView.text = "链接解析超时，请重试"
+                updateOpenButton()
+            }
+        },25000)
+        worker.execute resolve@{
+            if (id != generation) return@resolve
+            val result=runCatching { store.resolve(text,refresh) { id == generation } }
             runOnUiThread {
                 if(id!=generation)return@runOnUiThread
                 opening = false
@@ -642,8 +660,8 @@ class MainActivity : Activity() {
                     web.loadUrl("https://player.bilibili.com/player.html?${it.params}&autoplay=0&danmaku=0")
                 }
             }
-            val item=result.getOrNull() ?: return@execute
-            if (id != generation) return@execute
+            val item=result.getOrNull() ?: return@resolve
+            if (id != generation) return@resolve
             fun post(block: () -> Unit) = runOnUiThread { if (id == generation) block() }
             fun originals(cues: List<Cue>) = post {
                 if (!speakerStarted) {
@@ -652,31 +670,7 @@ class MainActivity : Activity() {
                 }
                 multiSpeaker.offerOriginal(cues)
             }
-            try {
-                val source = Bili.subtitles(item,cookie)
-                if (id != generation) return@execute
-                if (source?.chinese == true && !config.polish && !config.analyzing) {
-                    source.track.let { t ->
-                        t.lines.mapIndexed { i,line -> Cue(t.bounds[2*i],t.bounds[2*i+1],line) }
-                            .groupBy { it.start / WINDOW_MS }.values.forEach { originals(it) }
-                    }
-                    post {
-                        installTrack(source.track)
-                        analysisState.text = "直接使用中文字幕 · 无需识别或翻译"
-                    }
-                    return@execute
-                }
-                check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在 AI 配音中开启语音识别" }
-                check(source == null || source.chinese || config.service != TextService.OFF) { "外语字幕需要选择翻译服务" }
-                val duration = maxOf(item.durationMs, source?.track?.bounds?.lastOrNull() ?: 0L)
-                check(duration > 0) { "无法确定视频时长" }
-                val timeline = ScriptTimeline(duration)
-                post { script = timeline; caption.text = "正在准备配音" }
-                DubbingPipeline(applicationContext,item,cookie,config,{ id != generation },
-                    { analysisPosition }, { message -> post { analysisState.text = message } },
-                    ::originals,
-                    { minute, lines -> post { timeline.publish(minute,lines) } }).run(source,duration)
-            } catch (e: Exception) {
+            fun report(e: Exception) {
                 post {
                     val reason = when (e) {
                         is org.json.JSONException -> "返回数据格式异常"
@@ -691,6 +685,37 @@ class MainActivity : Activity() {
                     allowOriginal = true
                 }
             }
+            try {
+                val source = store.subtitles(item,cookie,refresh) { id == generation }
+                if (id != generation) return@resolve
+                if (source?.chinese == true && !config.polish && !config.analyzing) {
+                    source.track.let { t ->
+                        t.lines.mapIndexed { i,line -> Cue(t.bounds[2*i],t.bounds[2*i+1],line) }
+                            .groupBy { it.start / WINDOW_MS }.values.forEach { originals(it) }
+                    }
+                    post {
+                        installTrack(source.track)
+                        analysisState.text = "直接使用中文字幕 · 无需识别或翻译"
+                    }
+                    return@resolve
+                }
+                check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在 AI 配音中开启语音识别" }
+                check(source == null || source.chinese || config.service != TextService.OFF) { "外语字幕需要选择翻译服务" }
+                val duration = maxOf(item.durationMs, source?.track?.bounds?.lastOrNull() ?: 0L)
+                check(duration > 0) { "无法确定视频时长" }
+                val timeline = ScriptTimeline(duration)
+                post { script = timeline; caption.text = "正在准备配音" }
+                post { analysisState.text = "正在准备字幕与配音…" }
+                analysisWorker.execute {
+                    if (id != generation) return@execute
+                    try {
+                        DubbingPipeline(applicationContext,item,cookie,config,{ id != generation },
+                            { analysisPosition }, { message -> post { analysisState.text = message } },
+                            ::originals,
+                            { minute, lines -> post { timeline.publish(minute,lines) } }).run(source,duration)
+                    } catch (e: Exception) { report(e) }
+                }
+            } catch (e: Exception) { report(e) }
         }
     }
 

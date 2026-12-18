@@ -25,9 +25,16 @@ class DubbingApi(private val options: DubbingOptions,
                  private val session: String = UUID.randomUUID().toString(),
                  private val cancelled: () -> Boolean) : TextProvider {
 
+    private companion object {
+        val monitor = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+    }
+
     private fun chat(url: String, token: String, payload: JSONObject, go: Boolean = false): String {
         if (cancelled()) throw TaskCancelled()
         val c = URL(url).openConnection() as HttpURLConnection
+        val watch = monitor.scheduleWithFixedDelay({
+            if (cancelled()) c.disconnect()
+        },500,500,java.util.concurrent.TimeUnit.MILLISECONDS)
         try {
             c.instanceFollowRedirects = false
             c.connectTimeout = 12000
@@ -48,7 +55,7 @@ class DubbingApi(private val options: DubbingOptions,
             val response = c.inputStream.bufferedReader().use { it.readText() }
             return JSONObject(response).getJSONArray("choices").getJSONObject(0)
                 .getJSONObject("message").getString("content").trim()
-        } finally { c.disconnect() }
+        } finally { watch.cancel(false); c.disconnect() }
     }
 
     fun checkGo(model: String) {

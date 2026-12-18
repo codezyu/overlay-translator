@@ -28,7 +28,10 @@
                     <Button android:id="@+id/play" style="@style/Action" android:layout_width="92dp" android:layout_weight="0" android:text="播放"/>
                     <TextView android:id="@+id/playback" style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:gravity="end" android:textSize="13sp"/>
                 </LinearLayout>
-                <TextView android:id="@+id/analysis_state" style="@style/Line" android:textColor="#9FACBF" android:textSize="13sp" android:layout_marginTop="10dp"/>
+                <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="4dp">
+                    <TextView android:id="@+id/analysis_state" style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:textColor="#9FACBF" android:textSize="13sp"/>
+                    <Button android:id="@+id/refresh_link" style="@style/Action.Link" android:layout_width="wrap_content" android:layout_weight="0" android:text="重新解析" android:textSize="13sp"/>
+                </LinearLayout>
                 <Button android:id="@+id/original_video" style="@style/Action.Row" android:text="不等配音，继续看原视频" android:visibility="gone"/>
                 <TextView android:id="@+id/caption" style="@style/Line" android:layout_marginTop="5dp" android:textSize="13sp"/>
                 <ScrollView android:id="@+id/subtitle_scroll" android:layout_width="match_parent" android:layout_height="148dp" android:layout_marginTop="8dp" android:background="@drawable/subtitle_panel" android:paddingHorizontal="12dp" android:paddingVertical="6dp" android:scrollbars="none" android:overScrollMode="never" android:visibility="gone">
