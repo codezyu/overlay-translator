@@ -25,7 +25,11 @@ data class VoicePack(
     val files: List<VoicePackFile>,
     val required: List<String>,
     val voices: List<PackVoice> = emptyList(),
+    val recommended: Boolean = false,
+    val vocoder: String? = null,
+    val phonemeData: String? = null,
 ) {
+    val displayTitle: String get() = if (recommended) "推荐 · $title" else title
     val bytes: Long get() = files.sumOf { it.bytes }
 }
 
@@ -46,7 +50,34 @@ object VoicePackCatalog {
     private const val RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
     val packs: List<VoicePack> = listOf(
         VoicePack(
+            id = "melo-zh-en",
+            title = "MeloTTS · 中英混读女声",
+            summary = "单人配音，英文单词读音取决于内置词典",
+            kind = VoicePackKind.VITS, speakers = 1, recommended = true,
+            license = "MeloTTS · MIT",
+            files = listOf(VoicePackFile("vits-melo-tts-zh_en.tar.bz2",
+                "$RELEASES/tts-models/vits-melo-tts-zh_en.tar.bz2", 167006755L, true)),
+            required = listOf("model.onnx", "lexicon.txt", "tokens.txt", "date.fst", "number.fst"),
+        ),
+        VoicePack(
+            id = "matcha-zh-en",
+            title = "Matcha · 中英双语",
+            summary = "单人配音，支持中英文混合朗读",
+            kind = VoicePackKind.MATCHA, speakers = 1, recommended = true,
+            vocoder = "vocos-16khz-univ.onnx", phonemeData = "espeak-ng-data",
+            license = "许可见模型发布页",
+            files = listOf(
+                VoicePackFile("matcha-icefall-zh-en.tar.bz2",
+                    "$RELEASES/tts-models/matcha-icefall-zh-en.tar.bz2", 79033838L, true),
+                VoicePackFile("vocos-16khz-univ.onnx",
+                    "$RELEASES/vocoder-models/vocos-16khz-univ.onnx", 53882848L, false),
+            ),
+            required = listOf("model-steps-3.onnx", "vocos-16khz-univ.onnx", "lexicon.txt", "tokens.txt",
+                "espeak-ng-data/phondata", "espeak-ng-data/phonindex", "espeak-ng-data/phontab"),
+        ),
+        VoicePack(
             id = "matcha-zh-baker",
+            recommended = true, vocoder = "vocos-22khz-univ.onnx",
             title = "中文女声 · Matcha Baker",
             summary = "单个中文女声，韵律自然，适合旁白",
             kind = VoicePackKind.MATCHA,

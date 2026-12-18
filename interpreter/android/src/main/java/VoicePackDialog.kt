@@ -48,7 +48,7 @@ class VoicePackDialog(
         rows.clear()
         for (pack in VoicePackCatalog.packs) {
             val title = TextView(activity).apply {
-                text = pack.title
+                text = pack.displayTitle
                 textSize = 16f
                 setTextColor(Color.parseColor("#EFF4FF"))
                 setPadding(0, dp(16), 0, 0)

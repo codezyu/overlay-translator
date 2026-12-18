@@ -78,7 +78,7 @@ class VoicePicker(
                     id == null -> "跟随系统"
                     localPackId(id) != null -> {
                         val pack = VoicePackCatalog.byId(localPackId(id)!!)
-                        "本地音色包 · " + (pack?.title ?: id)
+                        "本地音色包 · " + (pack?.displayTitle ?: id)
                     }
                     else -> engines[id] ?: id
                 }
@@ -208,7 +208,7 @@ class VoicePicker(
         }
         localSid = sid
         choice = VoiceChoice(localEngine(pack.id), sid.toString())
-        engineButton.text = pack.title
+        engineButton.text = pack.displayTitle
         voiceButton.text = "正在加载音色…"
         voiceButton.isEnabled = false
         save.isEnabled = false
@@ -268,7 +268,7 @@ class VoicePicker(
         if (pack != null) {
             if (localTts == null) return
             voiceButton.text = pack.voiceLabel(localSid)
-                ?: if (pack.speakers > 1) "说话人 ${localSid + 1}（共 ${pack.speakers} 人）" else "中文女声"
+                ?: if (pack.speakers > 1) "说话人 ${localSid + 1}（共 ${pack.speakers} 人）" else "单人音色"
             hint.text = "${pack.summary}\n${pack.license}"
             return
         }

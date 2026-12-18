@@ -26,7 +26,8 @@ class SherpaTts(pack: VoicePack, dir: File) {
             VoicePackKind.MATCHA -> OfflineTtsModelConfig(
                 matcha = OfflineTtsMatchaModelConfig(
                     acousticModel = File(dir, "model-steps-3.onnx").absolutePath,
-                    vocoder = File(dir, "vocos-22khz-univ.onnx").absolutePath,
+                    vocoder = File(dir, requireNotNull(pack.vocoder)).absolutePath,
+                    dataDir = pack.phonemeData?.let { File(dir,it).absolutePath }.orEmpty(),
                     lexicon = File(dir, "lexicon.txt").absolutePath,
                     tokens = File(dir, "tokens.txt").absolutePath,
                 ),

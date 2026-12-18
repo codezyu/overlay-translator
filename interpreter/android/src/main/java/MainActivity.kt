@@ -430,7 +430,7 @@ class MainActivity : Activity() {
             val label = if (packId != null) {
                 val pack = VoicePackCatalog.byId(packId)
                 val sid = choice.name?.toIntOrNull() ?: 0
-                val title = pack?.title ?: packId
+                val title = pack?.displayTitle ?: packId
                 val detail = pack?.voiceLabel(sid)
                     ?: if ((pack?.speakers ?: 1) > 1) "说话人 ${sid + 1}" else null
                 if (detail != null) "$title · $detail" else title
