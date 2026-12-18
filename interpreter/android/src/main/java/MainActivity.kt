@@ -173,9 +173,10 @@ class MainActivity : Activity() {
         commandVersion++
         voice.pause()
         js("if (!v.paused) { v.dataset.preview='1'; v.pause() }")
-        val initial = if (localPackId(selectedVoice.engine) != null) VoiceChoice() else selectedVoice
-        val picker = VoicePicker(this, initial, { choice, speech ->
+        val picker = VoicePicker(this, selectedVoice, { choice, speech ->
             voice.use(choice, speech)
+        }, { pack, sid ->
+            voice.useLocal(pack, sid)
         }) {
             voicePicker = null
             if (session == generation && !isFinishing && !isDestroyed) {

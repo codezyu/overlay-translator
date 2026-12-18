@@ -2,6 +2,7 @@ package app.interpreter.bili
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -9,16 +10,23 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.widget.Button
 import android.widget.TextView
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class VoicePicker(
     private val activity: Activity,
     selection: VoiceChoice,
     private val apply: (VoiceChoice, ChineseSpeech) -> Unit,
+    private val applyLocal: (VoicePack, Int) -> Unit,
     private val onClose: () -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
+    private val app = activity.applicationContext
+    private val store = VoicePackStore(app)
     private val engines = activity.speechEngines()
+    private val previewText = "你好，这是中文配音试听。今天的故事，从这里开始。"
     private val content = activity.layoutInflater.inflate(R.layout.voices, null)
     private val engineButton = content.findViewById<Button>(R.id.choose_engine)
     private val voiceButton = content.findViewById<Button>(R.id.choose_voice)
@@ -34,24 +42,65 @@ class VoicePicker(
     private var candidate: ChineseSpeech? = null
     private var choice = selection
     private var previewId = 0
+    private var closed = false
+    private var localPack: VoicePack? = null
+    private var localTts: SherpaTts? = null
+    private var localSid = 0
+    private var localToken = 0
+    private var player: MediaPlayer? = null
+    private var previewFile: File? = null
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "voice-preview").apply { isDaemon = true }
+    }
     private val save get() = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
 
     fun show() {
         dialog.setOnDismissListener {
+            closed = true
             submenu?.dismiss()
+            stopPreview()
+            localToken++
             candidate?.close()
             candidate = null
+            localTts?.let { old ->
+                localTts = null
+                worker.execute { old.close() }
+            }
+            worker.shutdown()
             onClose()
         }
         dialog.show()
         engineButton.setOnClickListener {
-            val ids = listOf(null) + engines.keys.sortedBy { engines[it] }
-            val labels = ids.map { engines[it] ?: "跟随系统" }
-            choose("语音引擎", labels, ids.indexOf(choice.engine)) { i ->
-                if (ids[i] != choice.engine || candidate == null) connect(choice.inEngine(ids[i]))
+            val localPacks = VoicePackCatalog.packs.filter { store.installedDir(it) != null }
+            val ids: List<String?> = listOf(null) + engines.keys.sortedBy { engines[it] } + localPacks.map { localEngine(it.id) }
+            val labels = ids.map { id ->
+                when {
+                    id == null -> "跟随系统"
+                    localPackId(id) != null -> {
+                        val pack = VoicePackCatalog.byId(localPackId(id)!!)
+                        "本地音色包 · " + (pack?.title ?: id)
+                    }
+                    else -> engines[id] ?: id
+                }
+            }
+            val current = ids.indexOf(choice.engine).let { if (it >= 0) it else 0 }
+            choose("语音引擎", labels, current) { i ->
+                if (ids[i] != choice.engine) connect(choice.inEngine(ids[i]))
             }
         }
         voiceButton.setOnClickListener {
+            val pack = localPack
+            if (pack != null) {
+                if (localTts == null || pack.speakers <= 1) return@setOnClickListener
+                val labels = List(pack.speakers) { "说话人 ${it + 1}" }
+                choose("选择说话人", labels, localSid) { i ->
+                    stopPreview()
+                    localSid = i
+                    choice = VoiceChoice(localEngine(pack.id), i.toString())
+                    showSelection()
+                }
+                return@setOnClickListener
+            }
             val options = candidate?.options ?: return@setOnClickListener
             val labels = listOf("默认中文") + options.map {
                 val kind = if (it.isNetworkConnectionRequired) "联网" else "本地"
@@ -63,10 +112,19 @@ class VoicePicker(
                 showSelection()
             }
         }
-        preview.setOnClickListener { audition() }
+        preview.setOnClickListener {
+            if (localPack != null) auditionLocal() else audition()
+        }
         save.setOnClickListener {
-            val speech = candidate ?: return@setOnClickListener
             stopPreview()
+            val pack = localPack
+            if (pack != null) {
+                if (localTts == null) return@setOnClickListener
+                applyLocal(pack, localSid)
+                dialog.dismiss()
+                return@setOnClickListener
+            }
+            val speech = candidate ?: return@setOnClickListener
             if (speech.select(choice.name)) {
                 candidate = null
                 apply(choice, speech)
@@ -85,7 +143,25 @@ class VoicePicker(
     }
 
     private fun connect(newChoice: VoiceChoice) {
+        val packId = localPackId(newChoice.engine)
+        if (packId != null) {
+            val pack = VoicePackCatalog.byId(packId)
+            if (pack != null && store.installedDir(pack) != null) {
+                connectLocal(newChoice, pack)
+                return
+            }
+            connect(VoiceChoice())
+            hint.text = "音色包文件缺失，请先在「音色包」里重新下载"
+            return
+        }
+        localToken++
+        localPack = null
+        localTts?.let { old ->
+            localTts = null
+            worker.execute { old.close() }
+        }
         candidate?.close()
+        candidate = null
         choice = newChoice
         engineButton.text = engines[choice.engine] ?: "跟随系统"
         voiceButton.text = "正在读取音色…"
@@ -110,7 +186,55 @@ class VoicePicker(
         }
     }
 
+    private fun connectLocal(newChoice: VoiceChoice, pack: VoicePack) {
+        localToken++
+        candidate?.close()
+        candidate = null
+        localTts?.let { old ->
+            localTts = null
+            worker.execute { old.close() }
+        }
+        localPack = pack
+        val sid = (newChoice.name?.toIntOrNull() ?: 0).coerceIn(0, maxOf(0, pack.speakers - 1))
+        localSid = sid
+        choice = VoiceChoice(localEngine(pack.id), sid.toString())
+        engineButton.text = pack.title
+        voiceButton.text = "正在加载音色…"
+        voiceButton.isEnabled = false
+        save.isEnabled = false
+        preview.isEnabled = false
+        hint.text = pack.summary
+        val token = ++localToken
+        worker.execute {
+            val loaded = store.installedDir(pack)?.let { dir -> runCatching { SherpaTts(pack, dir) } }
+            main.post {
+                if (closed || token != localToken || pack !== localPack) {
+                    loaded?.getOrNull()?.close()
+                    return@post
+                }
+                val tts = loaded?.getOrNull()
+                if (tts == null) {
+                    voiceButton.text = "没有可用的本地音色"
+                    hint.text = "音色包加载失败：${loaded?.exceptionOrNull()?.message ?: "文件缺失，请重新下载"}"
+                    return@post
+                }
+                localTts = tts
+                voiceButton.isEnabled = pack.speakers > 1
+                save.isEnabled = true
+                preview.isEnabled = true
+                showSelection()
+            }
+        }
+    }
+
     private fun showSelection() {
+        val pack = localPack
+        if (pack != null) {
+            if (localTts == null) return
+            voiceButton.text = if (pack.speakers > 1) "说话人 ${localSid + 1}（共 ${pack.speakers} 人）" else "中文女声"
+            hint.text = "${pack.summary}\n${pack.license}"
+            return
+        }
         val options = candidate?.options ?: return
         val selected = options.find { it.name == choice.name }
         voiceButton.text = selected?.name ?: "默认中文"
@@ -141,14 +265,64 @@ class VoicePicker(
             }
         })
         showSelection()
-        if (speech.engine.speak("你好，这是中文配音试听。今天的故事，从这里开始。",
-                TextToSpeech.QUEUE_FLUSH, Bundle(), id) != TextToSpeech.SUCCESS)
+        if (speech.engine.speak(previewText, TextToSpeech.QUEUE_FLUSH, Bundle(), id) != TextToSpeech.SUCCESS)
             hint.text = "试听失败，请检查语音包或网络"
+    }
+
+    private fun auditionLocal() {
+        val pack = localPack ?: return
+        val tts = localTts ?: return
+        stopPreview()
+        val id = previewId
+        hint.text = "正在合成试听…"
+        worker.execute {
+            val file = runCatching { File.createTempFile("preview-", ".wav", app.cacheDir) }.getOrNull()
+            val result = runCatching {
+                val out = file ?: error("无法写入试听缓存")
+                if (!tts.synthesize(previewText, localSid, out)) error("合成结果为空")
+                out
+            }
+            main.post {
+                if (closed || id != previewId || pack !== localPack) {
+                    file?.delete()
+                    return@post
+                }
+                result.onFailure {
+                    file?.delete()
+                    hint.text = "试听失败：${it.message ?: "未知错误"}"
+                }.onSuccess { wav ->
+                    try {
+                        val p = MediaPlayer()
+                        player = p
+                        previewFile = wav
+                        p.setDataSource(wav.absolutePath)
+                        p.setOnCompletionListener { mp -> if (player === mp) stopPreview() }
+                        p.setOnErrorListener { _, _, _ ->
+                            stopPreview()
+                            true
+                        }
+                        p.prepare()
+                        p.start()
+                        hint.text = "正在试听…"
+                    } catch (error: Exception) {
+                        stopPreview()
+                        hint.text = "试听失败：${error.message ?: "播放错误"}"
+                    }
+                }
+            }
+        }
     }
 
     fun stopPreview() {
         previewId++
         candidate?.engine?.stop()
+        player?.let { p ->
+            runCatching { if (p.isPlaying) p.stop() }
+            runCatching { p.release() }
+        }
+        player = null
+        previewFile?.delete()
+        previewFile = null
     }
 
     fun dismiss() = dialog.dismiss()
