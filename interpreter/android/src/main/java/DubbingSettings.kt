@@ -90,7 +90,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         content.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
     val promptDraft = old.prompts.toMutableMap()
-    content.addView(page.action("提示词　·　翻译、断句、语气与补标点　›").apply {
+    content.addView(page.action("提示词　·　翻译、角色、断句与语气　›").apply {
         setOnClickListener { promptPages(promptDraft) }
     },MATCH_PARENT,WRAP_CONTENT)
     section("外语字幕怎么读？","有中文字幕时直接朗读。只有外语字幕时，用这里的服务翻译成中文。")

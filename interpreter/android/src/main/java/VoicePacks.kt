@@ -26,6 +26,7 @@ data class VoicePack(
     val required: List<String>,
     val voices: List<PackVoice> = emptyList(),
     val recommended: Boolean = false,
+    val vitsFile: String = "model.onnx",
     val vocoder: String? = null,
     val phonemeData: String? = null,
 ) {
@@ -96,6 +97,17 @@ object VoicePackCatalog {
                 ),
             ),
             required = listOf("model-steps-3.onnx", "vocos-22khz-univ.onnx", "lexicon.txt", "tokens.txt"),
+        ),
+        VoicePack(
+            id = "fanchen-wnj",
+            title = "科技解说 · 中文男声",
+            summary = "Fanchen WNJ · 单人普通话男声，16 kHz",
+            kind = VoicePackKind.VITS, speakers = 1, recommended = true,
+            license = "模型来源及许可见 sherpa-onnx 发布页",
+            vitsFile = "vits-zh-hf-fanchen-wnj.onnx",
+            files = listOf(VoicePackFile("vits-zh-hf-fanchen-wnj.tar.bz2",
+                "$RELEASES/tts-models/vits-zh-hf-fanchen-wnj.tar.bz2",119159130L,true)),
+            required = listOf("vits-zh-hf-fanchen-wnj.onnx","lexicon.txt","tokens.txt","date.fst","number.fst"),
         ),
         VoicePack(
             id = "vits-aishell3",

@@ -12,6 +12,8 @@ data class SpeakerRow(
     val voice: RoleVoice?,
     val manual: RoleVoice?,
     val hasSample: Boolean,
+    val label: String,
+    val warning: String,
 )
 
 data class MultiSpeakerState(
@@ -83,7 +85,39 @@ class MultiSpeakerEngine(context: Context) {
     private var packTitle: String? = null
     private var packSpeakers = 1
     private var defaultSid = 0
+    var config = CastConfig.decode(prefs.getString("cast-default",null))
+        private set
+    private var options = DubbingOptions()
     private var registry = SpeakerRegistry()
+    private var mappedTurns = emptyList<Turn>()
+    private var sampleIds = emptyMap<Int,Int>()
+    private val merged = mutableMapOf<Int,Int>()
+    private val ai = CastWorker(app) { recomputeSpeakers(); notifyListeners() }
+    private fun localEnabled() = config.mode != CastMode.GO && config.max > 1
+    private fun castKey(item: Clip) = "cast-v1-${item.id}-${item.cid}"
+    private fun ids(): List<Int> = (speakerIds?.filter { it >= 0 }.orEmpty() +
+        if (config.types.isNotEmpty()) config.types.indices.toList() else emptyList()).distinct().sorted().filter { it !in merged }
+    fun canAnalyse(model: String): Boolean {
+        val profile = DubbingPreferences(app).read().goProfile
+        return profile.key.isNotBlank() && (model.isNotBlank() || profile.model.isNotBlank())
+    }
+    fun hasVideo() = clip != null
+    fun configure(value: CastConfig) {
+        val current = clip
+        prefs.edit().putString(current?.let(::castKey) ?: "cast-default",value.encode()).apply()
+        config = value
+        if (current != null) {
+            options = DubbingPreferences(app).read()
+            setTrack(current,cookie,track ?: return,options,true)
+        } else notifyListeners()
+    }
+    fun merge(from: Int, into: Int) {
+        if (from == into || from !in ids() || into !in ids()) return
+        merged.entries.filter { it.value == from }.forEach { it.setValue(into) }
+        merged[from] = into
+        recomputeSpeakers()
+        notifyListeners()
+    }
     private val turns = mutableListOf<Turn>()
     private val analyzed = mutableListOf<LongArray>()
     private var speakerIds: IntArray? = null
@@ -101,8 +135,8 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
     private fun roleKey(clip: Clip) = "roles-v1-${clip.id}-${clip.cid}"
-    private fun effectiveVoices(ids: List<Int>) = allocateRoles(ids, installed,
-        packId?.let { RoleVoice(it,defaultSid) },roles.manual())
+    private fun effectiveVoices(ids: List<Int>) = castVoices(ids, installed,
+        packId?.let { RoleVoice(it,defaultSid) },roles.manual(),config)
     private val samples = HashMap<Int, FloatArray>()
     private var statusText = "等待载入视频"
     private var progress: Int? = null
@@ -156,26 +190,31 @@ class MultiSpeakerEngine(context: Context) {
         !enabled -> "多人配音已关闭"
         !autoVoice -> "中文配音已关闭"
         installed.isEmpty() -> "请先下载至少一个本地音色包"
-        !isModelsInstalled() -> "多人配音需要下载识别模型"
+        config.max == 1 -> "固定单人配音"
+        !localEnabled() -> "AI 语义分析"
+        !isModelsInstalled() -> "本地声纹需要下载识别模型"
         else -> "等待播放"
     }
 
     private fun buildState(): MultiSpeakerState {
         val canUse = installed.isNotEmpty()
         val ids = speakerIds
-        val profiles = registry.profiles()
-        val effective = effectiveVoices(profiles.map { it.id })
+        val rolesHere = this.ids()
+        val effective = effectiveVoices(rolesHere)
         val manual = roles.manual()
-        val rows = profiles.map { p ->
-            val sample = samples[p.id]
-            SpeakerRow(
-                id = p.id,
-                lineCount = ids?.count { it == p.id } ?: 0,
-                voice = effective[p.id],
-                manual = manual[p.id],
-                hasSample = sample != null && sample.isNotEmpty(),
-            )
+        val rows = rolesHere.map { id ->
+            val voice = effective[id]
+            val type = config.type(id)?.title
+            val label = listOfNotNull("说话人 ${id+1}",config.names[id] ?: ai.names[id],type).joinToString(" · ")
+            val warning = when {
+                type == null || manual[id] == voice && voice != null -> ""
+                voice == null -> "缺少推荐$type，暂用默认音色"
+                effective.values.count { it == voice } > 1 -> "推荐${type}不足，正在复用"
+                else -> ""
+            }
+            SpeakerRow(id,ids?.count { it == id } ?: 0,voice,manual[id],sample(id) != null,label,warning)
         }
+        val pending = ids?.count { it < 0 } ?: 0
         return MultiSpeakerState(
             enabled = enabled,
             modelsInstalled = isModelsInstalled(),
@@ -183,7 +222,8 @@ class MultiSpeakerEngine(context: Context) {
             packId = packId,
             packTitle = packTitle,
             packSpeakers = packSpeakers,
-            status = statusText,
+            status = listOf(statusText,ai.state,if (pending > 0 && enabled) "$pending 条待确认" else "")
+                .filter { it.isNotBlank() }.joinToString(" · "),
             progress = progress,
             speakers = rows,
             defaultSid = defaultSid,
@@ -192,12 +232,18 @@ class MultiSpeakerEngine(context: Context) {
     }
 
     // 新视频/分 P 的字幕准备好后开始一个分析会话，清空上一会话的声纹、区间、试听片段与手动选音。
-    fun setTrack(clip: Clip, cookie: String?, track: Track) {
+    fun setTrack(clip: Clip, cookie: String?, track: Track, settings: DubbingOptions, keepText: Boolean = false) {
+        options = settings
+        config = CastConfig.decode(prefs.getString(castKey(clip),prefs.getString("cast-default",null)))
+        ai.reset(clip,config,settings,keepText)
+        merged.clear()
         sessionId++
         this.clip = clip
         this.cookie = cookie
         this.track = track
-        registry = SpeakerRegistry()
+        registry = SpeakerRegistry(maxSpeakers = config.max)
+        mappedTurns = emptyList()
+        sampleIds = emptyMap()
         turns.clear()
         analyzed.clear()
         samples.clear()
@@ -212,9 +258,12 @@ class MultiSpeakerEngine(context: Context) {
         cancelGeneration++
         progress = null
         statusText = statusForIdle()
+        recomputeSpeakers()
         publishControl()
         notifyListeners()
     }
+
+    fun offerOriginal(cues: List<Cue>) = ai.offer(cues)
 
     fun updateScript(updated: Track) {
         track = updated
@@ -224,11 +273,16 @@ class MultiSpeakerEngine(context: Context) {
     }
 
     fun reset() {
+        config = CastConfig.decode(prefs.getString("cast-default",null))
+        ai.reset(null,config,DubbingOptions())
+        merged.clear()
         sessionId++
         clip = null
         cookie = null
         track = null
-        registry = SpeakerRegistry()
+        registry = SpeakerRegistry(maxSpeakers = config.max)
+        mappedTurns = emptyList()
+        sampleIds = emptyMap()
         turns.clear()
         analyzed.clear()
         samples.clear()
@@ -331,6 +385,7 @@ class MultiSpeakerEngine(context: Context) {
     }
 
     fun retry() {
+        ai.retry()
         retryToken++
         cancelGeneration++
         progress = null
@@ -349,16 +404,16 @@ class MultiSpeakerEngine(context: Context) {
 
     fun assignVoice(speakerId: Int, voice: RoleVoice?) {
         val current = clip ?: return
-        if (registry.profiles().none { it.id == speakerId }) return
+        if (speakerId !in ids()) return
         if (voice != null && installed.none(voice::validFor)) return
-        roles.choose(speakerId,voice,turns)
+        roles.choose(speakerId,voice,mappedTurns)
         prefs.edit().putString(roleKey(current),roles.encode()).apply()
         notifyListeners()
     }
 
     fun plan(): SpeakerPlanSnapshot {
-        if (!planActive() || registry.speakerCount == 0) return SpeakerPlanSnapshot(null,emptyMap())
-        return SpeakerPlanSnapshot(speakerIds?.copyOf(),effectiveVoices(registry.profiles().map { it.id }))
+        if (!planActive() || ids().isEmpty()) return SpeakerPlanSnapshot(null,emptyMap())
+        return SpeakerPlanSnapshot(speakerIds?.copyOf(),effectiveVoices(ids()))
     }
 
     fun speakerAt(line: Int): Int {
@@ -367,7 +422,7 @@ class MultiSpeakerEngine(context: Context) {
         return if (line in ids.indices) ids[line] else -1
     }
 
-    fun sample(speakerId: Int): FloatArray? = samples[speakerId]
+    fun sample(speakerId: Int): FloatArray? = sampleIds[speakerId]?.let { samples[it] }
 
     fun lineTextForSpeaker(speakerId: Int): String? {
         val ids = speakerIds ?: return null
@@ -384,6 +439,7 @@ class MultiSpeakerEngine(context: Context) {
     fun close() {
         if (closed) return
         closed = true
+        ai.close()
         downloads.removeListener(packsChanged)
         cancelGeneration++
         synchronized(lock) { runCatching { lock.notifyAll() } }
@@ -391,8 +447,9 @@ class MultiSpeakerEngine(context: Context) {
     }
 
     private fun publishControl() {
+        ai.move(positionMs,analysisActive())
         val c = Control(
-            sessionId, enabled, autoVoice, clip, cookie, track,
+            sessionId, enabled && localEnabled(), autoVoice, clip, cookie, track,
             installed.isNotEmpty(), jumpGen, positionMs, durationMs, atEnd, retryToken,
         )
         synchronized(lock) {
@@ -577,10 +634,9 @@ class MultiSpeakerEngine(context: Context) {
                 }
             }
         }
-        roles.restore(turns)
         addRange(analyzed, window.retainedStartMs, window.retainedEndMs)
         recomputeSpeakers()
-        val count = registry.speakerCount
+        val count = speakerIds?.filter { it >= 0 }?.distinct()?.size ?: 0
         statusText = if (count > 0) "已识别 $count 位说话人" else "未识别到说话人，使用默认音色"
         progress = null
         notifyListeners()
@@ -605,6 +661,19 @@ class MultiSpeakerEngine(context: Context) {
     private fun recomputeSpeakers() {
         val t = track ?: return
         val covered: (Long, Long) -> Boolean = { start, end -> atEnd || coveredBy(analyzed, start, end) }
-        speakerIds = SpeakerMatcher.assign(t.bounds, turns, covered)
+        val local = SpeakerMatcher.assign(t.bounds, turns, covered)
+        val hints = t.lines.indices.map { ai.hints[CueTime(t.bounds[it*2],t.bounds[it*2+1])] }
+        val resolved = resolveCast(config,local,hints)
+        val mapping = mutableMapOf<Int,MutableList<Int>>()
+        mappedTurns = resolved.indices.mapNotNull { i ->
+            val id = merged[resolved[i]] ?: resolved[i]
+            resolved[i] = id
+            if (id < 0) return@mapNotNull null
+            if (local[i] >= 0) mapping.getOrPut(id) { mutableListOf() }.add(local[i])
+            Turn(t.bounds[i*2],t.bounds[i*2+1],id)
+        }
+        sampleIds = mapping.mapValues { (_,votes) -> votes.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key }
+        speakerIds = resolved
+        roles.restore(mappedTurns)
     }
 }

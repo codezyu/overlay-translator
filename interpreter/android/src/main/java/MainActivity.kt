@@ -565,10 +565,21 @@ class MainActivity : Activity() {
             val item=result.getOrNull() ?: return@execute
             if (id != generation) return@execute
             fun post(block: () -> Unit) = runOnUiThread { if (id == generation) block() }
+            fun originals(cues: List<Cue>) = post {
+                if (!speakerStarted) {
+                    speakerStarted = true
+                    multiSpeaker.setTrack(item,analysisCookie,Track("",longArrayOf(),emptyList()),config)
+                }
+                multiSpeaker.offerOriginal(cues)
+            }
             try {
                 val source = Bili.subtitles(item,cookie)
                 if (id != generation) return@execute
                 if (source?.chinese == true && !config.polish && !config.analyzing) {
+                    source.track.let { t ->
+                        t.lines.mapIndexed { i,line -> Cue(t.bounds[2*i],t.bounds[2*i+1],line) }
+                            .groupBy { it.start / WINDOW_MS }.values.forEach { originals(it) }
+                    }
                     post {
                         installTrack(source.track)
                         analysisState.text = "直接使用中文字幕 · 无需识别或翻译"
@@ -583,6 +594,7 @@ class MainActivity : Activity() {
                 post { script = timeline; caption.text = "正在准备配音" }
                 DubbingPipeline(applicationContext,item,cookie,config,{ id != generation },
                     { analysisPosition }, { message -> post { analysisState.text = message } },
+                    ::originals,
                     { minute, lines -> post { timeline.publish(minute,lines) } }).run(source,duration)
             } catch (e: Exception) {
                 post {
@@ -614,7 +626,7 @@ class MainActivity : Activity() {
         track = updated
         if (!speakerStarted) {
             speakerStarted = true
-            multiSpeaker.setTrack(item,analysisCookie,updated)
+            multiSpeaker.setTrack(item,analysisCookie,updated,currentOptions)
         } else multiSpeaker.updateScript(updated)
         applySpeakerPlan()
         caption.text = "${updated.language} · ${updated.lines.size} 条"

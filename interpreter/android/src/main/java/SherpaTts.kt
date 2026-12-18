@@ -35,7 +35,7 @@ class SherpaTts(pack: VoicePack, dir: File) {
             )
             VoicePackKind.VITS -> OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
-                    model = File(dir, "model.onnx").absolutePath,
+                    model = File(dir, pack.vitsFile).absolutePath,
                     lexicon = File(dir, "lexicon.txt").absolutePath,
                     tokens = File(dir, "tokens.txt").absolutePath,
                 ),

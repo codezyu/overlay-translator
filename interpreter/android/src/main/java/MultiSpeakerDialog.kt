@@ -70,6 +70,7 @@ class MultiSpeakerDialog(
             setPadding(dp(8), 0, dp(8), 0)
         }
 
+    private val settings = actionButton("说话人设置","#6DE3C5")
     private val statusView = label("", 14f, "#EFF4FF")
     private val retryButton = actionButton("重试", "#6DE3C5")
     private val enableSwitch = Switch(activity).apply {
@@ -154,6 +155,8 @@ class MultiSpeakerDialog(
             if (!settingSwitch) engine.setEnabled(checked)
         }
         content.addView(enableSwitch)
+        settings.setOnClickListener { activity.castPage(engine) }
+        content.addView(settings)
         content.addView(packHint)
         content.addView(modelsTitle)
         content.addView(modelsBox)
@@ -249,9 +252,13 @@ class MultiSpeakerDialog(
         settingSwitch = true
         if (enableSwitch.isChecked != state.enabled) enableSwitch.isChecked = state.enabled
         settingSwitch = false
+        val cfg = engine.config
+        settings.text = "人数与角色 · ${cfg.summary} · ${cfg.mode.title}  ›"
+        val local = cfg.mode != CastMode.GO && cfg.max > 1
+        listOf(modelsTitle,modelsBox,modelsAction).forEach { it.visibility = if (local) View.VISIBLE else View.GONE }
         packHint.text = when {
             !state.canUse -> "请先到首页下载音色包。两个单人音色包也能组合配音。"
-            !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
+            local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
             state.lineCount == 0 -> "打开视频后自动分析说话人。"
             else -> "每个角色可独立选模型与音色。手动选择按视频分 P 保存，重新识别后恢复。未识别的句子使用默认音色。"
         }
@@ -259,7 +266,7 @@ class MultiSpeakerDialog(
             append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
             for (row in state.speakers) {
                 append('|').append(row.id).append(',').append(row.lineCount).append(',').append(row.voice)
-                append(',').append(row.manual).append(',').append(',').append(row.hasSample)
+                append(',').append(row.manual).append(row.label).append(row.warning).append(row.hasSample)
             }
         }
         if (sig != lastSpeakerSig) {
@@ -273,7 +280,7 @@ class MultiSpeakerDialog(
         val s = state ?: return
         val progressText = s.progress?.let { if (s.status.startsWith("正在")) " ${it}%" else "" }.orEmpty()
         statusView.text = s.status + progressText
-        retryButton.visibility = if (s.status.startsWith("多人分析不可用")) View.VISIBLE else View.GONE
+        retryButton.visibility = if (s.status.startsWith("多人分析不可用") || s.status.contains("AI 分析失败")) View.VISIBLE else View.GONE
     }
 
     private fun buildSpeakers(state: MultiSpeakerState) {
@@ -290,7 +297,7 @@ class MultiSpeakerDialog(
                 else -> "手动"
             }
             val voiceText = row.voice?.label() ?: "默认音色"
-            val title = label("说话人 ${row.id+1} · ${row.lineCount} 句 · $mode\n$voiceText", 14f, "#EFF4FF", top = 8)
+            val title = label("${row.label} · ${row.lineCount} 句 · $mode\n$voiceText" + if (row.warning.isEmpty()) "" else "\n${row.warning}", 14f, "#EFF4FF", top = 8)
             val buttons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             val raw = actionButton("原声试听")
             val tts = actionButton("配音试听")
@@ -306,6 +313,16 @@ class MultiSpeakerDialog(
             box.addView(title)
             box.addView(pick, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             box.addView(buttons)
+            val others = state.speakers.filter { it.id != row.id }
+            if (others.isNotEmpty() && engine.config.types.isEmpty()) {
+                box.addView(actionButton("合并到其他角色 · 本次播放").apply {
+                    setOnClickListener {
+                        AlertDialog.Builder(activity).setTitle("将${row.label}合并到")
+                            .setItems(others.map { it.label }.toTypedArray()) { _,i -> engine.merge(row.id,others[i].id) }
+                            .setNegativeButton("取消",null).show()
+                    }
+                })
+            }
             speakersBox.addView(box)
             raw.setOnClickListener { auditionOriginal(row.id) }
             tts.setOnClickListener { auditionTts(row) }

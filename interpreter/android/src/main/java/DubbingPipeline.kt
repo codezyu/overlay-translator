@@ -91,6 +91,7 @@ class DubbingPipeline(
     private val context: Context, private val clip: Clip, private val cookie: String?,
     private val options: DubbingOptions, private val cancelled: () -> Boolean,
     private val position: () -> Long, private val status: (String) -> Unit,
+    private val originalReady: (List<Cue>) -> Unit,
     private val publish: (Int,List<Cue>) -> Unit
 ) {
     fun run(source: SubtitleInput?, duration: Long) {
@@ -140,7 +141,10 @@ class DubbingPipeline(
         try {
             for (i in done.indices) {
                 if (cancelled()) throw TaskCancelled()
-                script.checked("m$i")?.let { accept(i,it) }
+                script.checked("m$i")?.let {
+                    originalReady(byMinute?.get(i) ?: raw.read("m$i") ?: it)
+                    accept(i,it)
+                }
             }
             while (finished < done.size) {
                 if (cancelled()) throw TaskCancelled()
@@ -162,6 +166,7 @@ class DubbingPipeline(
                     raw.save("m$i",cues)
                 }
                 if (cancelled()) throw TaskCancelled()
+                originalReady(lines)
                 check(!chinese || !englishScript(lines.map { it.text }) || options.service != TextService.OFF) {
                     "已识别出英文，请在 AI 配音中选择翻译服务并重新打开"
                 }

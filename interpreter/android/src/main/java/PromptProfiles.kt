@@ -3,6 +3,8 @@ package app.interpreter.bili
 import org.json.JSONObject
 
 enum class PromptTask(val title: String, val standard: String, val style: String, val alternate: String) {
+    CAST("说话人分析","根据提问、回应、称呼、上下文和人物背景判断每条字幕的说话人。已有角色再次出现时沿用原编号，不确定就标为未知，不为凑人数创建角色。",
+        "双人访谈","区分主持人和嘉宾。注意追问、反问、引述与简短附和，不要机械交替。同一个人连续说话时保持编号。"),
     TRANSLATE("翻译", "逐条翻译成自然简洁的简体中文，保留专名", "口语配音",
         "把每条对白译成适合直接朗读的简体中文。优先用短句和日常口语，保留原意、称呼和人物语气。不要附英文原文。"),
     SPLIT("断句", "合并同一句的碎字幕，换人、完整句意、明显停顿时断开。每句不超过45字", "短句优先",
