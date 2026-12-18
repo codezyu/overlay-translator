@@ -243,6 +243,8 @@ class DubbingPipeline(
                 status(if (chinese) "处理中文字幕 · 第 ${i+1} 段" else "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段")
                 val previous = (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
                 val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
+                val joint = options.combineSplit(chinese)
+                val boundaries = mutableListOf<RenderedCue>()
                 val translated = translations.checked(key(i)) ?: lines.chunked(24).flatMapIndexed { batch, group ->
                     val key = "b$i-$batch" + suffix[i].orEmpty()
                     translations.checked(key) ?: run {
@@ -250,7 +252,10 @@ class DubbingPipeline(
                         val before = previous + lines.subList(maxOf(0,offset-4),offset).map { it.text }
                         val tail = offset + group.size
                         val after = lines.subList(tail,minOf(lines.size,tail+4)).map { it.text } + following
-                        val texts = api.translate(group.map { it.text },chinese,before,after)
+                        if (joint) status("翻译与断句 · 同一次请求 · 第 ${i+1} 段")
+                        val gaps = group.mapIndexed { n,c -> lines.getOrNull(offset+n+1)?.let { it.start-c.end } ?: 0L }
+                        val texts = api.translate(group.map { it.text },chinese,before,after,gaps)
+                        if (joint) boundaries.addAll(texts)
                         translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n].text,spoken = texts[n].spoken) })
                     }
                 }.also { translations.save(key(i),it) }
@@ -263,7 +268,7 @@ class DubbingPipeline(
                 val planned = sentences.checked(key(i)) ?: when (options.split) {
                     AnalysisMode.OFF -> translated
                     AnalysisMode.RULE -> sentencePlan(translated)
-                    AnalysisMode.GO -> {
+                    AnalysisMode.GO -> combinedPlan(translated,boundaries) ?: run {
                         status("正在断句 · 第 ${i+1} 段")
                         val result = api.analyze(options.sentenceId,
                             """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，必须以最后一条结束。格式 {"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",

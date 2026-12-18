@@ -225,7 +225,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val review = select(ReviewMode.values().map { it.label },old.review.ordinal)
     val reviewField = field("纠错模型 ID · 留空用 Go 默认模型",old.reviewModel)
     val reviewPicker = picker.button(group,reviewField)
-    section("怎么断句？","把相邻的碎字幕合成一句。规则模式不调用云端；关闭时保留原分段。")
+    section("怎么断句？","翻译与断句使用同一 Go 模型时，新字幕会合并请求。已有译文只需断句。规则模式不调用云端。")
     val split = select(AnalysisMode.values().map { it.label },old.split.ordinal)
     val sentenceField = field("断句模型 ID · 留空用 Go 默认模型",old.splitModel)
     val sentencePicker = picker.button(group,sentenceField)
