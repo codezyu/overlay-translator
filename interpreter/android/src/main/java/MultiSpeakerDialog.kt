@@ -469,7 +469,7 @@ class MultiSpeakerDialog(
                 return@execute
             }
             val out = runCatching { File.createTempFile("speaker-tts-", ".wav", app.cacheDir) }.getOrNull()
-            val ok = out != null && runCatching { tts.synthesize(line, sid, out) }.getOrDefault(false)
+            val ok = out != null && runCatching { tts.synthesize(ReadingBook(app).render(line,pack.id), sid, out) }.getOrDefault(false)
             main.post {
                 if (closed || token != previewToken) {
                     out?.delete()

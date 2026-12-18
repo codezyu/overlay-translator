@@ -98,6 +98,7 @@ class DubbingPipeline(
 ) {
     fun run(source: SubtitleInput?, duration: Long) {
         val api = DubbingApi(options,GoSession.forClip(context,clip),cancelled)
+        val book = ReadingBook(context)
         val audio = AudioSource(context,"asr-audio")
         val original = source?.track?.let { t ->
             t.lines.mapIndexed { i, line -> Cue(t.bounds[i*2],t.bounds[i*2+1],line) }
@@ -160,6 +161,8 @@ class DubbingPipeline(
         val tails = mutableMapOf<Int,List<String>>()
         fun accept(i: Int, lines: List<Cue>, sourceLines: List<Cue>?,
                    cfg: CastConfig? = null, batchResults: List<RenderedCue> = emptyList()) {
+            if (options.service == TextService.GO && options.textKey.isNotBlank())
+                book.offer(lines,api,options.model,cancelled)
             val turns = lines.flatMap(::dialogueTurns)
             val castLines = if (turns.size != lines.size) turns else sourceLines ?: lines
             if (cfg != null && batchResults.size == lines.size && lines.indices.all {

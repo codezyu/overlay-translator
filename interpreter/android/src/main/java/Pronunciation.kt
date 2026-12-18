@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 private val alzheimerDisease = Regex("""(?i)(?<![a-z])alzheimer(?:['’‘ʼ]s|s)?(?![a-z])(?:\s+disease(?![a-z])|\s*病)?""")
 private val englishTerm = Regex("""[A-Za-z]+(?:['’‘ʼ-][A-Za-z]+)*""")
-private fun String.normalizedTerm() = lowercase().replace('’','\'').replace('‘','\'').replace('ʼ','\'')
+fun String.normalizedTerm() = lowercase().replace('’','\'').replace('‘','\'').replace('ʼ','\'')
 
 // Also applied at playback so older scripts do not need another translation.
 fun medicalReading(text: String) = alzheimerDisease.replace(text,"阿尔茨海默病")
@@ -18,10 +18,58 @@ fun pronunciation(text: String, reads: JSONObject?): String {
         if (value.length in 1..60 && value.all { it in '一'..'鿿' || it == ' ' })
             words[key.normalizedTerm()] = value
     }
-    return englishTerm.replace(normalized) { match ->
+    val whole = phrase.replace(normalized) { words[it.value.normalizedTerm()] ?: it.value }
+    return englishTerm.replace(whole) { match ->
         val term = match.value.normalizedTerm()
         words[term] ?: words[term.removeSuffix("'s")] ?: Regex("[A-Za-z]+").replace(match.value) {
             words[it.value.lowercase()] ?: it.value
         }
+    }
+}
+
+private const val digits = "零一二三四五六七八九"
+private val percent = Regex("""([+＋−-]?)([0-9]+)(?:[.．]([0-9]+))?\s*[%％]""")
+private val percentRange = Regex("""([0-9](?:\s*[%％])?)\s*[-–—~～]\s*(?=[0-9]+(?:[.．][0-9]+)?\s*[%％])""")
+private fun cardinal(n: Long): String {
+    if (n < 10) return digits[n.toInt()].toString()
+    val (unit,word) = when {
+        n >= 100000000 -> 100000000L to "亿"
+        n >= 10000 -> 10000L to "万"
+        n >= 1000 -> 1000L to "千"
+        n >= 100 -> 100L to "百"
+        else -> 10L to "十"
+    }
+    val rest = n % unit
+    val prefix = if (n < 20) "" else cardinal(n/unit)
+    return prefix + word + if (rest == 0L) "" else (if (rest < unit/10) "零" else "") +
+        (if (rest in 10L..19L && unit <= 1000) "一" else "") + cardinal(rest)
+}
+
+fun percentReading(text: String): String {
+    if ('%' !in text && '％' !in text) return text
+    val ranges = percentRange.replace(text) { m ->
+        val left = m.groupValues[1]
+        left + (if (left.last().isDigit()) "%" else "") + "到"
+    }
+    return percent.replace(ranges) { m ->
+        val (sign,number,fraction) = m.destructured
+        val prefix = when (sign) { "-", "−" -> "负"; "+", "＋" -> "正"; else -> "" }
+        val whole = number.toLongOrNull()?.let(::cardinal) ?: number.map { digits[it-'0'] }.joinToString("")
+        prefix + "百分之" + whole + if (fraction.isEmpty()) "" else "点" + fraction.map { digits[it-'0'] }.joinToString("")
+    }
+}
+
+private val phrase = Regex("""[A-Za-z]+(?:['’‘ʼ-][A-Za-z]+)*(?:[ \t]+[A-Za-z]+(?:['’‘ʼ-][A-Za-z]+)*)*""")
+private val letters = "诶 比 西 迪 伊 艾弗 吉 艾尺 艾 杰 开 艾勒 艾姆 恩 欧 皮 丘 阿尔 艾斯 提 优 维 达不溜 艾克斯 歪 贼".split(" ")
+private val commonTerms = mapOf("ai" to "诶艾","open ai" to "欧盆诶艾","openai" to "欧盆诶艾",
+    "chatgpt" to "恰特吉皮提","san francisco" to "旧金山","san francisco public library" to "旧金山公共图书馆",
+    "berkeley public library" to "伯克利公共图书馆","google" to "谷歌","steve jobs" to "史蒂夫乔布斯")
+
+fun englishPhrases(text: String) = phrase.findAll(text).map { it.value }
+fun readEnglish(text: String, lookup: (String) -> String?): String = phrase.replace(text) { m ->
+    val term = m.value.normalizedTerm()
+    lookup(term) ?: commonTerms[term] ?: englishTerm.replace(m.value) { w ->
+        val key = w.value.normalizedTerm()
+        lookup(key) ?: commonTerms[key] ?: key.filter { it in 'a'..'z' }.map { letters[it-'a'] }.joinToString("")
     }
 }
