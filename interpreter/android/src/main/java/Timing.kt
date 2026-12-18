@@ -23,24 +23,44 @@ class SpeechQueue(private var bounds: LongArray, active: Int, position: Long) {
 
     fun due(now: Long) = next < bounds.size / 2 && bounds[next*2] <= now
 
+    private var groupEnd = next
+    private var reading = Reading()
+
+    fun prepare(end: Int, hint: Reading) {
+        require(end in next until bounds.size/2)
+        groupEnd = end
+        reading = hint
+    }
+
     fun advance() {
-        if (next < bounds.size / 2) next++
+        if (next < bounds.size / 2) next = groupEnd + 1
+        groupEnd = next
+        reading = Reading()
     }
 
     // Measure the spoken fraction in video time, not the age of the first word.
     fun lag(now: Long, position: Int, duration: Int): Long {
         if (!due(now)) return 0L
         val start = bounds[2*next]
-        val span = bounds[2*next+1] - start
+        val span = bounds[2*groupEnd+1] - start
         val fraction = if (duration > 0) (position.toDouble()/duration).coerceIn(0.0,1.0) else 0.0
         return (now-start-(span*fraction).toLong()).coerceAtLeast(0)
     }
 
     fun speed(duration: Int, rate: Double, lag: Long = 0): Float {
-        val window = (bounds[next*2+1] - bounds[next*2]).coerceAtLeast(1)
+        val end = bounds[groupEnd*2+1]
+        val window = (end - bounds[next*2]).coerceAtLeast(1)
+        // Reserve space *inside* the original time slot. Never delay the next cue
+        // or add another pause when the source already contains enough silence.
+        val nextStart = bounds.getOrNull(groupEnd*2+2)
+        val gap = if (nextStart == null) reading.pause.toLong() else (nextStart-end).coerceAtLeast(0)
+        val reserve = (reading.pause-gap).coerceIn(0L,window/3)
         val base = (duration.toDouble() / window).coerceIn(1.0, 1.15)
+        val suggested = base * reading.speed.coerceIn(0.85,1.15)
+        val paced = if (reserve > 0 || reading.speed < 1.0)
+            maxOf(suggested, duration.toDouble() / (window-reserve)) else suggested
         val catchUp = ((lag - 250) / 1750.0).coerceIn(0.0, 1.0)
-        val target = base + (1.35 - base) * catchUp
+        val target = paced.coerceAtMost(1.35) * (1.0-catchUp) + 1.35 * catchUp
         return (target * rate).coerceIn(0.5, 2.0).toFloat()
     }
 }

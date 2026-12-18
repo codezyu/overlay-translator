@@ -16,6 +16,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private val cache = context.cacheDir
     private val audioCache = DubbingAudioCache(cache)
     private val ready = mutableMapOf<Int, File>()
+    private val ends = mutableMapOf<Int,Int>()
     private val readySid = mutableMapOf<Int, Int>()
     private val failedSid = mutableMapOf<Int, Int>()
     private var pending: Job? = null
@@ -255,6 +256,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         pending = null
         ready.values.forEach { it.delete() }
         ready.clear()
+        ends.clear()
         readySid.clear()
         failedSid.clear()
         queue = null
@@ -283,13 +285,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         for (i in indices) {
             if (i < q.next || i == playback.line) continue
             val want = resolvedSid(i)
+            val changed = ends[i] != currentTrack.sentenceEnd(i,lineSpeakers)
             val rSid = readySid[i]
-            if (rSid != null && rSid != want) {
+            if (rSid != null && (rSid != want || changed)) {
                 ready.remove(i)?.delete()
                 readySid.remove(i)
             }
             val job = pending
-            if (job != null && job.index == i && job.sid != want) {
+            if (job != null && job.index == i && (job.sid != want || changed)) {
                 pending = null
                 job.file.delete()
             }
@@ -313,9 +316,16 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     private fun prepareAhead(t: Track, cursor: Int) {
         if (pending != null) return
-        val i = (cursor until minOf(t.lines.size,cursor+4)).firstOrNull {
-            it !in ready && it !in failedSid
-        } ?: return
+        var candidate = cursor
+        var steps = 0
+        while (candidate in ready || candidate in failedSid) {
+            if (++steps >= 4) return
+            candidate = (ends[candidate] ?: candidate) + 1
+        }
+        if (candidate !in t.lines.indices) return
+        val i = candidate
+        val end = t.sentenceEnd(i,if (planTrack === t) lineSpeakers else null)
+        ends[i] = end
         val file = try {
             File.createTempFile("voice-", ".wav",cache)
         } catch (_:java.io.IOException) {
@@ -327,7 +337,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val job = Job(i, file, sid, ++jobSeq)
         pending = job
         if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
-        val line = t.lines[i]
+        val line = t.lines.subList(i,end+1).joinToString("")
         val localTts = local
         if (localTts != null) {
             val pack = localPack
@@ -364,12 +374,21 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val q = queue ?: return
         now = ms
         rate = speed
-        while (q.next in failedSid) q.advance()
+        while (q.next in failedSid) {
+            q.prepare(q.next,Reading())
+            q.advance()
+        }
+        ends.keys.removeAll { it < q.next }
         ready.keys.filter { it < q.next }.forEach {
             ready.remove(it)?.delete()
             readySid.remove(it)
         }
         prepareAhead(t, q.next)
+        if (q.next in t.lines.indices) {
+            val end = ends[q.next] ?: q.next
+            val hint = t.readings.getOrNull(end) ?: Reading()
+            q.prepare(end,hint)
+        }
         playback.sync(
             index = q.next,
             path = ready[q.next]?.absolutePath,

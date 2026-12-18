@@ -1,0 +1,89 @@
+package app.interpreter.bili
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Reading(val join: Boolean = false, val tone: String = "neutral",
+                   val speed: Double = 1.0, val pause: Int = 0)
+
+fun Track.sentenceEnd(start: Int, speakers: IntArray?): Int {
+    var last = start
+    while (last < lines.lastIndex && readings.getOrNull(last)?.join == true) {
+        if (speakers != null) {
+            val id = speakers.getOrNull(last) ?: break
+            if (id < 0 || speakers.getOrNull(last+1) != id) break
+        }
+        last++
+    }
+    return last
+}
+
+private val stops = "。！？!?；;…."
+private val marks = "。！？；，、："
+private val tones = setOf("neutral","question","excited","serious","gentle","emphasis")
+
+// A model supplies boundaries only. It cannot replace dialogue, timestamps or cue order.
+fun sentencePlan(lines: List<Cue>, ends: JSONArray? = null): List<Cue> {
+    val boundaries = mutableMapOf<Int,String>()
+    if (ends != null) {
+        var previous = -1
+        for (n in 0 until ends.length()) {
+            val entry = ends.getJSONObject(n)
+            val i = entry.getInt("end")
+            require(i > previous && i in lines.indices)
+            val mark = entry.optString("punct","")
+            require(mark.isEmpty() || (mark.length == 1 && mark[0] in marks))
+            boundaries[i] = mark
+            previous = i
+        }
+        require(previous == lines.lastIndex)
+    }
+    var first = 0
+    var length = 0
+    return lines.mapIndexed { i, cue ->
+        length += cue.text.length
+        val next = lines.getOrNull(i+1)
+        val join = next != null && i !in boundaries && cue.text.lastOrNull()?.let { it in stops } != true &&
+            next.start - cue.end in 0L..1200L && next.end - lines[first].start <= 8000 &&
+            length + next.text.length <= 45 && !next.text.startsWith("-") && !next.text.startsWith("—") &&
+            (ends != null || next.start - cue.end <= 450)
+        if (!join) { first = i+1; length = 0 }
+        val mark = if (cue.text.last() in stops + marks) "" else boundaries[i].orEmpty()
+        cue.copy(text = cue.text + mark, reading = Reading(join))
+    }
+}
+
+fun applyTones(lines: List<Cue>, values: JSONObject): List<Cue> {
+    var start = 0
+    val output = lines.toMutableList()
+    for (i in lines.indices) {
+        if (lines[i].reading.join) continue
+        val v = values.getJSONObject(i.toString())
+        val tone = v.getString("tone")
+        require(tone in tones)
+        val speed = v.getDouble("speed")
+        require(speed.isFinite() && speed > 0)
+        val pause = v.getInt("pauseMs").coerceIn(0,600)
+        for (k in start..i) {
+            val r = lines[k].reading
+            output[k] = lines[k].copy(reading = r.copy(tone=tone,speed=speed.coerceIn(0.85,1.15),
+                pause=if (k==i) pause else 0))
+        }
+        start = i+1
+    }
+    require(start == lines.size)
+    return output
+}
+
+fun analysisInput(lines: List<Cue>, before: List<String>, after: List<String>): String {
+    val cues = JSONArray()
+    lines.forEachIndexed { i, cue ->
+        cues.put(JSONObject().put("id",i).put("text",cue.text).put("end",!cue.reading.join)
+            .put("gapMs",lines.getOrNull(i+1)?.let { it.start-cue.end } ?: 0))
+    }
+    return JSONObject().put("before",JSONArray(before.takeLast(4))).put("cues",cues)
+        .put("after",JSONArray(after.take(4))).toString()
+}
+
+fun parseObject(raw: String): JSONObject =
+    JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())

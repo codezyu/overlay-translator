@@ -16,6 +16,8 @@ object OptionsCodec {
         val json = JSONObject().put("asr",value.recognition.name).put("service",value.service.name)
             .put("profiles",profiles).put("endpoint",value.endpoint).put("workspace",value.workspace)
             .put("polish",value.polish).put("waitAll",value.waitAll).put("audioKey",value.audioKey)
+        json.put("split",value.split.name).put("tone",value.tone.name)
+            .put("splitModel",value.splitModel).put("toneModel",value.toneModel)
         return json.toString()
     }
 
@@ -30,7 +32,9 @@ object OptionsCodec {
         val active = profiles.getValue(service)
         return DubbingOptions(Recognition.valueOf(json.getString("asr")),service,active.model,
             json.getString("endpoint"),json.getString("workspace"),json.getBoolean("polish"),
-            json.getBoolean("waitAll"),json.getString("audioKey"),active.key,profiles)
+            json.getBoolean("waitAll"),json.getString("audioKey"),active.key,profiles,
+            AnalysisMode.valueOf(json.optString("split","OFF")),AnalysisMode.valueOf(json.optString("tone","OFF")),
+            json.optString("splitModel"),json.optString("toneModel"))
     }
 }
 

@@ -46,7 +46,7 @@ class ScriptTimeline(val duration: Long) {
             val cues = (anchor until limit).flatMap { minutes.getValue(it) }
             snapshot = Track("中文配音", LongArray(cues.size * 2) { n ->
                 if (n % 2 == 0) cues[n/2].start else cues[n/2].end
-            }, cues.map { it.text })
+            }, cues.map { it.text }, cues.map { it.reading })
         }
         return snapshot
     }
@@ -62,7 +62,9 @@ private class ScriptStore(private val dir: File) {
         val array = JSONArray(data)
         List(array.length()) { i ->
             val row = array.getJSONArray(i)
-            Cue(row.getLong(0),row.getLong(1),row.getString(2)).also {
+            Cue(row.getLong(0),row.getLong(1),row.getString(2),
+                Reading(row.optBoolean(3,false), row.optString(4,"neutral"),
+                    row.optDouble(5,1.0),row.optInt(6,0))).also {
                 require(it.start >= 0 && it.end > it.start && it.text.isNotBlank())
             }
         }
@@ -70,7 +72,11 @@ private class ScriptStore(private val dir: File) {
 
     fun save(key: String, lines: List<Cue>): List<Cue> {
         val rows = JSONArray()
-        lines.forEach { rows.put(JSONArray().put(it.start).put(it.end).put(it.text)) }
+        lines.forEach {
+            val r = it.reading
+            rows.put(JSONArray().put(it.start).put(it.end).put(it.text)
+                .put(r.join).put(r.tone).put(r.speed).put(r.pause))
+        }
         val data = rows.toString()
         val bytes = JSONObject().put("hash",digestKey(data)).put("data",data).toString().toByteArray()
         val file = AtomicFile(File(dir,"$key.json"))
@@ -98,8 +104,18 @@ class DubbingPipeline(
             source.key + digestKey(JSONArray(original!!.map { listOf(it.start,it.end,it.text) }).toString())
         val base = File(context.filesDir,"dubbing/${clip.id}-${clip.cid}/" + digestKey("$duration:$identity"))
         val raw = ScriptStore(File(base,"source"))
-        val fingerprint = listOf("v1",options.service,options.model,options.endpoint,options.polish)
-        val script = ScriptStore(File(base,digestKey(JSONArray(fingerprint.map { it.toString() }).toString())))
+        val chinese = source?.chinese ?: (options.service == TextService.OFF)
+        fun stage(vararg keys: Any) = digestKey(JSONArray(keys.map { it.toString() }).toString())
+        val translationKey = if (chinese && !options.polish) "original" else
+            stage("v1",options.service,options.model,options.endpoint,options.polish)
+        val splitKey = stage("split-v1",translationKey,options.split,
+            if (options.split == AnalysisMode.GO) options.sentenceId else "")
+        val outputKey = stage("read-v1",splitKey,options.tone,
+            if (options.tone == AnalysisMode.GO) options.toneId else "")
+        val translations = ScriptStore(File(base,translationKey))
+        val sentences = ScriptStore(File(base,splitKey))
+        val script = if (!options.analyzing) translations else ScriptStore(File(base,outputKey))
+        var degraded = false
         val done = BooleanArray(((duration + WINDOW_MS - 1) / WINDOW_MS).toInt())
         var finished = 0
         fun accept(i: Int, lines: List<Cue>) {
@@ -139,17 +155,49 @@ class DubbingPipeline(
                 }
                 if (cancelled()) throw TaskCancelled()
                 status("处理字幕 · 第 ${i+1} / ${done.size} 段")
-                val chinese = source?.chinese ?: (options.service == TextService.OFF)
-                val translated = lines.chunked(24).flatMapIndexed { batch, group ->
+                val previous = (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
+                val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
+                val translated = translations.read("m$i") ?: lines.chunked(24).flatMapIndexed { batch, group ->
                     val key = "b$i-$batch"
-                    script.read(key) ?: run {
-                        val texts = api.render(group.map { it.text },chinese)
-                        script.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n]) })
+                    translations.read(key) ?: run {
+                        val offset = batch * 24
+                        val before = previous + lines.subList(maxOf(0,offset-4),offset).map { it.text }
+                        val tail = offset + group.size
+                        val after = lines.subList(tail,minOf(lines.size,tail+4)).map { it.text } + following
+                        val texts = api.translate(group.map { it.text },chinese,before,after)
+                        translations.save(key,group.mapIndexed { n, cue -> cue.copy(text = texts[n]) })
                     }
+                }.also { translations.save("m$i",it) }
+                if (!options.analyzing || translated.isEmpty()) {
+                    accept(i,if (options.analyzing) script.save("m$i",translated) else translated)
+                    continue
                 }
-                accept(i,script.save("m$i",translated))
+                val before = translations.read("m${i-1}")?.takeLast(4)?.map { it.text } ?: previous
+                var valid = true
+                val planned = sentences.read("m$i") ?: when (options.split) {
+                    AnalysisMode.OFF -> translated
+                    AnalysisMode.RULE -> sentencePlan(translated)
+                    AnalysisMode.GO -> {
+                        status("正在断句 · 第 ${i+1} 段")
+                        val result = api.analyze(options.sentenceId,
+                            """合并同一句的碎字幕，换人、完整句意、明显停顿时断开。每句不超过45字。按顺序列出句末编号和标点，必须以最后一条结束。格式 {"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
+                            analysisInput(translated,before,following))
+                        try { sentencePlan(translated,result.getJSONArray("sentences")) }
+                        catch (_: Exception) { valid = false; sentencePlan(translated) }
+                    }
+                }.also { if (valid) sentences.save("m$i",it) }
+                val output = if (options.tone == AnalysisMode.GO) {
+                    status("正在分析语气和停顿 · 第 ${i+1} 段")
+                    val result = api.analyze(options.toneId,
+                        """每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",
+                        analysisInput(planned,before,following))
+                    try { applyTones(planned,result) }
+                    catch (_: Exception) { valid = false; planned }
+                } else planned
+                if (valid) script.save("m$i",output) else degraded = true
+                accept(i,output)
             }
-            status("配音脚本已保存 · ${done.size} 段")
+            status(if (degraded) "部分分析格式异常，已用规则或默认语气，重开可重试" else "配音脚本已保存 · ${done.size} 段")
         } finally { input?.close() }
     }
 }

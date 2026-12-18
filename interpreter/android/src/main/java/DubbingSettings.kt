@@ -25,11 +25,20 @@ data class DubbingOptions(
     val waitAll: Boolean = false,
     val audioKey: String = "",
     val textKey: String = "",
-    val profiles: Map<TextService,ServiceProfile> = emptyMap()
+    val profiles: Map<TextService,ServiceProfile> = emptyMap(),
+    val split: AnalysisMode = AnalysisMode.OFF,
+    val tone: AnalysisMode = AnalysisMode.OFF,
+    val splitModel: String = "",
+    val toneModel: String = ""
 ) {
+    val analyzing get() = split != AnalysisMode.OFF || tone == AnalysisMode.GO
+    val goProfile get() = if (service == TextService.GO) ServiceProfile(model,textKey)
+        else profiles[TextService.GO] ?: ServiceProfile("","")
+    val sentenceId get() = splitModel.ifBlank { goProfile.model }
+    val toneId get() = toneModel.ifBlank { goProfile.model }
     override fun toString() = "DubbingOptions($recognition, $service, <redacted>)"
     fun textUrl(): String = when (service) {
-        TextService.GO -> "https://opencode.ai/inference/go/openai/v1/chat/completions"
+        TextService.GO -> "$GO_ROOT/openai/v1/chat/completions"
         TextService.LOCAL -> "http://127.0.0.1:8080/v1/chat/completions"
         TextService.CUSTOM -> endpoint.also {
             val uri = java.net.URI(it)
@@ -164,6 +173,9 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         val key = field("API Key", profiles[service]?.key.orEmpty(),true)
         Triple(title,model,key)
     }
+    val picker = GoPicker(page)
+    val go = fields.getValue(TextService.GO)
+    val translationPicker = picker.button(group,go.second)
     val url = field("自定义 HTTPS 完整对话地址", old.endpoint)
     url.addTextChangedListener(object: android.text.TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -172,16 +184,42 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         }
         override fun afterTextChanged(s: android.text.Editable?) {}
     })
+    section("怎么断句？","把相邻的碎字幕合成一句。规则模式不调用云端；关闭时保留原分段。")
+    val split = select(AnalysisMode.values().map { it.label },old.split.ordinal)
+    val sentenceField = field("断句模型 ID · 留空用 Go 默认模型",old.splitModel)
+    val sentencePicker = picker.button(group,sentenceField)
+    section("语气与节奏","分析疑问、强调和停顿。播放时按句调整语速，音色仍由你选择。")
+    val tone = select(listOf("关闭","OpenCode Go"),if (old.tone == AnalysisMode.GO) 1 else 0)
+    val toneField = field("语气模型 ID · 留空用 Go 默认模型",old.toneModel)
+    val tonePicker = picker.button(group,toneField)
+    group = translation
     fun showService(service: TextService) {
+        val useSplit = split.selectedItemPosition == AnalysisMode.GO.ordinal
+        val useTone = tone.selectedItemPosition == 1
+        val needsGo = service == TextService.GO || useSplit || useTone
         for ((type, controls) in fields) {
-            val visibility = if (service == type) android.view.View.VISIBLE else android.view.View.GONE
+            val visible = if (type == TextService.GO) needsGo else service == type
+            val visibility = if (visible) View.VISIBLE else View.GONE
             controls.first.visibility = visibility
             controls.second.visibility = visibility
-            controls.third.visibility = if (type == TextService.LOCAL) android.view.View.GONE else visibility
+            controls.third.visibility = if (type == TextService.LOCAL) View.GONE else visibility
         }
-        url.visibility = if (service == TextService.CUSTOM) android.view.View.VISIBLE else android.view.View.GONE
+        go.first.text = "OpenCode Go · 共用一个密钥。默认模型用于 Go 翻译，也可供断句和语气分析使用。"
+        go.second.hint = "Go 默认模型 ID"
+        translationPicker.visibility = if (needsGo) View.VISIBLE else View.GONE
+        for (view in listOf(sentenceField,sentencePicker)) view.visibility = if (useSplit) View.VISIBLE else View.GONE
+        for (view in listOf(toneField,tonePicker)) view.visibility = if (useTone) View.VISIBLE else View.GONE
+        url.visibility = if (service == TextService.CUSTOM) View.VISIBLE else View.GONE
     }
     showService(old.service)
+    val modeListener = object : AdapterView.OnItemSelectedListener {
+        override fun onNothingSelected(parent: AdapterView<*>?) {}
+        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+            showService(TextService.values()[text.selectedItemPosition])
+        }
+    }
+    split.onItemSelectedListener = modeListener
+    tone.onItemSelectedListener = modeListener
     presets.setOnClickListener {
         val choices = listOf(
             Recognition.OFF to TextService.OFF,
@@ -194,6 +232,8 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             "混合 · 本地识别 + OpenCode Go", "云端 · 阿里云识别 + OpenCode Go"
         )) { _, i ->
             val (a,t) = choices[i]
+            split.setSelection(if (i == 0) 0 else AnalysisMode.RULE.ordinal)
+            tone.setSelection(0)
             asr.setSelection(a.ordinal)
             text.setSelection(t.ordinal)
             showService(t)
@@ -240,12 +280,19 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         val choice = DubbingOptions(Recognition.values()[asr.selectedItemPosition], service,
             active.model, endpoint, workspace.text.toString().trim(),
             service != TextService.OFF && polish.isChecked, wait.selectedItemPosition == 1,
-            audioKey.text.toString().trim(), active.key, saved)
+            audioKey.text.toString().trim(), active.key, saved,
+            AnalysisMode.values()[split.selectedItemPosition],
+            if (tone.selectedItemPosition == 1) AnalysisMode.GO else AnalysisMode.OFF,
+            sentenceField.text.toString().trim(), toneField.text.toString().trim())
         fun missing(field: EditText, message: String) {
             field.requestFocus()
             field.error = message
         }
         when {
+            (choice.split == AnalysisMode.GO || choice.tone == AnalysisMode.GO) && choice.goProfile.key.isBlank() ->
+                missing(go.third,"断句或语气分析需要 OpenCode Go 密钥")
+            choice.split == AnalysisMode.GO && choice.sentenceId.isBlank() -> missing(sentenceField,"请选择断句模型或 Go 默认模型")
+            choice.tone == AnalysisMode.GO && choice.toneId.isBlank() -> missing(toneField,"请选择语气模型或 Go 默认模型")
             service != TextService.OFF && active.model.isBlank() -> missing(fields.getValue(service).second,"请填写模型 ID")
             service in listOf(TextService.GO,TextService.CUSTOM) && active.key.isBlank() ->
                 missing(fields.getValue(service).third,"请填写 API Key")

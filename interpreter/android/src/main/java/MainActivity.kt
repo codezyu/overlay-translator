@@ -63,11 +63,13 @@ class MainActivity : Activity() {
             Recognition.WHISPER -> "Whisper 识别"
             Recognition.CLOUD -> "阿里云识别"
         }
-        findViewById<TextView>(R.id.setup_summary).text = when (options.service) {
+        val base = when (options.service) {
             TextService.OFF -> if (options.recognition == Recognition.OFF)
                 "当前只读中文字幕。外语或无字幕视频请在这里设置。" else "$recognition · 不翻译"
             else -> "$recognition · ${options.service.label} 翻译"
         }
+        findViewById<TextView>(R.id.setup_summary).text = if (!options.analyzing) base else
+            "$recognition · ${options.service.label}\n断句：${options.split.label} · 语气：${options.tone.label}"
     }
 
     private fun mediaVisible(visible: Boolean) {
@@ -565,7 +567,7 @@ class MainActivity : Activity() {
             try {
                 val source = Bili.subtitles(item,cookie)
                 if (id != generation) return@execute
-                if (source?.chinese == true && !config.polish) {
+                if (source?.chinese == true && !config.polish && !config.analyzing) {
                     post {
                         installTrack(source.track)
                         analysisState.text = "直接使用中文字幕 · 无需识别或翻译"
