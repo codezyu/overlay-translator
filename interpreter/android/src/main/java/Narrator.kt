@@ -18,6 +18,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private val audioCache = DubbingAudioCache(cache)
     private val ready = mutableMapOf<Int, File>()
     private val ends = mutableMapOf<Int,Int>()
+    private val pacing = mutableMapOf<Int,VoiceTiming>()
     private val readyVoice = mutableMapOf<Int, RoleVoice>()
     private val failedVoice = mutableMapOf<Int, RoleVoice>()
     private var pending: Job? = null
@@ -302,6 +303,12 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             readyVoice[job.index] = job.voice
             track?.let { t ->
                 val end = ends[job.index] ?: job.index
+                pacing.remove(job.index)
+                if (job.voice.packId.startsWith("personal-")) {
+                    val rawMs = ((job.file.length()-44)*1000/88200).toInt()
+                    val spoken = (job.index..end).joinToString("") { t.spoken(it) }
+                    pacing[job.index] = VoiceTiming(rawMs,voicePaceMs(spoken))
+                }
                 val ms = t.bounds[end*2+1] - t.bounds[job.index*2]
                 if (ms > 0) {
                     val ratio = (android.os.SystemClock.elapsedRealtime()-job.started).toDouble()/ms
@@ -337,6 +344,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         ready.clear()
         ends.clear()
         readyVoice.clear()
+        pacing.clear()
         failedVoice.clear()
         queue = null
         track = null
@@ -444,6 +452,10 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                     val tts = primary ?: alternate(pack)
                     target.validFor(pack) && target.sid in 0 until maxOf(1,tts.speakers) &&
                         tts.synthesize(speechLine,target.sid,job.file)
+                }.also { ok ->
+                    // Adjust the playback copy only. Existing raw cache entries stay reusable.
+                    if (ok && pack.kind == VoicePackKind.ZONOS)
+                        job.file.writeBytes(balanceVoice(job.file.readBytes()))
                 }
             }.getOrDefault(false)
             main.post {
@@ -520,6 +532,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             q.advance()
         }
         ends.keys.removeAll { it < q.next }
+        pacing.keys.removeAll { it < q.next }
         ready.keys.filter { it < q.next }.forEach {
             ready.remove(it)?.delete()
             readyVoice.remove(it)
@@ -529,7 +542,16 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         if (q.next in t.lines.indices) {
             val end = ends[q.next] ?: q.next
             val hint = t.readings.getOrNull(end) ?: Reading()
-            q.prepare(end,hint)
+            val batch = mutableListOf<VoiceTiming>()
+            var i = q.next
+            while (i in ready && batch.size < 8 && t.bounds[i*2]-t.bounds[q.next*2] < 20000) {
+                val timing = pacing[i] ?: break
+                if (i > q.next && t.bounds[i*2]-t.bounds[i*2-1] > 1200) break
+                val last = ends[i] ?: i
+                batch.add(timing.copy(endMs=t.bounds[last*2+1],pause=t.readings.getOrNull(last)?.pause ?: 0))
+                i = last+1
+            }
+            q.prepare(end,hint,batch)
         }
         playback.sync(
             index = q.next,

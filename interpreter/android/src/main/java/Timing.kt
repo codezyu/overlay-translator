@@ -26,7 +26,11 @@ class SpeechQueue(private var bounds: LongArray, active: Int, position: Long) {
     private var groupEnd = next
     private var reading = Reading()
 
-    fun prepare(end: Int, hint: Reading) {
+    private var batch = emptyList<VoiceTiming>()
+    val plannedLines get() = batch.size
+    private var lastFactor: Double? = null
+    fun prepare(end: Int, hint: Reading, personal: List<VoiceTiming> = emptyList()) {
+        batch = personal
         require(end in next until bounds.size/2)
         groupEnd = end
         reading = hint
@@ -36,6 +40,7 @@ class SpeechQueue(private var bounds: LongArray, active: Int, position: Long) {
         if (next < bounds.size / 2) next = groupEnd + 1
         groupEnd = next
         reading = Reading()
+        batch = emptyList()
     }
 
     // Measure the spoken fraction in video time, not the age of the first word.
@@ -48,6 +53,14 @@ class SpeechQueue(private var bounds: LongArray, active: Int, position: Long) {
     }
 
     fun speed(duration: Int, rate: Double, lag: Long = 0): Float {
+        if (batch.isNotEmpty()) {
+            val target = batchFactor(batch,bounds[next*2],lag,reading.speed)
+            val previous = lastFactor?.takeIf { next > 0 && bounds[next*2]-bounds[next*2-1] <= 1200 }
+            val factor = if (previous == null) target else target.coerceIn(previous-0.035,previous+0.035)
+            lastFactor = factor
+            return (factor*rate).coerceIn(0.5,2.0).toFloat()
+        }
+        lastFactor = null
         val end = bounds[groupEnd*2+1]
         val window = (end - bounds[next*2]).coerceAtLeast(1)
         // Reserve space *inside* the original time slot. Never delay the next cue

@@ -143,6 +143,7 @@ class LinePlayback(
         val duration = p.duration()
         val lag = q.lag(lastNow, 0, duration)
         val fixed = q.speed(duration, lastRate, lag)
+        if (q.plannedLines > 0) android.util.Log.d("VoicePace","lines=${q.plannedLines} duration=$duration lag=$lag speed=$fixed")
         try {
             p.setGain(gain)
             p.startWithSpeed(fixed)
