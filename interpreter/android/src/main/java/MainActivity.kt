@@ -681,38 +681,47 @@ class MainActivity : Activity() {
                     failedLink = text
                     updateOpenButton()
                     analysisState.text = "$reason · 点上方「重试」"
-                    caption.text = "配音未完成，可继续原视频"
+                    if (script?.chinese != null) analysisState.text = "$reason · 继续使用本地中文字幕，可重试"
+                    else caption.text = "配音未完成，可继续原视频"
                     allowOriginal = true
                 }
             }
             try {
                 val source = store.subtitles(item,cookie,refresh) { id == generation }
                 if (id != generation) return@resolve
-                if (source?.chinese == true && !config.polish && !config.analyzing) {
-                    source.track.let { t ->
-                        t.lines.mapIndexed { i,line -> Cue(t.bounds[2*i],t.bounds[2*i+1],line) }
-                            .groupBy { it.start / WINDOW_MS }.values.forEach { originals(it) }
-                    }
-                    post {
-                        installTrack(source.track)
-                        analysisState.text = "直接使用中文字幕 · 无需识别或翻译"
-                    }
-                    return@resolve
-                }
                 check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在 AI 配音中开启语音识别" }
+                val prepared = if (source?.chinese == true) {
+                    val turns = chineseTurns(source.track)
+                    val local = if (config.split == AnalysisMode.OFF) turns else sentencePlan(turns)
+                    val chinese = ChineseScript(local)
+                    val initial = chinese.view()
+                    turns.groupBy { it.start / WINDOW_MS }.values.forEach { originals(it) }
+                    val needsCloud = config.polish || config.split == AnalysisMode.GO || config.tone == AnalysisMode.GO
+                    post {
+                        if (!config.waitAll || !needsCloud) installTrack(initial)
+                        analysisState.text = if (needsCloud) "中文字幕已分句 · 正在分析角色与配音" else "中文字幕已分句 · 无需翻译"
+                    }
+                    if (!needsCloud) return@resolve
+                    chinese to source.copy(track=turns.asChineseTrack())
+                } else null
                 check(source == null || source.chinese || config.service != TextService.OFF) { "外语字幕需要选择翻译服务" }
                 val duration = maxOf(item.durationMs, source?.track?.bounds?.lastOrNull() ?: 0L)
                 check(duration > 0) { "无法确定视频时长" }
-                val timeline = ScriptTimeline(duration)
-                post { script = timeline; caption.text = "正在准备配音" }
-                post { analysisState.text = "正在准备字幕与配音…" }
+                val timeline = ScriptTimeline(duration,prepared?.first)
+                post {
+                    script = timeline
+                    if (prepared == null) {
+                        caption.text = "正在准备配音"
+                        analysisState.text = "正在准备字幕与配音…"
+                    }
+                }
                 analysisWorker.execute {
                     if (id != generation) return@execute
                     try {
                         DubbingPipeline(applicationContext,item,cookie,config,{ id != generation },
                             { analysisPosition }, { message -> post { analysisState.text = message } },
-                            ::originals,
-                            { minute, lines -> post { timeline.publish(minute,lines) } }).run(source,duration)
+                            { lines -> if (prepared == null) originals(lines) },
+                            { minute, lines -> post { timeline.publish(minute,lines) } }).run(prepared?.second ?: source,duration)
                     } catch (e: Exception) { report(e) }
                 }
             } catch (e: Exception) { report(e) }
@@ -723,7 +732,9 @@ class MainActivity : Activity() {
         val item = clip ?: return
         val old = track
         if (old === updated) return
-        if (old != null && updated.lines.size >= old.lines.size &&
+        if (old != null && script?.chinese != null && old.bounds.contentEquals(updated.bounds)) {
+            voice.extend(old,updated)
+        } else if (old != null && updated.lines.size >= old.lines.size &&
             old.lines.indices.all { old.lines[it] == updated.lines[it] && old.spoken(it) == updated.spoken(it) && old.readings.getOrNull(it) == updated.readings.getOrNull(it) } &&
             old.bounds.indices.all { old.bounds[it] == updated.bounds[it] }) {
             voice.extend(old,updated)

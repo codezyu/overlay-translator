@@ -28,7 +28,7 @@ fun unfinishedFrom(lines: List<Cue>): Int {
     return i
 }
 
-class ScriptTimeline(val duration: Long) {
+class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null) {
     val count = ((duration + WINDOW_MS - 1) / WINDOW_MS).toInt()
     private val minutes = mutableMapOf<Int,List<Cue>>()
     private var anchor = -1
@@ -43,12 +43,14 @@ class ScriptTimeline(val duration: Long) {
             snapshot = null
         }
         minutes[i] = lines
+        chinese?.publish(i,lines)
     }
     private fun visible(i: Int): List<Cue> {
         val lines = minutes.getValue(i)
         return if (i == count-1 || i+1 in minutes) lines else lines.take(unfinishedFrom(lines))
     }
     fun ready(ms: Long): Boolean {
+        if (chinese != null) return true
         val i = minute(ms)
         val lines = minutes[i] ?: return false
         if (i == count-1 || i+1 in minutes) return true
@@ -56,6 +58,7 @@ class ScriptTimeline(val duration: Long) {
     }
     private fun minute(ms: Long) = (ms.coerceAtLeast(0) / WINDOW_MS).toInt().coerceAtMost(count-1)
     fun view(ms: Long): Track? {
+        chinese?.let { return it.view() }
         val i = minute(ms)
         if (i !in minutes) return null
         if (i < anchor || i > limit || anchor < 0) {
@@ -123,12 +126,13 @@ class DubbingPipeline(
         val api = DubbingApi(options,GoSession.forClip(context,clip),cancelled)
         val book = ReadingBook(context)
         val audio = AudioSource(context,"asr-audio")
+        val embeddedChinese = source?.chinese == true
         val original = source?.track?.let { t ->
             t.lines.mapIndexed { i, line -> Cue(t.bounds[i*2],t.bounds[i*2+1],line) }
         }
         val byMinute = original?.groupBy { (it.start / WINDOW_MS).toInt() }
         val identity = if (source == null) "asr-v1-${options.recognition}" else
-            source.key + digestKey(JSONArray(original!!.map { listOf(it.start,it.end,it.text) }).toString())
+            (if (embeddedChinese) "zh-turns-v1:" else "") + source.key + digestKey(JSONArray(original!!.map { listOf(it.start,it.end,it.text) }).toString())
         val base = File(context.filesDir,"dubbing/${clip.id}-${clip.cid}/" + digestKey("$duration:$identity"))
         val raw = ScriptStore(File(base,"source"))
         val chinese = source?.chinese ?: (options.service == TextService.OFF)
@@ -192,10 +196,10 @@ class DubbingPipeline(
                 c.copy(text=result.text+mark,spoken=result.spoken+mark,reading=c.reading.copy(
                     join=n < count-1 && result.end == false,openEnd=n == count-1 && result.end == false))
             }
-            val turns = revised.flatMap(::dialogueTurns)
+            val turns = if (embeddedChinese) revised else revised.flatMap(::dialogueTurns)
             // A retranslation may split the last ASR interval differently. Do
             // not rewrite a part that is already visible or was already heard.
-            val prior = old.flatMap(::dialogueTurns)
+            val prior = if (embeddedChinese) old else old.flatMap(::dialogueTurns)
             val keep = unfinishedFrom(prior)
             if (keep == prior.size || prior.take(keep) != turns.take(keep)) return
             script.save(key(i),revised)
@@ -206,7 +210,7 @@ class DubbingPipeline(
                    cfg: CastConfig? = null, batchResults: List<RenderedCue> = emptyList()) {
             if (options.service == TextService.GO && options.textKey.isNotBlank())
                 book.offer(lines,api,options.model,cancelled)
-            val turns = lines.flatMap(::dialogueTurns)
+            val turns = if (embeddedChinese) lines else lines.flatMap(::dialogueTurns)
             val castLines = if (turns.size != lines.size) turns else sourceLines ?: lines
             if (cfg != null && batchResults.size == lines.size && lines.indices.all {
                     batchResults[it].cast.size == dialogueTurns(lines[it]).size }) {
@@ -326,7 +330,7 @@ class DubbingPipeline(
                 val previous = tails[i-1] ?: (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
                 val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
                 val joint = options.combineSplit(chinese)
-                val cast = castSettings()
+                val cast = if (embeddedChinese) null else castSettings()
                 val boundaries = mutableListOf<RenderedCue>()
                 val translated = translations.checked(key(i)) ?: run {
                     val output = mutableListOf<Cue>()
@@ -343,7 +347,7 @@ class DubbingPipeline(
                         if (cached != null) { output.addAll(cached); offset = tail; continue }
                         if (carry.isNotEmpty()) status("衔接上段未完句 · 第 ${i+1} 段")
                         else if (cast != null) status("批量翻译${if (joint) "、断句" else ""}与分角色 · 第 ${i+1} 段")
-                        else if (joint) status("翻译与断句 · 同一次请求 · 第 ${i+1} 段")
+                        else if (joint) status(if (embeddedChinese) "中文字幕 · 补标点与断句 · 第 ${i+1} 段" else "翻译与断句 · 同一次请求 · 第 ${i+1} 段")
                         val gaps = group.mapIndexed { n,c -> (group.getOrNull(n+1) ?: lines.getOrNull(tail))?.let { it.start-c.end } ?: 0L }
                         val identified = cast?.copy(names=CastRoster(context,clip,cast).read(),
                             background=CastRoster(context,clip,cast).contextFor(clip.title))

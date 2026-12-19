@@ -390,10 +390,19 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         synthesize(job,(i..end).joinToString("") { t.spoken(it) },job.voice)
     }
 
-    // Only the immutable suffix changed. Keep the active MediaPlayer and pending synthesis.
+    // Keep the current utterance and cursor when cloud analysis refines local captions.
     fun extend(old: Track, updated: Track) {
         if (track !== old) return
         queue?.extend(updated.bounds)
+        val prepared = ready.keys.toList() + listOfNotNull(pending?.index) + failedVoice.keys
+        for (i in prepared) {
+            if (i == playback.line || i !in old.lines.indices) continue
+            if ((i..(ends[i] ?: i)).all { old.spoken(it) == updated.spoken(it) }) continue
+            ready.remove(i)?.delete()
+            readyVoice.remove(i)
+            failedVoice.remove(i)
+            if (pending?.index == i) { pending?.file?.delete(); pending = null }
+        }
         track = updated
     }
 
