@@ -125,6 +125,7 @@ class MultiSpeakerDialog(
         build()
         dialog.setOnDismissListener {
             closed = true
+            voicePicker?.dismiss()
             stopPreview()
             engine.removeListener(stateListener)
             downloads.removeListener(downloadListener)
@@ -381,63 +382,71 @@ class MultiSpeakerDialog(
         }
     }
 
+    private var voicePicker: AlertDialog? = null
+    private var pickerHint: TextView? = null
+    private val previewHint get() = pickerHint ?: auditionHint
+
     private fun pickVoice(row: SpeakerRow) {
-        val packs = engine.availablePacks()
-        val clouds = engine.availableClouds()
-        val titles = listOf("恢复自动分配") + clouds.map { "云端 · " + it.name } + packs.map {
-            it.displayTitle + if (it.speakers == 1) " · 单人" else " · ${it.speakers} 个音色"
+        stopPreview()
+        auditionHint.text = ""
+        val options = mutableListOf<Pair<String, RoleVoice?>>("恢复自动分配" to null)
+        for (pack in engine.availablePacks()) {
+            if (pack.voices.isEmpty()) {
+                repeat(pack.speakers) { sid ->
+                    val voice = RoleVoice(pack.id, sid)
+                    options.add(voice.label() to voice)
+                }
+            } else {
+                for ((group, voices) in pack.voiceGroups()) {
+                    for (voice in voices) {
+                        options.add("${pack.title} · $group · ${voice.name}" to RoleVoice(pack.id, voice.sid))
+                    }
+                }
+            }
         }
-        fun choose(pack: VoicePack, sid: Int) {
-            if (closed) return
+        for (cloud in engine.availableClouds()) {
+            for (voice in requireNotNull(cloud.kind.tts).voices) {
+                options.add("云端 · ${cloud.name} · ${voice.label}" to cloud.role(voice))
+            }
+        }
+        val initial = options.indexOfFirst { it.second == row.manual }
+        var pending = row.manual
+        val hint = TextView(activity).apply {
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            textSize = 14f
+            text = row.voice?.let { "当前 · " + engine.voiceLabel(it) } ?: "选择音色后可试听"
+        }
+        val picker = AlertDialog.Builder(activity)
+            .setTitle("说话人 ${row.id + 1} · 选择音色")
+            .setSingleChoiceItems(options.map { it.first }.toTypedArray(), initial) { dialog, index ->
+                stopPreview()
+                pending = options[index].second
+                hint.text = if (pending == null) "确认后由系统自动分配" else "确认后固定使用此音色"
+                val alert = dialog as AlertDialog
+                alert.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = pending != null
+                alert.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+            }
+            .setView(hint)
+            .setNeutralButton("试听", null)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认使用") { _, _ ->
+                if (!closed) engine.assignVoice(row.id, pending)
+            }.create()
+        voicePicker = picker
+        pickerHint = hint
+        picker.setOnDismissListener {
             stopPreview()
-            engine.assignVoice(row.id,RoleVoice(pack.id,sid))
+            pickerHint = null
+            voicePicker = null
         }
-        fun chooseSid(pack: VoicePack, voices: List<PackVoice>) {
-            val labels = if (voices.isEmpty()) List(pack.speakers) { "音色 ${it+1}" }
-                else voices.map { it.label }
-            val current = row.voice?.takeIf { it.packId == pack.id }?.sid
-            val selected = if (voices.isEmpty()) current ?: -1 else voices.indexOfFirst { it.sid == current }
-            AlertDialog.Builder(activity).setTitle("说话人 ${row.id+1} · 选择音色")
-                .setSingleChoiceItems(labels.toTypedArray(),selected) { d,i ->
-                    choose(pack,voices.getOrNull(i)?.sid ?: i)
-                    d.dismiss()
-                }.setNegativeButton("取消",null).show()
+        picker.show()
+        picker.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = initial >= 0
+        picker.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
+            isEnabled = initial >= 0 && pending != null
+            setOnClickListener {
+                if (!closed) pending?.let { auditionTts(row.copy(voice = it)) }
+            }
         }
-        val selected = if (row.manual == null) 0 else
-            (clouds.map { it.engine } + packs.map { it.id }).indexOf(row.manual.packId).let { if (it < 0) -1 else it+1 }
-        AlertDialog.Builder(activity).setTitle("说话人 ${row.id+1} · 选择模型")
-            .setSingleChoiceItems(titles.toTypedArray(),selected) { dialog,which ->
-                dialog.dismiss()
-                if (closed) return@setSingleChoiceItems
-                if (which == 0) {
-                    stopPreview()
-                    engine.assignVoice(row.id,null)
-                    return@setSingleChoiceItems
-                }
-                val cloud = clouds.getOrNull(which-1)
-                if (cloud != null) {
-                    val voices = requireNotNull(cloud.kind.tts).voices
-                    val selectedSid = row.voice?.takeIf { it.packId == cloud.engine }?.sid
-                    AlertDialog.Builder(activity).setTitle(cloud.name + " · 云端配音")
-                        .setSingleChoiceItems(voices.map { it.label }.toTypedArray(),voices.indexOfFirst { it.sid == selectedSid }) { d,i ->
-                            if (!closed) {
-                                stopPreview()
-                                engine.assignVoice(row.id,cloud.role(voices[i]))
-                            }
-                            d.dismiss()
-                        }.setNegativeButton("取消",null).show()
-                    return@setSingleChoiceItems
-                }
-                val pack = packs[which-1-clouds.size]
-                val groups = pack.voiceGroups()
-                when {
-                    pack.speakers == 1 -> choose(pack,pack.defaultSid())
-                    groups.isEmpty() -> chooseSid(pack,emptyList())
-                    else -> AlertDialog.Builder(activity).setTitle(pack.title)
-                        .setItems(groups.map { it.first }.toTypedArray()) { _, n -> chooseSid(pack,groups[n].second) }
-                        .setNegativeButton("取消",null).show()
-                }
-            }.setNegativeButton("取消",null).show()
     }
 
     private fun auditionOriginal(speakerId: Int) {
@@ -482,7 +491,7 @@ class MultiSpeakerDialog(
         if (cloud != null) {
             val call = CloudSpeech()
             previewCall = call
-            auditionHint.text = "正在请求 " + cloud.name + "…"
+            previewHint.text = "正在请求 " + cloud.name + "…"
             worker.execute {
                 val out = runCatching { File.createTempFile("role-preview-", ".wav", app.cacheDir) }.getOrNull()
                 val result = runCatching {
@@ -495,19 +504,19 @@ class MultiSpeakerDialog(
                     result.onSuccess { file -> playFile(file,"正在试听 · " + engine.voiceLabel(selected)) }
                         .onFailure {
                             out?.delete()
-                            auditionHint.text = (it as? CloudSpeechError)?.message ?: "配音试听失败"
+                            previewHint.text = (it as? CloudSpeechError)?.message ?: "配音试听失败"
                         }
                 }
             }
             return
         }
         val pack = VoicePackCatalog.byId(selected.packId) ?: return
-        auditionHint.text = "正在加载音色并合成试听…"
+        previewHint.text = "正在加载音色并合成试听…"
         worker.execute {
             if (closed) return@execute
             val dir = pvStore.installedDir(pack)
             if (dir == null) {
-                main.post { if (!closed && token == previewToken) auditionHint.text = "音色包不可用，请重新下载" }
+                main.post { if (!closed && token == previewToken) previewHint.text = "音色包不可用，请重新下载" }
                 return@execute
             }
             val tts = runCatching {
@@ -521,7 +530,7 @@ class MultiSpeakerDialog(
                 } else previewTts!!
             }.getOrNull()
             if (tts == null) {
-                main.post { if (!closed && token == previewToken) auditionHint.text = "本地音色加载失败，无法试听" }
+                main.post { if (!closed && token == previewToken) previewHint.text = "本地音色加载失败，无法试听" }
                 return@execute
             }
             val out = runCatching { File.createTempFile("speaker-tts-", ".wav", app.cacheDir) }.getOrNull()
@@ -534,7 +543,7 @@ class MultiSpeakerDialog(
                 val wav = if (out != null && ok) out else null
                 if (wav == null) {
                     out?.delete()
-                    auditionHint.text = "配音试听失败：无法生成音频"
+                    previewHint.text = "配音试听失败：无法生成音频"
                 } else {
                     playFile(wav, "正在试听 · ${selected.label()}…")
                 }
@@ -551,19 +560,22 @@ class MultiSpeakerDialog(
             previewFile = file
             mp.setDataSource(file.absolutePath)
             mp.setOnCompletionListener { player ->
-                if (previewPlayer === player && token == previewToken) stopPreview()
+                if (previewPlayer === player && token == previewToken) {
+                    stopPreview()
+                    previewHint.text = "试听结束"
+                }
             }
             mp.setOnErrorListener { _, _, _ ->
                 stopPreview()
-                auditionHint.text = "试听播放失败"
+                previewHint.text = "试听播放失败"
                 true
             }
             mp.prepare()
             mp.start()
-            auditionHint.text = message
+            previewHint.text = message
         }.onFailure {
             stopPreview()
-            auditionHint.text = "试听播放失败：${it.message ?: "播放错误"}"
+            previewHint.text = "试听播放失败：${it.message ?: "播放错误"}"
         }
     }
 
