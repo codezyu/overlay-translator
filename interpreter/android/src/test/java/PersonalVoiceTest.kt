@@ -30,4 +30,18 @@ class PersonalVoiceTest {
         assertFalse(role.copy(sid=1).validFor(personal))
         assertEquals(VoiceType.M,personal.voiceType())
     }
+
+    @Test fun collisionUsesDistinctSupportedVoices() {
+        val votes = mapOf(0 to listOf(7,7,7,7), 1 to listOf(7,7,7,8,8))
+        assertEquals(mapOf(0 to 7,1 to 8),distinctSamples(votes))
+        assertTrue(distinctSamples(mapOf(0 to listOf(4),1 to listOf(4))).isEmpty())
+    }
+
+    @Test fun combinesShortTurnsAndRejectsClipping() {
+        val short = FloatArray(19000) { .1f }
+        assertNull(referenceSample(listOf(short,FloatArray(20000){1f})))
+        val ref = referenceSample(listOf(short,short,short))!!
+        assertTrue(ref.size in 48000..96000)
+        assertEquals(57000,ref.count { it == .1f })
+    }
 }

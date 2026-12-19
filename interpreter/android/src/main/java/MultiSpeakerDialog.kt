@@ -286,7 +286,7 @@ class MultiSpeakerDialog(
             append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
             for (row in state.speakers) {
                 append('|').append(row.id).append(',').append(row.lineCount).append(',').append(row.voice)
-                append(',').append(row.manual).append(row.label).append(row.warning).append(row.hasSample).append(engine.identity(row.id))
+                append(',').append(row.manual).append(row.label).append(row.warning).append(row.hasSample).append(engine.identity(row.id)).append(engine.extractionStatus(row.id))
             }
         }
         if (sig != lastSpeakerSig) {
@@ -342,6 +342,9 @@ class MultiSpeakerDialog(
             box.addView(label("身份  " + engine.identity(row.id),14f,"#CDDAEC",10,0).apply {
                 setLineSpacing(dp(3).toFloat(),1f)
             })
+            engine.extractionStatus(row.id).takeIf { it.isNotEmpty() }?.let {
+                box.addView(label(it,13f,"#A8BFFF",6))
+            }
             val pick = actionButton((row.voice?.let(engine::voiceLabel) ?: "默认音色") + "   ›").apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 background = rounded("#111B29")

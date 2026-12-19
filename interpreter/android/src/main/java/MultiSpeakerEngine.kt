@@ -68,7 +68,7 @@ class MultiSpeakerEngine(context: Context) {
         var committed = false
     }
 
-    private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>, val registers: Map<Int,VoiceType>)
+    private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>, val registers: Map<Int,VoiceType>, val references: Map<Int,FloatArray>)
 
     @Volatile private var control = Control(0, false, false, null, null, null, false, 0, 0L, 0L, false, 0)
     @Volatile private var cancelGeneration = 0
@@ -178,6 +178,7 @@ class MultiSpeakerEngine(context: Context) {
         assignVoice(id,chosen)
         return true
     }
+    private val references = mutableMapOf<Int,FloatArray>()
     private val samples = HashMap<Int, FloatArray>()
     private var statusText = "等待载入视频"
     private var progress: Int? = null
@@ -295,6 +296,9 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
+        references.clear()
+        attempted.clear()
+        extractionErrors.clear()
         locks = VoiceLocks()
         registers.clear()
         roles = RoleMemory.decode(prefs.getString(roleKey(clip),"[]") ?: "[]")
@@ -336,6 +340,9 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
+        references.clear()
+        attempted.clear()
+        extractionErrors.clear()
         locks = VoiceLocks()
         registers.clear()
         roles = RoleMemory()
@@ -653,7 +660,13 @@ class MultiSpeakerEngine(context: Context) {
                         val type = voiceRegister(sample,pcm.sampleRate) ?: return@mapNotNull null
                         speaker.localId to type
                     }.toMap()
-                    WindowResult(pcm,speakers,detected)
+                    val refs = if (PersonalVoices.available && PersonalVoices.automatic) speakers.mapNotNull { speaker ->
+                        val parts = speaker.segments.mapNotNull {
+                            slicePcm(pcm,it.startMs,minOf(it.endMs,it.startMs+6000))
+                        }
+                        referenceSample(parts)?.let { speaker.localId to it }
+                    }.toMap() else emptyMap()
+                    WindowResult(pcm,speakers,detected,refs)
                 }
                 val failure = result.exceptionOrNull()
                 if (failure != null) {
@@ -711,6 +724,9 @@ class MultiSpeakerEngine(context: Context) {
         for (ws in result.speakers) {
             val global = mapping[ws.localId] ?: -1
             if (global < 0) continue
+            result.references[ws.localId]?.let { ref ->
+                if (ref.size >= (references[global]?.size ?: 0)) references[global] = ref
+            }
             result.registers[ws.localId]?.let { registers.putIfAbsent(global,it) }
             for (seg in ws.segments) {
                 val start = maxOf(seg.startMs, window.retainedStartMs)
@@ -774,13 +790,31 @@ class MultiSpeakerEngine(context: Context) {
             Turn(t.bounds[i*2],t.bounds[i*2+1],id)
         }
         if (config.types.isEmpty()) locks.observe(mapping,registers)
-        sampleIds = mapping.mapValues { (_,votes) -> votes.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key }
+        sampleIds = if (PersonalVoices.available && PersonalVoices.automatic) distinctSamples(mapping) else mapping.mapValues { (_,votes) -> votes.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key }
         speakerIds = resolved
         roles.restore(mappedTurns)
         tryPersonal()
     }
 
-    private val attempted = mutableMapOf<String,Int>()
+    private val attempted = mutableMapOf<String,FloatArray>()
+    private val extractionErrors = mutableMapOf<String,String>()
+    private fun reference(id:Int) = sampleIds[id]?.let { references[it] ?: samples[it] }
+
+    fun extractionStatus(id:Int):String {
+        if (!PersonalVoices.available || !PersonalVoices.automatic) return ""
+        val key = owner(id) ?: return ""
+        val saved = personal(id)
+        return when {
+            saved != null -> "已提取原声 · %.1f 秒".format(saved.seconds) +
+                if (id in manualVoices()) " · 保留手动选音" else ""
+            PersonalVoices.suppressed(key) -> "已删除原声，自动提取已停用"
+            !localEnabled() -> "提取需要开启多人本地声纹分析"
+            key in extractionErrors -> "提取失败 · " + extractionErrors[key]?.take(60)
+            key in attempted -> "正在提取角色原声…"
+            reference(id) == null -> "等待能区分角色的原声"
+            else -> "等待更长的清晰原声"
+        }
+    }
     private fun owner(id:Int) = clip?.let { pinKey(it,id) }
     private fun personal(id:Int) = PersonalVoices.records.find { it.owner == owner(id) }
 
@@ -793,20 +827,27 @@ class MultiSpeakerEngine(context: Context) {
 
     private fun tryPersonal() {
         if (closed || !PersonalVoices.available || !PersonalVoices.automatic || !analysisActive() || !localEnabled()) return
-        val manual = manualVoices()
-        for ((id,local) in sampleIds) {
-            if (id in manual || sampleIds.values.count { it == local } != 1 || personal(id) != null) continue
+        // A playback pin must not prevent collection of the original voice.
+        for (id in sampleIds.keys) {
+            if (personal(id) != null) continue
             val key = owner(id) ?: continue
-            val pcm = sample(id) ?: continue
-            if (PersonalVoices.suppressed(key) || pcm.size < 48000 || pcm.size <= (attempted[key] ?: 0)) continue
-            attempted[key] = pcm.size
-            extractPersonal(id,false) {}
+            val pcm = reference(id) ?: continue
+            if (PersonalVoices.suppressed(key) || pcm.size < 32000 || pcm === attempted[key]) continue
+            if (key in attempted && key !in extractionErrors) continue
+            attempted[key] = pcm
+            extractionErrors.remove(key)
+            extractPersonal(id,false) { message ->
+                if (owner(id)==key && personal(id)==null) {
+                    extractionErrors[key] = message
+                    notifyListeners()
+                }
+            }
         }
     }
 
     fun extractPersonal(id:Int, favorite:Boolean, done:(String)->Unit) {
         val key = owner(id) ?: return
-        val pcm = sample(id) ?: return
+        val pcm = reference(id) ?: return
         fun applyVoice(v:PersonalVoice) {
             if (favorite) PersonalVoices.save(v.copy(favorite=true))
             if (closed) return

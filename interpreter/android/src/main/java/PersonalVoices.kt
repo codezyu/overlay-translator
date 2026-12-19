@@ -124,3 +124,34 @@ object PersonalVoices {
         }
     }
 }
+
+// Each physical voice may supply at most one role. Resolve collisions using
+// the fraction of each cluster's lines attributed to the role, never gender alone.
+internal fun distinctSamples(votes: Map<Int,List<Int>>): Map<Int,Int> {
+    val totals = votes.values.flatten().groupingBy { it }.eachCount()
+    val choices = votes.flatMap { (role,ids) ->
+        ids.groupingBy { it }.eachCount().mapNotNull { (cluster,n) ->
+            val total = totals.getValue(cluster)
+            if (n*2 <= total) null else Triple(role,cluster,n)
+        }
+    }
+    return choices.groupBy { it.first }.mapValues { (_,options) -> options.maxBy { it.third }.second }
+}
+
+// Only join disjoint, overlap-free turns from one local speaker in one analysis window.
+internal fun referenceSample(parts:List<FloatArray>):FloatArray? {
+    val usable = parts.filter { it.size >= 12800 && it.count { x -> kotlin.math.abs(x) >= .998f } <= it.size/100 }
+        .sortedByDescending { it.size }
+    for (part in usable) cleanVoiceSample(part)?.let { if (it.size >= 48000) return it }
+    val joined = FloatArray(96000)
+    var n = 0
+    for (part in usable) {
+        if (part.none { kotlin.math.abs(it) > .01f }) continue
+        if (n > 0) n += 1280
+        val len = minOf(part.size,joined.size-n)
+        part.copyInto(joined,n,0,len)
+        n += len
+        if (n >= 80000) break
+    }
+    return cleanVoiceSample(joined.copyOf(n))
+}
