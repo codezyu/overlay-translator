@@ -24,4 +24,25 @@ class ResumePointTest {
         assertEquals(0L,r.update(0,false,true,true))
         assertEquals(0L,r.pending)
     }
+    @Test fun automaticSeekAndZeroOnPausedReloadCannotEraseTheBookmark() {
+        val r = ResumePoint(224000)
+        for (ms in listOf(0L,224000L,0L,120L,224000L)) {
+            assertTrue(r.awaitingPlayer(ms,true,false,false,false,false,false))
+        }
+        assertTrue(r.awaitingPlayer(0,false,true,false,false,false,false))
+        assertTrue(r.awaitingPlayer(300,false,false,false,false,false,false))
+        assertFalse(r.awaitingPlayer(224070,false,false,false,false,false,false))
+        assertEquals(224000L,r.pending)
+        assertNull(r.update(224070,false,false))
+        assertEquals(0L,r.pending)
+    }
+    @Test fun userRewindInvalidBookmarkOrEndedVideoCanFinishRestoration() {
+        val r = ResumePoint(224000)
+        assertFalse(r.awaitingPlayer(0,true,false,false,true,false,false))
+        assertFalse(r.awaitingPlayer(0,true,false,false,false,true,false))
+        assertFalse(r.awaitingPlayer(0,true,false,true,false,false,false))
+        assertFalse(r.awaitingPlayer(1000,false,false,false,false,false,true))
+        assertEquals(0L,r.update(0,false,true,true))
+        assertFalse(r.awaitingPlayer(0,true,false,false,false,false,false))
+    }
 }

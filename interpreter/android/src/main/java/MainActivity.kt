@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private var options = DubbingOptions()
     private var currentOptions = options
     private var script: ScriptTimeline? = null
+    private val scriptRetry = ScriptRetry()
     private var scriptWaiting = false
     private var allowOriginal = false
     private var analysisCookie: String? = null
@@ -50,7 +51,8 @@ class MainActivity : Activity() {
 
     private fun updateOpenButton() {
         val link = input.text.toString().trim()
-        val state = openState(link, opening, openedLink, failedLink, reloadNeeded)
+        val state = if (scriptRetry.available(generation,link,reloadNeeded)) OpenState.RETRY_SCRIPT
+            else openState(link, opening, openedLink, failedLink, reloadNeeded)
         findViewById<Button>(R.id.load).apply {
             text = state.label
             isEnabled = state.enabled
@@ -173,6 +175,7 @@ class MainActivity : Activity() {
         videoMs = 0L
         videoRate = 1.0
         script = null
+        scriptRetry.clear()
         analysisPosition = 0
         allowOriginal = false
         scriptWaiting = false
@@ -537,6 +540,12 @@ class MainActivity : Activity() {
     private fun load(refresh: Boolean = false){
         val text=input.text.toString().trim()
         if (text.isEmpty()) return
+        if (!refresh) scriptRetry.take(generation,text,reloadNeeded)?.let { retry ->
+            updateOpenButton()
+            analysisState.text = "保留播放进度，正在重试配音分析…"
+            retry()
+            return
+        }
         val id=++generation
         val config = options
         currentOptions = config
@@ -602,19 +611,22 @@ class MainActivity : Activity() {
                 }
                 multiSpeaker.offerOriginal(cues)
             }
-            fun report(e: Exception) {
+            fun report(e: Exception, retry: (() -> Unit)? = null) {
                 post {
-                    val reason = when (e) {
-                        is org.json.JSONException -> "返回数据格式异常"
-                        is java.io.IOException -> "网络或文件读写失败"
-                        is IllegalStateException, is AudioException -> e.message?.substringBefore('?')?.take(80)
-                        else -> "请检查服务配置或模型文件"
+                    val reason = analysisFailure(e)
+                    if (retry == null) failedLink = text
+                    else {
+                        val original = allowOriginal
+                        scriptRetry.failed(id,text) {
+                            allowOriginal = original
+                            retry()
+                        }
                     }
-                    failedLink = text
                     updateOpenButton()
-                    analysisState.text = "$reason · 点上方「重试」"
-                    if (script?.chinese != null) analysisState.text = "$reason · 继续使用本地中文字幕，可重试"
-                    else caption.text = "配音未完成，可继续原视频"
+                    val label = if (retry == null) "重试" else "重试分析"
+                    val fallback = if (script?.chinese != null) " · 继续使用本地中文字幕" else ""
+                    analysisState.text = "$reason$fallback · 可点「$label」"
+                    if (script?.chinese == null) caption.text = "配音未完成，可继续原视频"
                     allowOriginal = true
                 }
             }
@@ -641,28 +653,41 @@ class MainActivity : Activity() {
                 check(source == null || source.chinese || config.service != TextService.OFF) { "外语字幕需要选择翻译服务" }
                 val duration = maxOf(item.durationMs, source?.track?.bounds?.lastOrNull() ?: 0L)
                 check(duration > 0) { "无法确定视频时长" }
-                val timeline = ScriptTimeline(duration,prepared?.first,config.slotMs(prepared != null))
-                post {
-                    script = timeline
-                    if (prepared == null) {
-                        caption.text = "正在准备配音"
-                        analysisState.text = "正在准备字幕与配音…"
+                fun analyze(retry: Boolean) {
+                    val timeline = ScriptTimeline(duration,prepared?.first,config.slotMs(prepared != null))
+                    post {
+                        if (!retry) {
+                            script = timeline
+                            if (prepared == null) {
+                                caption.text = "正在准备配音"
+                                analysisState.text = "正在准备字幕与配音…"
+                            }
+                        }
+                    }
+                    // Keep the currently usable timeline until its replacement covers the
+                    // playhead. The new attempt can replay cached minutes without duplicates.
+                    fun deliver(minute: Int, lines: List<Cue>, preview: Boolean) = post {
+                        if (preview) timeline.preview(minute,lines) else timeline.publish(minute,lines)
+                        if (retry && script !== timeline && timeline.ready(analysisPosition)) {
+                            script = timeline
+                        }
+                    }
+                    analysisWorker.execute {
+                        if (id != generation) return@execute
+                        try {
+                            DubbingPipeline(applicationContext,item,shared,config,{ id != generation },
+                                { analysisPosition }, { message -> post { analysisState.text = message } },
+                                { lines -> if (prepared == null) originals(lines) },
+                                { minute, lines -> deliver(minute,lines,false) },
+                                { minute, lines -> deliver(minute,lines,true) },
+                                paused = { playbackState.userPaused || config.waitAll },
+                                speed = { analysisRate }, seek = { seekCount },
+                                audioEnd = { if (enabledVoice && !config.waitAll) voice.preparedUntil else null },
+                                audioCost = { if (enabledVoice) voice.synthesisCost else 0.0 }).run(prepared?.second ?: source,duration)
+                        } catch (e: Exception) { report(e) { analyze(true) } }
                     }
                 }
-                analysisWorker.execute {
-                    if (id != generation) return@execute
-                    try {
-                        DubbingPipeline(applicationContext,item,shared,config,{ id != generation },
-                            { analysisPosition }, { message -> post { analysisState.text = message } },
-                            { lines -> if (prepared == null) originals(lines) },
-                            { minute, lines -> post { timeline.publish(minute,lines) } },
-                            { minute, lines -> post { timeline.preview(minute,lines) } },
-                            paused = { playbackState.userPaused || config.waitAll },
-                            speed = { analysisRate }, seek = { seekCount },
-                            audioEnd = { if (enabledVoice && !config.waitAll) voice.preparedUntil else null },
-                            audioCost = { if (enabledVoice) voice.synthesisCost else 0.0 }).run(prepared?.second ?: source,duration)
-                    } catch (e: Exception) { report(e) }
-                }
+                analyze(false)
             } catch (e: Exception) { report(e) }
         }
     }
@@ -819,17 +844,23 @@ class MainActivity : Activity() {
                 loadStarted = 0L
                 retried = false
                 playerRetry = false
-                val time=(data.getDouble("t")*1000).toLong()
-                videoMs = time
+                val actual = (data.getDouble("t")*1000).toLong()
+                val ended = data.getBoolean("ended")
+                val paused = data.getBoolean("paused")
+                val invalid = data.optBoolean("invalidResume")
+                val manual = data.optBoolean("manualSeek") && resumePoint.pending > 0
+                val restoring = resumePoint.awaitingPlayer(actual,paused,data.optBoolean("seekBusy"),
+                    ended,manual,invalid,data.optBoolean("restoreFailed"))
+                val time = if (restoring) resumePoint.pending else actual
+                videoMs = if (restoring) 0L else time
                 videoRate = data.getDouble("r")
                 val previousSeek = seekCount
-                seekCount=data.getInt("n")
-                val ended = data.getBoolean("ended")
+                seekCount = data.getInt("n")
                 mediaEnded = ended
-                saveTime(data.getBoolean("paused"),seekCount != previousSeek)
+                if (!restoring) saveTime(paused,seekCount != previousSeek || invalid || manual)
                 val shownTime = resumePoint.pending.takeIf { it > 0 } ?: time
                 val held = data.getBoolean("held") && catchUp.holding
-                val running = !data.getBoolean("p")
+                val running = !restoring && !data.getBoolean("p")
                 val scriptHold = data.optBoolean("scriptHold")
                 analysisRate = data.getDouble("r")
                 updateScript(shownTime,running,ended,scriptHold)
@@ -980,6 +1011,7 @@ class MainActivity : Activity() {
         subtitles.close()
         backgroundPlayback(false)
         session.reset()
+        scriptRetry.clear()
         generation++
         multiDialog?.dismiss()
         multiDialog = null

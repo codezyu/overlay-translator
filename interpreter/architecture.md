@@ -1,4 +1,4 @@
-# 同传 0.23.1 的播放与线程架构
+# 同传 0.23.2 的播放与线程架构
 
 ![从触控、字幕或音频到中文配音的线程分工](architecture.svg)
 
@@ -12,6 +12,8 @@
 4. [播放会话](android/src/main/java/PlaybackSession.kt)只接受当前时钟。前台读 WebView，回桌面后由[原生音轨或配音时钟](android/src/main/java/BackgroundAudio.kt)推进。回前台时交还位置。[前台服务](android/src/main/java/PlaybackService.kt)负责媒体通知和命令回传。
 
 [本地音色的启动时机](android/src/main/java/VoiceStartup.kt)由入口决定。普通打开空白首页时只显示已保存的音色，载入视频时才在后台加载模型，和链接解析并行。从 B 站直接分享进来时立即加载。手选音色或切到只听原声会取消待加载的默认音色。
+
+[重试分析](android/src/main/java/ScriptRetry.kt)只重启当前脚本任务，复用播放器、已解析的视频和分析音轨。新脚本覆盖当前位置后才替换旧时间轴。手动「重新解析」、切换视频或更改服务配置仍会重新载入。网页暂停初始化时，临时零秒和自动跳转不会清掉续播记录。主动拖回开头仍可从头播放。
 
 ## 哪些工作会互相等待
 
@@ -34,6 +36,7 @@
 
 ## 回归检查
 
+- [重试](android/src/test/java/ScriptRetryTest.kt)与[续播](android/src/test/java/ResumePointTest.kt)覆盖重复点击、切换视频、手动回到起点和初始化回零。
 - [播放与链接](android/src/test/java/PlaybackSessionTest.kt)检查过期查询、前后台交接、字幕边界和粘贴替换。
 - [角色合并](android/src/test/java/RoleProjectionTest.kt)检查窗口按序提交、过期结果和手动反馈。
 - [音色启动](android/src/test/java/VoiceStartupTest.kt)检查空白首页、分享入口、切换选择和重复载入。

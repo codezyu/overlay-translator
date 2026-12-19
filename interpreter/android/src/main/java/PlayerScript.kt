@@ -4,6 +4,9 @@ package app.interpreter.bili
 object PlayerScript {
     fun build(cmd:String,targetVolume:Double,resumeSeconds:Double):String = """(()=>{
             if(!window.__interpVisible){window.__interpVisible=1;
+                for(const event of ['pointerdown','keydown']) document.addEventListener(event,e=>{
+                    if(e.isTrusted)window.__interpGesture=performance.now()
+                },true);
                 try{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false})}catch(e){}
                 try{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'})}catch(e){}
                 try{Object.defineProperty(document,'webkitHidden',{configurable:true,get:()=>false});
@@ -21,22 +24,24 @@ object PlayerScript {
             v.addEventListener('play',()=>{delete v.dataset.scriptHold;delete v.dataset.hold;delete v.dataset.playError;syncVol()});
             v.addEventListener('volumechange',syncVol);
             for(const event of ['seeking','ended'])v.addEventListener(event,()=>{delete v.dataset.scriptHold;delete v.dataset.hold});
-            v.addEventListener('seeked',()=>{v.dataset.jumps=String(+v.dataset.jumps+1);syncVol()})}
-            if ($resumeSeconds > 0 && !v.dataset.resumeBound) {
-                v.dataset.resumeBound='1';
-                const restore=()=>{
-                    if(v.readyState<1)return;
-                    v.removeEventListener('loadedmetadata',restore);
-                    if(Number.isFinite(v.duration) && v.duration>0 && $resumeSeconds>=v.duration){
-                        v.dataset.jumps=String(+v.dataset.jumps+1);
-                        return;
-                    }
-                    if(v.currentTime<0.5)
-                        v.currentTime=$resumeSeconds;
-                };
-                if(v.readyState>=1)restore();else v.addEventListener('loadedmetadata',restore);
+            v.addEventListener('seeked',()=>{
+                v.dataset.jumps=String(+v.dataset.jumps+1);
+                if(performance.now() - window.__interpGesture < 2500)v.dataset.manualSeek='1';
+                syncVol()
+            })}
+            const target=$resumeSeconds;
+            const invalid=target>0&&Number.isFinite(v.duration)&&v.duration>0&&target>=v.duration;
+            const manual=!!v.dataset.manualSeek;
+            const now=performance.now();
+            const attempts=+(v.dataset.restoreAttempts||0);
+            const retryDue=!attempts || now-(+v.dataset.restoreAt)>1000;
+            if(target>0&&!manual&&!invalid&&!v.ended&&v.readyState>=1&&!v.seeking&&
+                    v.currentTime+0.1<target&&attempts<3&&retryDue){
+                v.dataset.restoreAttempts=String(attempts+1);
+                v.dataset.restoreAt=String(now);
+                try{v.currentTime=target}catch(e){}
             }
             $cmd;
-            return JSON.stringify({dropped:v.getVideoPlaybackQuality?.().droppedVideoFrames||0,buffering:!v.paused&&!v.seeking&&v.readyState<3,t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
+            return JSON.stringify({manualSeek:manual,invalidResume:invalid,seekBusy:v.seeking||v.readyState<1,restoreFailed:attempts>=3&&retryDue,dropped:v.getVideoPlaybackQuality?.().droppedVideoFrames||0,buffering:!v.paused&&!v.seeking&&v.readyState<3,t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
         })()"""
 }

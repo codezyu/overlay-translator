@@ -2,7 +2,7 @@ package app.interpreter.bili
 
 enum class OpenState(val label: String, val enabled: Boolean) {
     EMPTY("打开视频",false), READY("打开视频",true), BUSY("打开中…",false),
-    OPENED("已打开",false), RETRY("重试",true), RELOAD("重新打开",true)
+    OPENED("已打开",false), RETRY("重试",true), RETRY_SCRIPT("重试分析",true), RELOAD("重新打开",true)
 }
 fun openState(link: String, opening: Boolean, opened: String, failed: String, changed: Boolean) = when {
     opening -> OpenState.BUSY
@@ -27,6 +27,13 @@ class ResumePoint(saved: Long) {
         private set
     private var savedMs = pending
     private var finished = false
+
+    // Bilibili may acknowledge an initial seek and reset the video to zero
+    // again before playback. Only a real seek or running clock ends protection.
+    fun awaitingPlayer(ms: Long, paused: Boolean, seeking: Boolean, ended: Boolean,
+                       manual: Boolean, invalid: Boolean, exhausted: Boolean): Boolean =
+        pending > 0 && !ended && !manual && !invalid &&
+            (paused || seeking || ms + 250 < pending && !exhausted)
 
     fun update(ms: Long, ended: Boolean, force: Boolean, seeked: Boolean = false): Long? {
         if (ended) {
