@@ -20,7 +20,9 @@ fun batchFactor(lines:List<VoiceTiming>,start:Long,lag:Long,tone:Double):Double 
     val spoken = lines.sumOf { it.rawMs/it.natural }
     val pauses = lines.dropLast(1).sumOf { it.pause.coerceIn(0,250) }
     val debt = (lag-400).coerceIn(0L,1800L)
-    val pressure = ((spoken+pauses+debt)/span-1).coerceIn(0.0,0.09)
+    // Spread slack over several utterances instead of leaving all of it
+    // as an audible stop before the next cue. Limit the slowdown to 6%.
+    val pressure = ((spoken+pauses+debt)/span-1).coerceIn(-0.06,0.09)
     val correction = if (lines.size > 1) pressure else (debt/30000.0).coerceAtMost(0.06)
     return (lines.first().natural*tone.coerceIn(0.97,1.03)*(1+correction)).coerceIn(0.90,1.12)
 }
