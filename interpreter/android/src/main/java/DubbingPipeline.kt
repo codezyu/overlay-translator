@@ -46,6 +46,14 @@ class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null, pri
         minutes[i] = lines
         snapshot = null
     }
+    fun discardPreview() {
+        if (provisional < 0) return
+        minutes.remove(provisional)
+        provisional = -1
+        anchor = -1
+        limit = -1
+        snapshot = null
+    }
     fun publish(i: Int, lines: List<Cue>) {
         require(i in 0 until count)
         minutes[i]?.let { old ->
@@ -203,13 +211,6 @@ class DubbingPipeline(
         fun reviewSuffix(lines: List<Cue>) = "-" + stage("review-v1",options.reviewId + options.routeTag(PromptTask.REVIEW),options.prompt(PromptTask.REVIEW),
             alternateMode,alternateAvailable,lines.map { listOf(it.start,it.end,it.text) })
         var degraded = false
-        fun optionalAnalysis(purpose: PromptTask, model: String, task: String, input: String): JSONObject =
-            try { metrics.analysis.measure { api.analyze(model,task,input,purpose) } }
-            catch (e: Exception) {
-                if (cancelled() || e is TaskCancelled) throw TaskCancelled()
-                degraded = true
-                JSONObject()
-            }
         var reviewFallback = false
         var reviewedCount = 0
         val done = BooleanArray(((duration + slot - 1) / slot).toInt())
@@ -399,11 +400,16 @@ class DubbingPipeline(
             existing?.let { accept(i,it,originalLines) }
         }
         val network = GoScriptQueue<GoReply>()
+        fun newAnalysis(epoch: Int) = SentenceRequests(options,sessionId,metrics,done.size) {
+            cancelled() || seek() != epoch
+        }
+        val paired = options.pairAnalysis()
         fun newRequests(epoch: Int) = GoScriptRequests(options,sessionId,chinese,metrics,done.size,
             { cancelled() || seek() != epoch },position,speed,status,::clock)
         try {
             var lastSeek = seek()
             var requests = newRequests(lastSeek)
+            var analysis = newAnalysis(lastSeek)
             while (finished < done.size) {
                 if (cancelled()) throw TaskCancelled()
                 val epoch = seek()
@@ -411,6 +417,7 @@ class DubbingPipeline(
                     network.reset()
                     metrics.output.clear()
                     requests = newRequests(epoch)
+                    analysis = newAnalysis(epoch)
                     ahead.values.forEach { it.cancel(false) }
                     ahead.clear()
                     lastSeek = epoch
@@ -437,6 +444,7 @@ class DubbingPipeline(
                 val joint = options.combineSplit(chinese)
                 val cast = if (embeddedChinese) null else castSettings()
                 val boundaries = mutableListOf<RenderedCue>()
+                var earlyAnalysis: SentenceResult? = null
                 val cached = if (i in staged) null else translations.checked(key(i))
                 if (adaptive && cached == null && i !in staged && lines.isNotEmpty()) {
                     val scriptEnd = contiguousEnd(done,held,slot,now,duration)
@@ -493,8 +501,17 @@ class DubbingPipeline(
                     val expand: ((Int) -> Long?)? = if (!single || !pacer.canExpand) null else { n ->
                         resources.expansionDelay(n,clock()-started,speed())
                     }
+                    // Never pay for analysis that is already cached or is part
+                    // of the translation. Snapshot inputs on the script owner.
+                    fun follow(next: Int): GoFollow<GoReply>? {
+                        if (joint || options.split != AnalysisMode.GO || sentences.checked(key(next)) != null) return null
+                        val right = contextAt(next+1).take(4).map { it.text }
+                        return analysis.follow(next,sources.getValue(next),right) {
+                            resources.allowMoreText(scriptEnd-position(),speed(),paused(),voiceEnabled())
+                        }
+                    }
                     val response = try {
-                        network.receive(i,lanes,first,expand) peer@{ next ->
+                        network.receive(i,lanes,first,expand,::follow) peer@{ next ->
                             // Only the script owner may read mutable caches and build
                             // prompts. Never hold up a ready answer waiting for ASR.
                             if (next !in done.indices || done[next] || next in staged ||
@@ -522,6 +539,7 @@ class DubbingPipeline(
                     }
                     if (cancelled()) throw TaskCancelled()
                     if (seek() != epoch) continue
+                    earlyAnalysis = response.analysis
                     val result = response.rows
                     if (result.size != group.size) {
                         check(result.size == firstWindow)
@@ -545,9 +563,7 @@ class DubbingPipeline(
                 val batch = staged.remove(i)
                 val translated = cached ?: if (batch != null) {
                     boundaries.addAll(batch)
-                    translations.save(key(i),lines.mapIndexed { n,c ->
-                        c.copy(text=batch[n].text,spoken=batch[n].spoken)
-                    })
+                    translations.save(key(i),translatedLines(lines,batch))
                 } else {
                     val output = mutableListOf<Cue>()
                     for (part in lines.chunked(24)) {
@@ -570,35 +586,41 @@ class DubbingPipeline(
                     continue
                 }
                 val before = translations.checked(key(i-1))?.takeLast(4)?.map { it.text } ?: previous
-                var valid = true
-                val planned = sentences.checked(key(i)) ?: when (options.split) {
-                    AnalysisMode.OFF -> translated
-                    AnalysisMode.RULE -> sentencePlan(translated)
-                    AnalysisMode.GO -> (if (joint) combinedPlan(translated,boundaries,i < done.lastIndex) else null) ?: run {
-                        status("正在断句 · 第 ${i+1} 段")
-                        val result = optionalAnalysis(PromptTask.SPLIT,options.sentenceId,
-                            """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，批次末没说完不要强行断句。continues 表示首条是否接续 before 最后一句。格式 {"continues":false,"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
-                            analysisInput(translated,before,following))
-                        try {
-                            sentencePlan(translated,result.getJSONArray("sentences"),i < done.lastIndex).mapIndexed { n,cue ->
-                                if (n == 0) cue.copy(reading=cue.reading.copy(continues=result.opt("continues") as? Boolean)) else cue
-                            }
+                val savedPlan = sentences.checked(key(i))
+                val decoded = savedPlan?.let { SentenceResult(it) } ?: earlyAnalysis ?: when (options.split) {
+                    AnalysisMode.OFF -> SentenceResult(translated)
+                    AnalysisMode.RULE -> SentenceResult(sentencePlan(translated))
+                    AnalysisMode.GO -> {
+                        val plan = if (joint) combinedPlan(translated,boundaries,i < done.lastIndex) else null
+                        if (plan != null) SentenceResult(plan) else try {
+                            val task = if (paired) "断句与语气" else "断句"
+                            status("正在分析$task · 第 ${i+1} 段")
+                            analysis.split(i,translated,before,following)
+                        } catch (e: TaskCancelled) {
+                            if (!cancelled() && seek() != epoch) continue
+                            throw e
                         }
-                        catch (_: Exception) { valid = false; sentencePlan(translated) }
                     }
-                }.also { if (valid) sentences.save(key(i),it) }
-                val mergedTone = if (options.combineTone(chinese)) combinedTones(planned,boundaries) else null
-                val output = mergedTone ?: if (options.tone == AnalysisMode.GO) {
+                }
+                if (seek() != epoch) continue
+                if (savedPlan == null && decoded.valid) sentences.save(key(i),decoded.lines)
+                val planned = decoded.lines
+                var valid = decoded.valid
+                val mergedTone = decoded.toned ?: if (options.combineTone(chinese)) combinedTones(planned,boundaries) else null
+                val output = mergedTone ?: if (options.tone == AnalysisMode.GO && (valid || !paired)) {
                     if (!options.waitAll && !embeddedChinese && seek() == epoch &&
                         (i == current || (i == current+1 && current in held)))
                         preview(i,planned.flatMap(::dialogueTurns))
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
-                    val result = optionalAnalysis(PromptTask.TONE,options.toneId,
-                        """${options.prompt(PromptTask.TONE)}。每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",
-                        analysisInput(planned,before,following))
-                    try { applyTones(planned,result) }
-                    catch (_: Exception) { valid = false; planned }
+                    try {
+                        analysis.tone(i,planned,before,following) ?: run { valid = false; planned }
+                    } catch (e: TaskCancelled) {
+                        if (!cancelled() && seek() != epoch) continue
+                        throw e
+                    }
                 } else planned
+                if (cancelled()) throw TaskCancelled()
+                if (seek() != epoch) continue
                 if (valid) script.save(key(i),output) else degraded = true
                 accept(i,output,lines,cast,boundaries)
             }

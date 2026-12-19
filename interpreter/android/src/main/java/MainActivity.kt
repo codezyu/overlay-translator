@@ -78,7 +78,7 @@ class MainActivity : Activity() {
         val base = when (options.service) {
             TextService.OFF -> if (options.recognition == Recognition.OFF)
                 "当前只读中文字幕。外语或无字幕视频请在这里设置。" else "$recognition · 不翻译"
-            else -> "$recognition · $translation 翻译"
+            else -> "$recognition · $translation 翻译" + if (options.quickFor(PromptTask.TRANSLATE)) " · 快速配音" else ""
         }
         findViewById<TextView>(R.id.setup_summary).text = if (!options.analyzing) base else
             base + "\n" + listOfNotNull(
@@ -476,9 +476,7 @@ class MainActivity : Activity() {
             clip == null -> "尚未载入视频"
             playerRetry -> "播放器未载入"
             playerPhase.isEmpty() -> "加载 B 站播放器"
-            scriptWaiting && runMetrics.translation.active != null -> "等待翻译"
-            scriptWaiting && runMetrics.recognition.active != null -> "等待语音识别"
-            scriptWaiting -> "等待中文脚本"
+            scriptWaiting -> runMetrics.waitingForScript()
             else -> playerPhase
         }
         return RuntimeSnapshot(state,clip != null,videoMs,clip?.durationMs ?: 0L,enabledVoice,voiceLoad,
@@ -892,6 +890,7 @@ class MainActivity : Activity() {
                 videoRate = data.getDouble("r")
                 val previousSeek = seekCount
                 seekCount = data.getInt("n")
+                if (seekCount != previousSeek) script?.discardPreview()
                 mediaEnded = ended
                 if (!restoring) saveTime(paused,seekCount != previousSeek || invalid || manual)
                 val shownTime = resumePoint.pending.takeIf { it > 0 } ?: time

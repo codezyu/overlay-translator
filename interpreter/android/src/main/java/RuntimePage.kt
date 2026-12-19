@@ -22,16 +22,21 @@ internal data class RuntimeSnapshot(
 )
 
 internal fun DubbingOptions.runtimeRoute(chinese: Boolean = false): String {
-    if (chinese && !polish) return "已有中文字幕 · 无需翻译"
-    if (service == TextService.OFF) return "原字幕或语音识别"
-    val parts = mutableListOf(service.label+" · "+model)
-    if (service == TextService.GO) {
-        if (combineTone(chinese)) parts.add("翻译、断句和语气合并请求")
-        else {
+    val parts = mutableListOf(when {
+        chinese && !polish -> "已有中文字幕 · 无需翻译"
+        service == TextService.OFF -> "原字幕或语音识别"
+        else -> service.label+" · "+model
+    })
+    when {
+        combineTone(chinese) -> parts.add("翻译、断句和语气合并请求")
+        pairAnalysis() -> parts.add("断句与语气合并 · $sentenceId")
+        else -> {
             if (split == AnalysisMode.GO) parts.add(if (combineSplit(chinese)) "断句随翻译" else "独立断句 · $sentenceId")
             if (tone == AnalysisMode.GO) parts.add("独立语气 · $toneId")
         }
     }
+    if (quickFor(PromptTask.TRANSLATE) && (!chinese || polish ||
+            quickFor(PromptTask.SPLIT) || quickFor(PromptTask.TONE))) parts.add("快速配音已开启 · 普通 Flash 直接回答")
     return parts.joinToString("\n")
 }
 
@@ -123,6 +128,7 @@ internal class RuntimePage(private val host: Activity, private val read: (Long) 
     private val last = textCard.row("上次请求")
     private val pace = textCard.row("翻译速度")
     private val tokens = textCard.label("",12f)
+    private val analysis = textCard.row("另发分析",BLUE)
     private val voiceCard = card().apply { label("配音与调度",16f,WHITE,true) }
     private val jobs = voiceCard.row("准备中")
     private val rendered = voiceCard.row("最近一项")
@@ -132,7 +138,6 @@ internal class RuntimePage(private val host: Activity, private val read: (Long) 
     private val link = tasks.row("解析链接")
     private val source = tasks.row("读取字幕")
     private val recognition = tasks.row("语音识别")
-    private val analysis = tasks.row("独立断句或语气")
     private val speaker = tasks.row("声纹分析")
 
     init {
@@ -209,7 +214,12 @@ internal class RuntimePage(private val host: Activity, private val read: (Long) 
         link.update(m.link.describe(now))
         source.update(m.subtitles.describe(now))
         recognition.update(m.recognition.describe(now))
-        analysis.update(m.analysis.describe(now))
+        val task = m.analysis.active ?: m.analysis.last
+        analysis.update(if (task == null) "—" else {
+            val activity = if (m.analysis.count > 1) "${m.analysis.count} 批并发"
+                else if (task.elapsed == null) "进行中" else "上次"
+            "${task.task} · $activity · ${task.duration(now)}"
+        })
         speaker.update(s.speaker.describe(now,s.windowPercent))
     }
 }

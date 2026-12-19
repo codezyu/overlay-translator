@@ -125,8 +125,8 @@ class RunMetricsTest {
         val options = DubbingOptions(service=TextService.GO,split=AnalysisMode.GO,tone=AnalysisMode.GO,
             routes=TaskRoutes(translation="a"),splitModel="base",toneModel="base")
         val actual = d.resolve(options)
-        assertTrue(actual.runtimeRoute().contains("独立断句 · base"))
-        assertTrue(actual.runtimeRoute().contains("独立语气 · base"))
+        assertTrue(actual.runtimeRoute().contains("断句与语气合并 · base"))
+        assertTrue(actual.copy(toneModel="separate").runtimeRoute().contains("独立语气 · separate"))
         assertFalse(actual.runtimeRoute().contains("do-not-display"))
         val combined = d.resolve(options.copy(splitModel="",toneModel=""))
         assertTrue(combined.runtimeRoute().contains("合并请求"))

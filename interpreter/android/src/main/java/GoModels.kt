@@ -10,6 +10,24 @@ import java.net.URL
 import org.json.JSONObject
 
 const val GO_ROOT = "https://opencode.ai/inference/go"
+// Opt in per installation, without editing a service or changing the model.
+// Only this exact model was verified to honour reasoning_effort=none via Go.
+internal const val QUICK_FLASH = "deepseek-v4.1-flash"
+
+internal fun DubbingOptions.quickFor(task: PromptTask, id: String = when (task) {
+    PromptTask.SPLIT -> sentenceId
+    PromptTask.TONE -> toneId
+    else -> model
+}): Boolean = quickDubbing && service == TextService.GO && model == QUICK_FLASH && id == QUICK_FLASH &&
+    when (task) {
+        PromptTask.TRANSLATE, PromptTask.POLISH -> true
+        PromptTask.SPLIT -> split == AnalysisMode.GO
+        PromptTask.TONE -> tone == AnalysisMode.GO
+        else -> false
+    }
+
+internal fun DubbingOptions.requestEffort(task: PromptTask, id: String) =
+    if (quickFor(task,id)) "none" else account(task).effortFor(id)
 enum class AnalysisMode(val label: String) { OFF("关闭"), RULE("按标点和时间断句"), GO("OpenCode Go") }
 
 data class GoModel(val id: String, val name: String, val efforts: List<String> = emptyList())

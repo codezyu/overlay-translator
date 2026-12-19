@@ -5,7 +5,8 @@ package app.interpreter.bili
 internal data class WorkSample(
     val began: Long, val slot: Int = 0, val total: Int = 0,
     val mediaMs: Long = 0, val rows: Int = 0,
-    val elapsed: Long? = null, val failed: Boolean = false, val usage: ModelUsage? = null
+    val elapsed: Long? = null, val failed: Boolean = false, val usage: ModelUsage? = null,
+    val task: String = ""
 ) {
     fun elapsedAt(now: Long) = elapsed ?: (now-began).coerceAtLeast(0)
     fun throughput(speed: Double): Double? {
@@ -23,9 +24,10 @@ internal class TaskMeter(private val concurrent: Boolean = false, private val cl
     @Volatile var last: WorkSample? = null
         private set
 
-    @Synchronized fun start(slot: Int = 0, total: Int = 0, mediaMs: Long = 0, rows: Int = 0): WorkSample {
+    @Synchronized fun start(slot: Int = 0, total: Int = 0, mediaMs: Long = 0, rows: Int = 0,
+                            task: String = ""): WorkSample {
         if (!concurrent) running.clear()
-        val item = WorkSample(clock(),slot,total,mediaMs,rows)
+        val item = WorkSample(clock(),slot,total,mediaMs,rows,task=task)
         running.add(item)
         active = running.minByOrNull { it.slot }
         count = running.size
@@ -50,8 +52,8 @@ internal class TaskMeter(private val concurrent: Boolean = false, private val cl
     }
 
     inline fun <T> measure(slot: Int = 0, total: Int = 0, mediaMs: Long = 0, rows: Int = 0,
-                           usage: () -> ModelUsage? = { null }, block: () -> T): T {
-        val sample = start(slot,total,mediaMs,rows)
+                           usage: () -> ModelUsage? = { null }, task: String = "", block: () -> T): T {
+        val sample = start(slot,total,mediaMs,rows,task)
         try {
             val result = block()
             finish(sample,usage=usage())
@@ -72,11 +74,24 @@ class RunMetrics(clock: () -> Long) {
     internal val subtitles = TaskMeter(clock=clock)
     internal val recognition = TaskMeter(clock=clock)
     internal val translation = TaskMeter(true,clock)
-    internal val analysis = TaskMeter(clock=clock)
+    internal val analysis = TaskMeter(true,clock)
     internal val output = TranslationThroughput()
     @Volatile internal var goLimit = 1
     @Volatile internal var goWindowMs = 0L
     @Volatile internal var embeddedChinese = false
+
+    internal fun waitingForScript(): String {
+        val a = analysis.active
+        val t = translation.active
+        val r = recognition.active
+        val first = minOf(a?.slot ?: Int.MAX_VALUE,t?.slot ?: Int.MAX_VALUE,r?.slot ?: Int.MAX_VALUE)
+        return when {
+            a != null && first == a.slot -> "等待"+a.task.ifBlank { "断句与语气" }
+            t != null && first == t.slot -> "等待翻译"
+            r != null -> "等待语音识别"
+            else -> "等待中文脚本"
+        }
+    }
 }
 
 // Called by the single script owner after validation, once per delivered

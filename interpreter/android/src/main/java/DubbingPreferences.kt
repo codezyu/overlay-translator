@@ -50,7 +50,7 @@ object TaskOptionsCodec {
         for ((task,id) in routes.go) go.put(task.name,id)
         return JSONObject().put("asr",o.recognition.name).put("recognitionId",routes.recognition)
             .put("translationId",routes.translation).put("model",routes.translationModel).put("go",go)
-            .put("polish",o.polish).put("waitAll",o.waitAll)
+            .put("polish",o.polish).put("waitAll",o.waitAll).put("quickDubbing",o.quickDubbing)
             .put("split",o.split.name).put("splitModel",o.splitModel)
             .put("tone",o.tone.name).put("toneModel",o.toneModel)
             .put("review",o.review.name).put("reviewModel",o.reviewModel)
@@ -68,7 +68,7 @@ object TaskOptionsCodec {
             tone = AnalysisMode.valueOf(j.optString("tone","OFF")), splitModel = j.optString("splitModel"),
             toneModel = j.optString("toneModel"), review = ReviewMode.valueOf(j.optString("review","AUTO")),
             reviewModel = j.optString("reviewModel"), prompts = decodePrompts(j.optJSONObject("prompts")),
-            routes = routes
+            routes = routes, quickDubbing = j.optBoolean("quickDubbing",false)
         ))
     }
 }

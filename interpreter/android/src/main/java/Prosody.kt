@@ -90,10 +90,10 @@ fun applyTones(lines: List<Cue>, values: JSONObject): List<Cue> {
     return output
 }
 
-fun analysisInput(lines: List<Cue>, before: List<String>, after: List<String>): String {
+fun analysisInput(lines: List<Cue>, before: List<String>, after: List<String>, includeEnds: Boolean = true): String {
     val cues = JSONArray()
     lines.forEachIndexed { i, cue ->
-        cues.put(JSONObject().put("id",i).put("text",cue.text).put("end",!cue.reading.join)
+        cues.put(JSONObject().put("id",i).put("text",cue.text).apply { if (includeEnds) put("end",!cue.reading.join) }
             .put("gapMs",lines.getOrNull(i+1)?.let { it.start-cue.end } ?: 0))
     }
     return JSONObject().put("before",JSONArray(before.takeLast(4))).put("cues",cues)

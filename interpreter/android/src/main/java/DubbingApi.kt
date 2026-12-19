@@ -75,10 +75,11 @@ class DubbingApi(private val options: DubbingOptions,
                 !in 200..299 -> error("模型服务返回 HTTP $code")
             }
             val response = c.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-            if (go && waiting != null) {
+            if (go && (waiting != null || onUsage != null)) {
                 val usage = modelUsage(response)
                 onUsage?.invoke(usage)
-                android.util.Log.d("GoScript",usage.counters(android.os.SystemClock.elapsedRealtime()-started))
+                android.util.Log.d(if (waiting != null) "GoScript" else "GoAnalysis",
+                    usage.counters(android.os.SystemClock.elapsedRealtime()-started))
             }
             return response.getJSONArray("choices").getJSONObject(0)
                 .getJSONObject("message").getString("content").trim()
@@ -111,7 +112,7 @@ class DubbingApi(private val options: DubbingOptions,
         val messages = JSONArray().put(JSONObject().put("role","system").put("content",instruction))
             .put(JSONObject().put("role","user").put("content",input))
         val raw = chat("$GO_ROOT/openai/v1/chat/completions",profile.key,
-            JSONObject().put("model",model).put("messages",messages).withEffort(profile.effortFor(model)),true)
+            JSONObject().put("model",model).put("messages",messages).withEffort(options.requestEffort(purpose,model)),true)
         // An invalid analysis response falls back to rules for this window only.
         // Network and account errors still reach the UI and do not poison the cache.
         return try { parseObject(raw) } catch (_: org.json.JSONException) { JSONObject() }
@@ -139,7 +140,7 @@ class DubbingApi(private val options: DubbingOptions,
                 .put(JSONObject().put("role","user").put("content",JSONObject().put("input",input).put("before",JSONArray(before)).put("after",JSONArray(after)).toString()))
             val raw = chat(url, if (local) "" else options.textKey,
                 JSONObject().put("model",options.model).put("messages",messages).apply {
-                    if (options.service == TextService.GO) withEffort(options.goProfile.effortFor(options.model))
+                    if (options.service == TextService.GO) withEffort(options.requestEffort(PromptTask.TRANSLATE,options.model))
                 }, options.service == TextService.GO,goTimeout,waiting)
             return try { parseRendered(lines, raw, chinese) }
             catch (e: Exception) { throw InvalidTranslation(e) }

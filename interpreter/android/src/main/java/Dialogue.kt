@@ -40,7 +40,8 @@ fun jointCastPrompt(cfg: CastConfig, prompt: String): String {
 }
 
 fun jointCastFile(dir: java.io.File, scope: String, cfg: CastConfig, opts: DubbingOptions, lines: List<Cue>): java.io.File {
-    val key = digestKey("joint-v3|$scope|${opts.model}${opts.routeTag(PromptTask.CAST)}|${opts.prompt(PromptTask.CAST)}|" +
+    val speedMode = if (opts.quickFor(PromptTask.TRANSLATE)) "#quick" else ""
+    val key = digestKey("joint-v3|$scope|${opts.model}${opts.routeTag(PromptTask.CAST)}$speedMode|${opts.prompt(PromptTask.CAST)}|" +
         castRequest(cfg,lines,emptyMap(),emptyList()))
     return java.io.File(dir,"joint-$key.json")
 }

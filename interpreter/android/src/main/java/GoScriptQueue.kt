@@ -1,20 +1,24 @@
 package app.interpreter.bili
 
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 internal typealias GoWork<T> = (cancelled: () -> Boolean) -> T
+internal typealias GoFollow<T> = (previous: T, current: T, cancelled: () -> Boolean) -> T
 
 // The script worker is the only owner of the ordered map. Network workers
 // see immutable requests, never the timeline, the cast roster or the cache.
 // Completed results still occupy a slot until the preceding text is published.
 internal class GoScriptQueue<T> : AutoCloseable {
-    private val jobs = linkedMapOf<Int,FutureTask<T>>()
+    // Keep the translation separate from its optional analysis. A later
+    // window needs the previous translation, never its tone or a UI commit.
+    private class Job<T>(val text: CompletableFuture<T>, val result: CompletableFuture<T>)
+    private val jobs = linkedMapOf<Int,Job<T>>()
     private val pool = ThreadPoolExecutor(ResourceScheduler.MAX_GO_REQUESTS,
         ResourceScheduler.MAX_GO_REQUESTS,15L,TimeUnit.SECONDS,LinkedBlockingQueue()) { run ->
         Thread(run,"interpreter-go").apply { isDaemon = true }
@@ -25,7 +29,7 @@ internal class GoScriptQueue<T> : AutoCloseable {
 
     fun reset() {
         generation++
-        jobs.values.forEach { it.cancel(false) }
+        jobs.values.forEach { it.result.cancel(false); it.text.cancel(false) }
         jobs.clear()
         pool.purge()
     }
@@ -33,26 +37,36 @@ internal class GoScriptQueue<T> : AutoCloseable {
     // A serial request uses the existing script thread. To overlap requests,
     // start the current one before trying to assemble any following window.
     fun receive(index: Int, limit: Int, first: GoWork<T>,
-                expandAfterMs: ((Int) -> Long?)? = null, next: (Int) -> GoWork<T>?): T {
+                expandAfterMs: ((Int) -> Long?)? = null,
+                follow: ((Int) -> GoFollow<T>?)? = null, next: (Int) -> GoWork<T>?): T {
         require(limit in 1..ResourceScheduler.MAX_GO_REQUESTS)
         if (jobs.isNotEmpty() && jobs.keys.first() != index) reset()
         val epoch = generation
         val cancelled = { generation != epoch }
         if (limit == 1 && jobs.isEmpty() && expandAfterMs == null) return first(cancelled)
         fun send(slot: Int, work: GoWork<T>) {
-            val future = FutureTask {
+            val previous = jobs[slot-1]?.text
+            val prepare = if (previous != null) follow?.invoke(slot) else null
+            val text = CompletableFuture.supplyAsync({
                 if (cancelled()) throw TaskCancelled()
                 work(cancelled)
-            }
-            jobs[slot] = future
-            pool.execute(future)
+            },pool)
+            // A follow-up replaces its own finished HTTP call. No worker
+            // waits for a sibling, and all stages share the same pool.
+            val result = if (previous == null || prepare == null) text
+                else previous.thenCombineAsync(text,{ left,right ->
+                    if (cancelled()) throw TaskCancelled()
+                    prepare(left,right,cancelled)
+                },pool)
+            jobs[slot] = Job(text,result)
         }
         try {
             if (index !in jobs) send(index,first)
             var target = limit
-            val head = jobs.getValue(index)
+            val head = jobs.getValue(index).result
             while (!head.isDone) {
-                while (jobs.size < target && jobs.values.none { it.isDone && failed(it) }) {
+                while (jobs.size < target && jobs.values.none {
+                        it.text.isCompletedExceptionally || it.result.isCompletedExceptionally }) {
                     val slot = index+jobs.size
                     val work = next(slot) ?: break
                     send(slot,work)
@@ -81,11 +95,6 @@ internal class GoScriptQueue<T> : AutoCloseable {
         }
     }
 
-    private fun failed(task: FutureTask<T>) = try {
-        task.get()
-        false
-    } catch (_: Exception) { true }
-
     override fun close() {
         reset()
         pool.shutdown()
@@ -93,7 +102,8 @@ internal class GoScriptQueue<T> : AutoCloseable {
 }
 
 internal data class GoReply(val rows: List<RenderedCue>, val started: Long, val elapsedMs: Long,
-                            val retried: Boolean, val carried: Int)
+                            val retried: Boolean, val carried: Int,
+                            val analysis: SentenceResult? = null)
 
 // A request can span several consecutive windows, or cover one window in
 // parallel with its neighbours. All requests for one clip share the same ID.

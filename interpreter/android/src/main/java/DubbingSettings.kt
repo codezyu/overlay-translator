@@ -32,7 +32,8 @@ data class DubbingOptions(
     val prompts: Map<PromptTask,PromptProfile> = emptyMap(),
     val review: ReviewMode = ReviewMode.AUTO, val reviewModel: String = "",
     val routes: TaskRoutes = TaskRoutes(), val accounts: Map<PromptTask,ServiceProfile> = emptyMap(),
-    val goEffort: String = "", val goDefault: String = ""
+    val goEffort: String = "", val goDefault: String = "",
+    val quickDubbing: Boolean = false
 ) {
     val analyzing get() = split != AnalysisMode.OFF || tone == AnalysisMode.GO
     val goProfile get() = if (service == TextService.GO) ServiceProfile(model,textKey,goEffort,goDefault.ifBlank { model })
@@ -42,7 +43,8 @@ data class DubbingOptions(
         routes.id(task) == routes.translation && account(task).key == textKey
     fun routeTag(task: PromptTask): String = routes.id(task).takeUnless {
         it.isBlank() || it.startsWith("legacy-")
-    }?.let { "@$it" }.orEmpty() + account(task).effort.let { if (it.isBlank()) "" else "#$it" }
+    }?.let { "@$it" }.orEmpty() + account(task).effort.let { if (it.isBlank()) "" else "#$it" } +
+        if (quickFor(task)) "#quick" else ""
     val reviewId get() = reviewModel.ifBlank { account(PromptTask.REVIEW).model }
     val reviewEnabled get() = review == ReviewMode.GO || review == ReviewMode.AUTO && service == TextService.GO
     val sentenceId get() = splitModel.ifBlank { account(PromptTask.SPLIT).model }
@@ -110,6 +112,14 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val text = select(listOf("不翻译") + texts.names(),texts.index(old.routes.translation))
     val translationModel = field("模型 ID · 留空使用配置默认值",old.routes.translationModel)
     val translationPicker = picker.button(group,translationModel)
+    val quick = CheckBox(this).apply {
+        this.text = "快速配音"
+        isChecked = old.quickDubbing
+        setTextColor(android.graphics.Color.parseColor("#F5F8FF"))
+        minHeight = dp(48)
+        group.addView(this,MATCH_PARENT,WRAP_CONTENT)
+    }
+    val quickHint = label("普通 Flash 直接回答，减少等待。翻译、断句和语气按原配置执行，复杂语境可能有误。关闭后恢复原推理强度。")
     val followTranslation = page.action("断句和语气跟随翻译模型").apply {
         group.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
@@ -236,7 +246,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val sentenceField = field("断句模型 ID · 可选",old.splitModel)
     val sentencePicker = picker.button(group,sentenceField)
 
-    goSection("语气与节奏","分析语气、停顿和语速，播放时按句调整。")
+    goSection("语气与节奏","分析语气、停顿和语速。与断句选用相同的配置和模型时，自动合并请求。")
     val tone = select(listOf("关闭","OpenCode Go"),if (old.tone == AnalysisMode.GO) 1 else 0)
     val toneGo = goSelector(PromptTask.TONE)
     val toneField = field("语气模型 ID · 可选",old.toneModel)
@@ -248,6 +258,16 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     fun visible(on: Boolean, vararg views: View) {
         for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
     }
+    fun showQuick() {
+        val config = texts.getOrNull(text.selectedItemPosition-1)
+        val model = translationModel.text.toString().trim().ifBlank { config?.model.orEmpty() }
+        visible(config?.kind == ServiceKind.GO && model == QUICK_FLASH,quick,quickHint)
+    }
+    translationModel.addTextChangedListener(object : android.text.TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?,start: Int,count: Int,after: Int) {}
+        override fun onTextChanged(s: CharSequence?,start: Int,before: Int,count: Int) {}
+        override fun afterTextChanged(s: android.text.Editable?) = showQuick()
+    })
     fun update() {
         val config = texts.getOrNull(text.selectedItemPosition-1)
         val useGo = config?.kind == ServiceKind.GO
@@ -255,6 +275,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         castGo.updateGoChoices(useGo,optional = true)
         visible(config != null,translationModel,polish)
         visible(useGo,translationPicker)
+        showQuick()
         visible(useGo && (currentSplit() == AnalysisMode.GO || tone.selectedItemPosition == 1),followTranslation)
         translationModel.hint = "默认模型 · " + config?.model.orEmpty()
         val mode = ReviewMode.entries[review.selectedItemPosition]
@@ -357,6 +378,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             if (translation == null) "" else translationModel.text.toString().trim(),accounts)
         val choice = services.resolve(DubbingOptions(recognition = recognition,
             polish = translation != null && polish.isChecked, waitAll = wait.selectedItemPosition == 1,
+            quickDubbing = quick.isChecked && quick.visibility == View.VISIBLE,
             split = splitMode,tone = toneMode,splitModel = sentenceField.text.toString().trim(),
             toneModel = toneField.text.toString().trim(), prompts = promptDraft.toMap(),
             review = reviewMode,reviewModel = reviewField.text.toString().trim(),routes = routes))

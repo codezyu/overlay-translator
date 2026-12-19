@@ -17,7 +17,7 @@
 <text x="75" y="65" text-anchor="start" fill="#ffffff" font-size="38" font-weight="700">同传  /  播放与线程架构</text>
 <text x="76" y="104" text-anchor="start" fill="#d4e5f2" font-size="21" font-weight="500">触控直接反馈。前后台共用一个播放会话，后台任务按下一句的开播时间排队。</text>
 <rect x="1028" y="39" width="244" height="52" rx="14" fill="#23485e" stroke="none" stroke-width="1"/>
-<text x="1150" y="73" text-anchor="middle" fill="#dffaf5" font-size="21" font-weight="700">02   ·   0.23.4  实现</text>
+<text x="1150" y="73" text-anchor="middle" fill="#dffaf5" font-size="21" font-weight="700">02   ·   0.23.5  实现</text>
 <rect x="48" y="161" width="14" height="14" rx="4" fill="#1553a1" stroke="none" stroke-width="1"/>
 <text x="71" y="175" text-anchor="start" fill="#354f63" font-size="18" font-weight="600">主线程</text>
 <rect x="194" y="161" width="14" height="14" rx="4" fill="#006b61" stroke="none" stroke-width="1"/>
@@ -43,7 +43,7 @@
 <path d="M1078 1004 L1078 1042" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
 <path d="M884 1113 L857 1113" fill="none" stroke="#6940a7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" marker-end="url(#headg)"  stroke-dasharray="7 7"/>
 <path d="M1272 1274 L1296 1274 L1296 267 L1275 267" fill="none" stroke="#1553a1" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headm)"  />
-<a id="commands" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/MainActivity.kt#L469" target="_blank"><title>触控与运行状态 · MainActivity:469</title>
+<a id="commands" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/MainActivity.kt#L469" target="_blank"><title>触控与运行状态 · MainActivity:469</title>
 <rect class="panel" x="48" y="202" width="582" height="132" rx="17" fill="#fff" stroke="#acc8ee" stroke-width="1.8"/>
 <rect x="49" y="220" width="6" height="96" rx="3" fill="#1553a1" stroke="none" stroke-width="1"/>
 <text x="73" y="244" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">触控与运行状态</text>
@@ -52,7 +52,7 @@
 <text x="73" y="283" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">暂停、跳转、换视频先响应，再处理后台任务。</text>
 <text x="73" y="316" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">状态页可见时每 2 秒采样，关闭即停。</text>
 </a>
-<a id="session" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/PlaybackSession.kt#L65" target="_blank"><title>统一播放会话 · PlaybackSession:65</title>
+<a id="session" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/PlaybackSession.kt#L65" target="_blank"><title>统一播放会话 · PlaybackSession:65</title>
 <rect class="panel" x="690" y="202" width="582" height="132" rx="17" fill="#fff" stroke="#acc8ee" stroke-width="1.8"/>
 <rect x="691" y="220" width="6" height="96" rx="3" fill="#1553a1" stroke="none" stroke-width="1"/>
 <text x="715" y="244" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">统一播放会话</text>
@@ -61,7 +61,7 @@
 <text x="715" y="283" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">前台接 WebView，后台接原生时钟。</text>
 <text x="715" y="316" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">切视频或跳转后，拒收旧会话、旧位置的结果。</text>
 </a>
-<a id="input" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/MainActivity.kt#L570" target="_blank"><title>链接、字幕和音轨 · MainActivity:570</title>
+<a id="input" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/MainActivity.kt#L570" target="_blank"><title>链接、字幕和音轨 · MainActivity:570</title>
 <rect class="panel" x="48" y="374" width="1224" height="102" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
 <rect x="49" y="392" width="6" height="66" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
 <text x="73" y="416" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">链接、字幕和音轨</text>
@@ -69,7 +69,7 @@
 <text x="1161.0" y="412.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">复用 I/O 池 × 2</text>
 <text x="73" y="455" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">已有字幕直接送到中文脚本。识别与分人复用同一音轨。B 站缓冲时，暂缓新一轮声纹分析。</text>
 </a>
-<a id="pcm" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/AnalysisAudio.kt#L64" target="_blank"><title>按需共享音频解码 · AnalysisAudio:64</title>
+<a id="pcm" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/AnalysisAudio.kt#L64" target="_blank"><title>按需共享音频解码 · AnalysisAudio:64</title>
 <rect class="panel" x="48" y="516" width="1224" height="134" rx="17" fill="#fff" stroke="#cbbbea" stroke-width="1.8"/>
 <rect x="49" y="534" width="6" height="98" rx="3" fill="#6940a7" stroke="none" stroke-width="1"/>
 <text x="73" y="558" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">按需共享音频解码</text>
@@ -78,16 +78,16 @@
 <text x="73" y="597" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">语音识别、复核和声纹分析共享 16 kHz 单声道 PCM。缓存须覆盖整段且解码起点兼容，避免改变识别结果。</text>
 <text x="73" y="630" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">流式重采样只保留相邻采样。仅做声纹时最多缓存 5 秒，含语音识别时最多 60 秒。原声播放器独立解码。</text>
 </a>
-<a id="text" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/GoScriptQueue.kt#L35" target="_blank"><title>按顺序生成脚本 · GoScriptQueue:35</title>
+<a id="text" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/GoScriptQueue.kt#L35" target="_blank"><title>按顺序交付脚本 · GoScriptQueue:35</title>
 <rect class="panel" x="48" y="690" width="582" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
 <rect x="49" y="708" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
-<text x="73" y="732" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">按顺序生成脚本</text>
+<text x="73" y="732" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">按顺序交付脚本</text>
 <rect x="411" y="705" width="199" height="34" rx="17.0" fill="#e6f6f1" stroke="none" stroke-width="1"/>
 <text x="510.5" y="728.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">Go 同会话 1 至 4 路</text>
-<text x="73" y="771" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">先处理当前段，余量充足时合批。</text>
-<text x="73" y="804" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">落后时并发，断句不清时按顺序衔接。</text>
+<text x="73" y="771" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">翻译先行，断句和语气可合并。</text>
+<text x="73" y="804" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">相邻译文就绪后，后续段可并行分析。</text>
 </a>
-<a id="roles" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/RoleProjection.kt#L110" target="_blank"><title>后台合并角色 · RoleProjection:110</title>
+<a id="roles" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/RoleProjection.kt#L110" target="_blank"><title>后台合并角色 · RoleProjection:110</title>
 <rect class="panel" x="690" y="690" width="582" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
 <rect x="691" y="708" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
 <text x="715" y="732" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">后台合并角色</text>
@@ -96,7 +96,7 @@
 <text x="715" y="771" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">低优先级线程提取声纹，角色和画像各一队。</text>
 <text x="715" y="804" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">合并声纹、Go 判断与人工修正，提交最新结果。</text>
 </a>
-<a id="plan" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/ResourceScheduler.kt#L53" target="_blank"><title>统一资源调度 · 文本与配音分开控制 · ResourceScheduler:53</title>
+<a id="plan" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/ResourceScheduler.kt#L53" target="_blank"><title>统一资源调度 · 文本与配音分开控制 · ResourceScheduler:53</title>
 <rect class="panel" x="48" y="868" width="1224" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
 <rect x="49" y="886" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
 <text x="73" y="910" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">统一资源调度 · 文本与配音分开控制</text>
@@ -105,7 +105,7 @@
 <text x="73" y="949" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">Go 可合并相邻时间段，也可同会话并发。配音最多同时准备两句。卡顿或内存紧张时收紧预取。</text>
 <text x="73" y="982" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">按实测耗时、播放倍速和连续余量决定并发量。有余量才做画像和增强。跳转或换声时重新检查队列。</text>
 </a>
-<a id="tts" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/SpeechWorkers.kt#L7" target="_blank"><title>本地与云端 · SpeechWorkers:7</title>
+<a id="tts" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/SpeechWorkers.kt#L7" target="_blank"><title>本地与云端 · SpeechWorkers:7</title>
 <rect class="panel" x="48" y="1045" width="388" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
 <rect x="49" y="1063" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
 <text x="73" y="1087" text-anchor="start" fill="#122d43" font-size="25" font-weight="700">本地与云端</text>
@@ -114,7 +114,7 @@
 <text x="73" y="1126" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">载入视频时按需预热模型。</text>
 <text x="73" y="1159" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">视频卡顿时收紧远处预取。</text>
 </a>
-<a id="zonos" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/VoiceAdmission.kt#L12" target="_blank"><title>个人音色 · VoiceAdmission:12</title>
+<a id="zonos" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/VoiceAdmission.kt#L12" target="_blank"><title>个人音色 · VoiceAdmission:12</title>
 <rect class="panel" x="466" y="1045" width="388" height="136" rx="17" fill="#fff" stroke="#cbbbea" stroke-width="1.8"/>
 <rect x="467" y="1063" width="6" height="100" rx="3" fill="#6940a7" stroke="none" stroke-width="1"/>
 <text x="491" y="1087" text-anchor="start" fill="#122d43" font-size="25" font-weight="700">个人音色</text>
@@ -123,7 +123,7 @@
 <text x="491" y="1126" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">共用一个 GPU 推理引擎。</text>
 <text x="491" y="1159" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">轮到推理时才开始计时。</text>
 </a>
-<a id="aux" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/PersonalVoices.kt#L157" target="_blank"><title>可延后任务 · PersonalVoices:157</title>
+<a id="aux" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/PersonalVoices.kt#L157" target="_blank"><title>可延后任务 · PersonalVoices:157</title>
 <rect class="panel" x="884" y="1045" width="388" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
 <rect x="885" y="1063" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
 <text x="909" y="1087" text-anchor="start" fill="#122d43" font-size="25" font-weight="700">可延后任务</text>
@@ -132,7 +132,7 @@
 <text x="909" y="1126" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">画像和自动增强可以等待。</text>
 <text x="909" y="1159" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">提取走左侧引擎，只更新音色库。</text>
 </a>
-<a id="return" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.4/interpreter/android/src/main/java/Narrator.kt#L554" target="_blank"><title>按版本接收结果，交还播放会话 · Narrator:554</title>
+<a id="return" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.5/interpreter/android/src/main/java/Narrator.kt#L554" target="_blank"><title>按版本接收结果，交还播放会话 · Narrator:554</title>
 <rect class="panel" x="48" y="1223" width="1224" height="102" rx="17" fill="#fff" stroke="#acc8ee" stroke-width="1.8"/>
 <rect x="49" y="1241" width="6" height="66" rx="3" fill="#1553a1" stroke="none" stroke-width="1"/>
 <text x="73" y="1265" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">按版本接收结果，交还播放会话</text>
@@ -147,5 +147,5 @@
 <text x="693" y="1389" text-anchor="start" fill="#984714" font-size="22" font-weight="700">余量恢复时  /  逐步放开预取</text>
 <text x="693" y="1423" text-anchor="start" fill="#724523" font-size="19" font-weight="500">余量稳定 1.5 秒后，再放行自动提取和增强。</text>
 <text x="48" y="1508" text-anchor="start" fill="#50677b" font-size="17" font-weight="500">队列标记工作归属。原生模型和 WebView 内部还有计算线程。播放与角色调度复用现有执行器。</text>
-<text x="1272" y="1508" text-anchor="end" fill="#50677b" font-size="17" font-weight="650">INTERPRETER   /   0.23.4</text>
+<text x="1272" y="1508" text-anchor="end" fill="#50677b" font-size="17" font-weight="650">INTERPRETER   /   0.23.5</text>
 </svg>
