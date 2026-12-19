@@ -34,7 +34,7 @@ fun Track.sentenceEnd(start: Int, speakers: IntArray?): Int {
 }
 
 private val stops = "。！？!?；;…."
-private val marks = "。！？；，、："
+private val marks = "。！？；，、：…"
 private val tones = setOf("neutral","question","excited","serious","gentle","emphasis")
 
 // A model supplies boundaries only. It cannot replace dialogue, timestamps or cue order.
@@ -68,21 +68,24 @@ fun sentencePlan(lines: List<Cue>, ends: JSONArray? = null, allowOpen: Boolean =
     }
 }
 
-fun applyTones(lines: List<Cue>, values: JSONObject): List<Cue> {
+internal fun toneHint(v: JSONObject): Reading {
+    val tone = v.getString("tone")
+    require(tone in tones)
+    val speed = v.getDouble("speed")
+    require(speed.isFinite() && speed > 0)
+    return Reading(tone=tone,speed=speed.coerceIn(0.85,1.15),pause=v.getInt("pauseMs").coerceIn(0,600))
+}
+
+fun applyTones(lines: List<Cue>, values: JSONObject, known: Map<Int,Reading> = emptyMap()): List<Cue> {
     var start = 0
     val output = lines.toMutableList()
     for (i in lines.indices) {
         if (lines[i].reading.join) continue
-        val v = values.getJSONObject(i.toString())
-        val tone = v.getString("tone")
-        require(tone in tones)
-        val speed = v.getDouble("speed")
-        require(speed.isFinite() && speed > 0)
-        val pause = v.getInt("pauseMs").coerceIn(0,600)
+        val hint = known[i] ?: toneHint(values.getJSONObject(i.toString()))
         for (k in start..i) {
             val r = lines[k].reading
-            output[k] = lines[k].copy(reading = r.copy(tone=tone,speed=speed.coerceIn(0.85,1.15),
-                pause=if (k==i) pause else 0))
+            output[k] = lines[k].copy(reading = r.copy(tone=hint.tone,speed=hint.speed,
+                pause=if (k==i) hint.pause else 0))
         }
         start = i+1
     }
@@ -93,7 +96,10 @@ fun applyTones(lines: List<Cue>, values: JSONObject): List<Cue> {
 fun analysisInput(lines: List<Cue>, before: List<String>, after: List<String>, includeEnds: Boolean = true): String {
     val cues = JSONArray()
     lines.forEachIndexed { i, cue ->
-        cues.put(JSONObject().put("id",i).put("text",cue.text).apply { if (includeEnds) put("end",!cue.reading.join) }
+        cues.put(JSONObject().put("id",i).put("text",cue.text).apply {
+            if (includeEnds) put("end",!cue.reading.join)
+            else if (cue.text.lastOrNull()?.let { it in "。！？!?；;" } == true) put("mustEnd",true)
+        }
             .put("gapMs",lines.getOrNull(i+1)?.let { it.start-cue.end } ?: 0))
     }
     return JSONObject().put("before",JSONArray(before.takeLast(4))).put("cues",cues)

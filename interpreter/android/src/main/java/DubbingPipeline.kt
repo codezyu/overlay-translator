@@ -613,7 +613,10 @@ class DubbingPipeline(
                         preview(i,planned.flatMap(::dialogueTurns))
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
                     try {
-                        analysis.tone(i,planned,before,following) ?: run { valid = false; planned }
+                        analysis.tone(i,decoded,before,following) ?: run {
+                            valid = false
+                            decoded.withAvailableTones()
+                        }
                     } catch (e: TaskCancelled) {
                         if (!cancelled() && seek() != epoch) continue
                         throw e

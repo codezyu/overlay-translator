@@ -213,4 +213,60 @@ class SentenceRequestsTest {
         timeline.publish(3,lines)
         assertEquals(2,timeline.completedSlots)
     }
+
+    @Test fun repeatedClauseEndsUseOnlyTheLastMarkAndHintPerCue() {
+        val cues = listOf(Cue(100,500,"你会吗"),Cue(600,2000,"我还在想…"))
+        val r = JSONObject("""{"sentences":[
+            {"end":0,"punct":"。","tone":"neutral","speed":1,"pauseMs":80},
+            {"end":0,"punct":"?","tone":"question","speed":1.05,"pauseMs":190},
+            {"end":1,"punct":"……","tone":"gentle","speed":1,"pauseMs":220}]}""")
+        val decoded = decodeSentences(cues,r,true,true)
+        assertEquals(listOf("你会吗？","我还在想…"),decoded.lines.map { it.text })
+        assertEquals(listOf("question","gentle"),decoded.toned!!.map { it.reading.tone })
+        assertEquals(listOf(190,220),decoded.toned.map { it.reading.pause })
+        assertEquals(cues.map { it.start to it.end },decoded.toned.map { it.start to it.end })
+        assertTrue(decoded.missing().isEmpty())
+    }
+
+    @Test fun malformedIndexesRemainInvalidAndPunctuationCannotAddWords() {
+        for (items in listOf("""{"end":1},{"end":0}""","""{"end":-1}""","""{"end":1.5}""",
+            """{"end":2}""","""{"end":1,"punct":"新增文本"}""")) {
+            val response = JSONObject("""{"sentences":[$items]}""")
+            assertThrows(IllegalArgumentException::class.java) { decodeSentences(lines,response,true,true) }
+        }
+        for (mark in listOf("...","……","…")) {
+            val res = decodeSentences(lines,JSONObject("""{"sentences":[{"end":1,"punct":"$mark"}]}"""),true,false)
+            assertEquals("AI…",res.lines.last().text)
+            assertEquals("诶艾…",res.lines.last().spoken)
+        }
+    }
+
+    @Test fun aLocalStopRequestsOnlyItsMissingToneAndKeepsExistingHints() {
+        val cues = listOf(Cue(0,200,"我试过。"),Cue(200,700,"你觉得呢？"),Cue(750,2100,"还行。"))
+        val input = JSONObject(analysisInput(cues,emptyList(),emptyList(),false)).getJSONArray("cues")
+        assertTrue((0 until input.length()).all { input.getJSONObject(it).getBoolean("mustEnd") })
+        val result = JSONObject("""{"sentences":[
+            {"end":1,"punct":"","tone":"question","speed":0.96,"pauseMs":180},
+            {"end":2,"punct":"","tone":"gentle","speed":1,"pauseMs":90}]}""")
+        val decoded = decodeSentences(cues,result,true,true)
+        assertEquals(listOf(0),decoded.missing())
+        assertNull(decoded.toned)
+        assertEquals(listOf("neutral","question","gentle"),decoded.withAvailableTones().map { it.reading.tone })
+        val supplement = JSONObject("""{"0":{"tone":"serious","speed":1,"pauseMs":50},
+            "1":{"tone":"neutral","speed":1,"pauseMs":30}}""")
+        val final = applyTones(decoded.lines,supplement,decoded.known)
+        assertEquals(listOf("serious","question","gentle"),final.map { it.reading.tone })
+        assertEquals(180,final[1].reading.pause)
+    }
+
+    @Test fun aMissingLastClauseHintCannotInheritTheFirstClauseTone() {
+        val response = JSONObject("""{"sentences":[
+            {"end":1,"tone":"excited","speed":1.15,"pauseMs":400},
+            {"end":1,"punct":"？"}]}""")
+        val decoded = decodeSentences(lines,response,false,true)
+        assertEquals(listOf(1),decoded.missing())
+        assertNull(decoded.toned)
+        assertFalse(decoded.withAvailableTones().any { it.reading.tone == "excited" })
+        assertTrue(decoded.lines.first().reading.join)
+    }
 }
