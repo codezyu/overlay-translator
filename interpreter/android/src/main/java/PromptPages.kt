@@ -7,10 +7,10 @@ import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.*
 import android.widget.EditText
 
-fun Activity.promptPages(draft: MutableMap<PromptTask,PromptProfile>) {
+fun Activity.promptPages(draft: MutableMap<PromptTask,PromptProfile>, tasks: List<PromptTask>) {
     val menu = PlayerPage(this,"提示词")
-    menu.content.addView(menu.text("选择任务后可切换预设或保存自己的版本。返回「字幕与配音」后点「保存」生效。",14f))
-    for (task in PromptTask.values()) {
+    menu.content.addView(menu.text("选择任务后可切换预设或保存自己的版本。返回「字幕与翻译选项」后点「保存」生效。",14f))
+    for (task in tasks) {
         val row = menu.action("").apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.button)

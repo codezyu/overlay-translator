@@ -142,12 +142,12 @@ class DubbingPipeline(
             return if (active && prompt != task.standard) stage(key,task.name,prompt) else key
         }
         val translationKey = if (chinese && !options.polish) "original" else
-            withPrompt(stage("v1",options.service,options.model,options.endpoint,options.polish),
+            withPrompt(stage("v1",options.service,options.model + options.routeTag(PromptTask.TRANSLATE),options.endpoint,options.polish),
                 if (chinese) PromptTask.POLISH else PromptTask.TRANSLATE)
         val splitKey = withPrompt(stage("split-v1",translationKey,options.split,
-            if (options.split == AnalysisMode.GO) options.sentenceId else ""),PromptTask.SPLIT,options.split == AnalysisMode.GO)
+            if (options.split == AnalysisMode.GO) options.sentenceId + options.routeTag(PromptTask.SPLIT) else ""),PromptTask.SPLIT,options.split == AnalysisMode.GO)
         val outputKey = withPrompt(stage("read-v1",splitKey,options.tone,
-            if (options.tone == AnalysisMode.GO) options.toneId else ""),PromptTask.TONE,options.tone == AnalysisMode.GO)
+            if (options.tone == AnalysisMode.GO) options.toneId + options.routeTag(PromptTask.TONE) else ""),PromptTask.TONE,options.tone == AnalysisMode.GO)
         val translations = ScriptStore(File(base,translationKey))
         val sentences = ScriptStore(File(base,splitKey))
         val script = if (!options.analyzing) translations else ScriptStore(File(base,outputKey))
@@ -166,11 +166,11 @@ class DubbingPipeline(
         }
         val suffix = mutableMapOf<Int,String>()
         fun key(i: Int) = "m$i" + suffix[i].orEmpty()
-        fun reviewSuffix(lines: List<Cue>) = "-" + stage("review-v1",options.reviewId,options.prompt(PromptTask.REVIEW),
+        fun reviewSuffix(lines: List<Cue>) = "-" + stage("review-v1",options.reviewId + options.routeTag(PromptTask.REVIEW),options.prompt(PromptTask.REVIEW),
             alternateMode,alternateAvailable,lines.map { listOf(it.start,it.end,it.text) })
         var degraded = false
-        fun optionalAnalysis(model: String, task: String, input: String): JSONObject =
-            try { api.analyze(model,task,input) }
+        fun optionalAnalysis(purpose: PromptTask, model: String, task: String, input: String): JSONObject =
+            try { api.analyze(model,task,input,purpose) }
             catch (e: Exception) {
                 if (cancelled() || e is TaskCancelled) throw TaskCancelled()
                 degraded = true
@@ -184,7 +184,8 @@ class DubbingPipeline(
         fun castSettings() = CastConfig.decode(prefs.getString("cast-v1-${clip.id}-${clip.cid}",prefs.getString("cast-default",null)))
             .takeIf { options.service == TextService.GO && (!chinese || options.polish) &&
                 prefs.getBoolean("multi_speaker_enabled",true) && it.mode != CastMode.LOCAL &&
-                it.max > 1 && it.model.ifBlank { options.model } == options.model }
+                it.max > 1 && options.sharesTranslation(PromptTask.CAST) &&
+                it.model.ifBlank { options.account(PromptTask.CAST).model } == options.model }
         val tails = mutableMapOf<Int,List<String>>()
         val pending = mutableMapOf<Int,Pair<List<Cue>,List<Cue>>>()
         fun reviseTail(i: Int, count: Int, results: List<RenderedCue>) {
@@ -310,7 +311,7 @@ class DubbingPipeline(
                         val response = runCatching {
                             val answer = api.analyze(options.reviewId,options.prompt(PromptTask.REVIEW) +
                                 """每条按 i 选择 original 原文、clean 去重版或 alternate 另一份转写（仅在提供时可用）。输出如 {"2":"alternate","5":"clean"}。不要改写或翻译。""",
-                                reviewInput(rawLines,items))
+                                reviewInput(rawLines,items),PromptTask.REVIEW)
                             applyReview(rawLines,items,answer)
                         }
                         if (cancelled()) throw TaskCancelled()
@@ -324,7 +325,7 @@ class DubbingPipeline(
                     }
                 }
                 check(!chinese || !englishScript(lines.map { it.text }) || options.service != TextService.OFF) {
-                    "已识别出英文，请在 AI 配音中选择翻译服务并重新打开"
+                    "已识别出英文，请在「字幕与翻译选项」中选择翻译服务并重新打开"
                 }
                 status(if (chinese) "处理中文字幕 · 第 ${i+1} 段" else "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段")
                 val previous = tails[i-1] ?: (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
@@ -379,7 +380,7 @@ class DubbingPipeline(
                     AnalysisMode.RULE -> sentencePlan(translated)
                     AnalysisMode.GO -> (if (joint) combinedPlan(translated,boundaries,i < done.lastIndex) else null) ?: run {
                         status("正在断句 · 第 ${i+1} 段")
-                        val result = optionalAnalysis(options.sentenceId,
+                        val result = optionalAnalysis(PromptTask.SPLIT,options.sentenceId,
                             """${options.prompt(PromptTask.SPLIT)}。按顺序列出句末编号和标点，批次末没说完不要强行断句。continues 表示首条是否接续 before 最后一句。格式 {"continues":false,"sentences":[{"end":1,"punct":"？"}]}。只用中文标点或空串。""",
                             analysisInput(translated,before,following))
                         try {
@@ -392,7 +393,7 @@ class DubbingPipeline(
                 }.also { if (valid) sentences.save(key(i),it) }
                 val output = if (options.tone == AnalysisMode.GO) {
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
-                    val result = optionalAnalysis(options.toneId,
+                    val result = optionalAnalysis(PromptTask.TONE,options.toneId,
                         """${options.prompt(PromptTask.TONE)}。每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",
                         analysisInput(planned,before,following))
                     try { applyTones(planned,result) }

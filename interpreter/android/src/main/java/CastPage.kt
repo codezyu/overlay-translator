@@ -24,10 +24,11 @@ fun Activity.castPage(engine: MultiSpeakerEngine) {
     }
     note(if (engine.hasVideo()) "设置只用于当前视频的这个分 P，保存后立即重新分析。" else "当前未载入字幕，保存为新视频的默认配置。")
     note("分析方式")
-    val mode = select(CastMode.values().map { it.title },old.mode.ordinal)
-    val aiNote = page.text("AI 会将字幕原文、角色信息和背景发送到 OpenCode Go，消耗额度。声纹留在本机。提示词可在 AI 配音中修改。",14f)
+    val modes = if (engine.canAnalyse("")) CastMode.entries else listOf(CastMode.LOCAL)
+    val mode = select(modes.map { it.title },modes.indexOf(old.mode).coerceAtLeast(0))
+    val aiNote = page.text("AI 会将字幕原文、角色信息和背景发送到 OpenCode Go，消耗额度。声纹留在本机。账号与提示词在「字幕与翻译选项」中选择。",14f)
     root.addView(aiNote)
-    val model = field("角色模型 ID，留空用 Go 默认模型",old.model)
+    val model = field("角色模型 ID，留空用所选 Go 配置",old.model)
     val picker = GoPicker(page).button(root,model)
     note("说话人数")
     val pairs = listOf(1 to 12,1 to 1,2 to 2,3 to 3,2 to 4)
@@ -57,14 +58,14 @@ fun Activity.castPage(engine: MultiSpeakerEngine) {
         else -> 2
     })
     val custom = field("按角色顺序填写，如 女男女",old.types.replace('M','男').replace('F','女'))
-    val voiceNote = page.text("按角色顺序从已下载的推荐音色中匹配，优先不重复。男声可下载「科技解说」。数量不足时复用同类声音，手选优先。",14f)
+    val voiceNote = page.text("按性别从当前语音服务或已下载的音色中匹配，优先使用不同声音。数量不足时复用同类声音，手选优先。",14f)
     root.addView(voiceNote)
     note("最多 12 人。下限仅作参考，自动分配最可能的角色，后续随分析修正。角色编号按配置顺序，本地声纹按首次识别顺序匹配。")
     val names = field("角色名按顺序填写，用逗号隔开", (0..(old.names.keys.maxOrNull() ?: -1)).joinToString("，") { old.names[it].orEmpty() })
     val background = field("背景，例如女主持人采访一位男嘉宾",old.background)
     fun update() {
         fun View.visible(on: Boolean) { visibility = if (on) View.VISIBLE else View.GONE }
-        val ai = mode.selectedItemPosition > 0
+        val ai = modes[mode.selectedItemPosition] != CastMode.LOCAL
         listOf(aiNote,model,picker,background).forEach { it.visible(ai) }
         range.first.visible(count.selectedItemPosition == 5)
         val byGender = count.selectedItemPosition == 6
@@ -82,7 +83,7 @@ fun Activity.castPage(engine: MultiSpeakerEngine) {
         visibility = View.VISIBLE
         setOnClickListener {
             fun message(s: String) = Toast.makeText(this@castPage,s,Toast.LENGTH_LONG).show()
-            val kind = CastMode.values()[mode.selectedItemPosition]
+            val kind = modes[mode.selectedItemPosition]
             val modelId = model.text.toString().trim()
             var types = ""
             val (low,high) = when (val n = count.selectedItemPosition) {
@@ -103,7 +104,7 @@ fun Activity.castPage(engine: MultiSpeakerEngine) {
             }
             if (low !in 1..high || high > 12) return@setOnClickListener message("请填写 1～12 的有效范围")
             if (high > 1 && kind != CastMode.LOCAL && !engine.canAnalyse(modelId))
-                return@setOnClickListener message("请先在 AI 配音中配置 Go 密钥和模型")
+                return@setOnClickListener message("请在「字幕与翻译选项」给说话人分析选择 Go 配置")
             val titles = names.text.toString().split('，',',').mapIndexedNotNull { i,name ->
                 name.trim().takeIf { it.isNotBlank() }?.let { i to it }
             }.toMap()

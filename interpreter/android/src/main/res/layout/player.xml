@@ -39,8 +39,7 @@
                 </ScrollView>
             </LinearLayout>
             <LinearLayout style="@style/Section">
-                <Switch android:id="@+id/auto_voice" style="@style/Line" android:minHeight="48dp" android:text="中文配音" android:textSize="18sp" android:textColor="#FFFFFF" android:textStyle="bold" android:checked="true"/>
-                <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="选择音色与试听"/>
+                <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="音色与试听"/>
                 <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="#A8B5C7" android:textSize="13sp"/>
                 <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="6dp">
                     <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_width="wrap_content" android:textColor="#EFF4FF" android:text="视频原声    20%"/>
@@ -49,7 +48,10 @@
             </LinearLayout>
             <TextView style="@style/Heading" android:layout_marginTop="24dp" android:text="配音设置"/>
             <LinearLayout style="@style/Section" android:layout_marginTop="10dp">
-                <Button android:id="@+id/ai_settings" style="@style/Action.Row" android:text="字幕识别与翻译"/>
+                <Button android:id="@+id/service_settings" style="@style/Action.Row" android:text="服务配置"/>
+                <TextView android:id="@+id/service_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
+                <View style="@style/Divider"/>
+                <Button android:id="@+id/ai_settings" style="@style/Action.Row" android:text="字幕与翻译选项"/>
                 <TextView android:id="@+id/setup_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
                 <View style="@style/Divider"/>
                 <Button android:id="@+id/multi_speaker" style="@style/Action.Row" android:text="多人配音"/>

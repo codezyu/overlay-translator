@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.view.View
 import android.graphics.Typeface
 import android.view.ViewGroup.LayoutParams.*
-import android.text.InputType
 import android.widget.*
 
 enum class Recognition(val label: String) {
@@ -31,15 +30,22 @@ data class DubbingOptions(
     val splitModel: String = "",
     val toneModel: String = "",
     val prompts: Map<PromptTask,PromptProfile> = emptyMap(),
-    val review: ReviewMode = ReviewMode.AUTO, val reviewModel: String = ""
+    val review: ReviewMode = ReviewMode.AUTO, val reviewModel: String = "",
+    val routes: TaskRoutes = TaskRoutes(), val accounts: Map<PromptTask,ServiceProfile> = emptyMap()
 ) {
     val analyzing get() = split != AnalysisMode.OFF || tone == AnalysisMode.GO
     val goProfile get() = if (service == TextService.GO) ServiceProfile(model,textKey)
         else profiles[TextService.GO] ?: ServiceProfile("","")
-    val reviewId get() = reviewModel.ifBlank { goProfile.model }
+    fun account(task: PromptTask) = accounts[task] ?: goProfile
+    fun sharesTranslation(task: PromptTask) = service == TextService.GO &&
+        routes.id(task) == routes.translation && account(task).key == textKey
+    fun routeTag(task: PromptTask): String = routes.id(task).takeUnless {
+        it.isBlank() || it.startsWith("legacy-")
+    }?.let { "@$it" }.orEmpty()
+    val reviewId get() = reviewModel.ifBlank { account(PromptTask.REVIEW).model }
     val reviewEnabled get() = review == ReviewMode.GO || review == ReviewMode.AUTO && service == TextService.GO
-    val sentenceId get() = splitModel.ifBlank { goProfile.model }
-    val toneId get() = toneModel.ifBlank { goProfile.model }
+    val sentenceId get() = splitModel.ifBlank { account(PromptTask.SPLIT).model }
+    val toneId get() = toneModel.ifBlank { account(PromptTask.TONE).model }
     override fun toString() = "DubbingOptions($recognition, $service, <redacted>)"
     fun textUrl(): String = when (service) {
         TextService.GO -> "$GO_ROOT/openai/v1/chat/completions"
@@ -48,13 +54,13 @@ data class DubbingOptions(
             val uri = java.net.URI(it)
             require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.query == null)
         }
-        TextService.OFF -> error("请在 AI 配音中选择翻译服务")
+        TextService.OFF -> error("请在「字幕与翻译选项」中选择翻译服务")
     }
 }
 
-// Each service owns a separate key. Changing a custom destination clears its old token.
 fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit) {
-    val page = PlayerPage(this,"字幕与配音")
+    val page = PlayerPage(this,"字幕与翻译选项")
+    val services = DubbingPreferences(this).directory()
     val content = page.content
     fun dp(n: Int) = page.dp(n)
     var group = content
@@ -77,37 +83,52 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         minimumHeight = dp(52)
         group.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
-    fun field(title: String, initial: String, secret: Boolean = false) = EditText(this).apply {
+    fun field(title: String, initial: String) = EditText(this).apply {
         hint = title
         setSingleLine()
-        if (secret) {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            isSaveEnabled = false
-        }
         setText(initial)
         group.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
-    val presets = page.action("选择常用方案  ▾").apply {
+    fun message(value: String) = Toast.makeText(this,value,Toast.LENGTH_LONG).show()
+    val presets = page.action("使用常用方案  ▾").apply {
         setBackgroundResource(R.drawable.button)
         content.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
     val promptDraft = old.prompts.toMutableMap()
-    content.addView(page.action("提示词　·　纠错、翻译、角色、断句与语气　›").apply {
-        setOnClickListener { promptPages(promptDraft) }
-    },MATCH_PARENT,WRAP_CONTENT)
-    section("外语字幕怎么读？","有中文字幕时直接朗读。只有外语字幕时，用这里的服务翻译成中文。")
-    val translation = group
-    section("没有字幕怎么办？","选一个语音识别方式。已有字幕的视频会自动跳过这一步。")
-    val asr = select(Recognition.values().map { it.label }, old.recognition.ordinal)
-    val cloudInfo = label("阿里云北京工作空间 ID 和密钥")
-    val workspace = field("Workspace ID", old.workspace)
-    val audioKey = field("阿里云 API Key", old.audioKey, true)
+    if (services.prompts.isNotEmpty()) {
+        content.addView(page.action("编辑任务提示词　›").apply {
+            setOnClickListener { promptPages(promptDraft,services.prompts) }
+        },MATCH_PARENT,WRAP_CONTENT)
+    }
+    val picker = GoPicker(page)
+    fun List<ServiceConfig>.names() = map { it.name }
+    fun List<ServiceConfig>.index(id: String) = indexOfFirst { it.id == id } + 1
+    section("翻译","这里只选择已保存的文本服务。账号和密钥请在首页「服务配置」中管理。")
+    val texts = services.texts
+    if (texts.isEmpty()) group.visibility = View.GONE
+    val text = select(listOf("不翻译") + texts.names(),texts.index(old.routes.translation))
+    val translationModel = field("模型 ID · 留空使用配置默认值",old.routes.translationModel)
+    val translationPicker = picker.button(group,translationModel)
+    val polish = CheckBox(this).apply {
+        this.text = "也为中文字幕补标点"
+        isChecked = old.polish
+        minHeight = dp(48)
+        group.addView(this)
+    }
+    section("语音识别","没有字幕时识别视频中的人声。已有字幕时跳过。")
+    val store = SpeakerModelStore(this)
+    fun installedModes() = services.recognitionModes(store.installedDir(AsrModels.sense) != null,
+        store.installedDir(AsrModels.whisper) != null)
+    var modes = installedModes()
+    val asr = select(modes.map { it.label },modes.indexOf(old.recognition).coerceAtLeast(0))
+    fun currentRecognition() = modes.getOrNull(asr.selectedItemPosition) ?: Recognition.OFF
+    val cloudInfo = label("北京地域 · 百炼配置")
+    val audioProfile = select(listOf("选择语音识别配置") + services.asr.names(),
+        services.asr.index(old.routes.recognition))
     val required = label("")
     val manage = page.action("管理全部识别模型").apply { group.addView(this) }
     var showAll = false
     val downloads = SpeakerModelDownloads.get(this)
-    val store = SpeakerModelStore(this)
     val updates = AsrModels.all.map { model ->
         val button = page.action("").apply {
             setBackgroundResource(R.drawable.button)
@@ -125,7 +146,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             }
         }
         fun refresh() {
-            val mode = Recognition.values()[asr.selectedItemPosition]
+            val mode = currentRecognition()
             val relevant = when (model) {
                 AsrModels.vad -> mode != Recognition.OFF
                 AsrModels.sense -> mode == Recognition.SENSE
@@ -143,9 +164,18 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         ::refresh
     }
     val refresh: () -> Unit = {
-        val mode = Recognition.values()[asr.selectedItemPosition]
+        val available = installedModes()
+        if (available != modes) {
+            val current = currentRecognition()
+            modes = available
+            asr.adapter = ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,modes.map { it.label })
+            asr.setSelection(modes.indexOf(current).coerceAtLeast(0))
+        }
+        asr.visibility = if (modes.size > 1) View.VISIBLE else View.GONE
+        presets.visibility = if (services.presets(modes).size > 1) View.VISIBLE else View.GONE
+        val mode = currentRecognition()
         val cloud = mode == Recognition.CLOUD
-        listOf(cloudInfo,workspace,audioKey).forEach { it.visibility = if (cloud) View.VISIBLE else View.GONE }
+        listOf(cloudInfo,audioProfile).forEach { it.visibility = if (cloud) View.VISIBLE else View.GONE }
         val models = when(mode) {
             Recognition.OFF -> emptyList()
             Recognition.CLOUD -> listOf(AsrModels.vad)
@@ -154,6 +184,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         }
         val missing = models.filter { store.installedDir(it) == null }
         required.text = when {
+            modes.size == 1 -> "下载识别模型后，即可在这里选择。"
             models.isEmpty() -> "无字幕时只播放原视频。"
             missing.isNotEmpty() -> "还需下载 " + missing.joinToString("、") { it.title }
             cloud -> "人声检测已就绪。识别时会上传人声音频。"
@@ -168,190 +199,162 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = refresh()
     }
     refresh()
-    group = translation
-    val text = select(TextService.values().map { it.label }, old.service.ordinal)
-    val profiles = old.profiles + (old.service to ServiceProfile(old.model,old.textKey))
-    val fields = listOf(TextService.GO,TextService.LOCAL,TextService.CUSTOM).associateWith { service ->
-        val title = label(when (service) {
-            TextService.GO -> "填写 OpenCode Go 账号可用的模型 ID 和密钥。"
-            TextService.LOCAL -> "需在手机上自行启动兼容服务，地址为 127.0.0.1:8080。"
-            else -> "填写兼容 OpenAI 的模型名、密钥和完整请求地址。"
-        })
-        val model = field("模型 ID", profiles[service]?.model.orEmpty())
-        val key = field("API Key", profiles[service]?.key.orEmpty(),true)
-        Triple(title,model,key)
-    }
-    val picker = GoPicker(page)
-    val go = fields.getValue(TextService.GO)
-    val translationPicker = picker.button(group,go.second)
-    val testGo = page.action("测试 Go 默认模型 · 调用 1 次").apply {
-        group.addView(this)
-        setOnClickListener {
-            val id = go.second.text.toString().trim()
-            val token = go.third.text.toString().trim()
-            if (id.isEmpty() || token.isEmpty()) {
-                Toast.makeText(this@dubbingSettings,"请先填写 Go 默认模型和密钥",Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            isEnabled = false
-            this.text = "正在测试…"
-            Thread {
-                val test = DubbingOptions(service=TextService.GO,model=id,textKey=token)
-                val result = runCatching { DubbingApi(test) { false }.checkGo(id) }
-                runOnUiThread {
-                    if (!page.dialog.isShowing || isDestroyed) return@runOnUiThread
-                    isEnabled = true
-                    this.text = "测试 Go 默认模型 · 调用 1 次"
-                    val failure = result.exceptionOrNull()
-                    val message = when (failure) {
-                        null -> "连接成功 · $id"
-                        is IllegalStateException -> failure.message ?: "模型不可用"
-                        else -> "连接失败，请检查网络或模型 ID"
-                    }
-                    Toast.makeText(this@dubbingSettings,message,Toast.LENGTH_LONG).show()
-                }
-            }.start()
+
+    val go = services.go
+    fun goSelector(task: PromptTask) = select(listOf("") + go.names(),go.index(old.routes.go[task].orEmpty()))
+    fun Spinner.updateGoChoices(follow: Boolean, optional: Boolean = false) {
+        val first = when {
+            follow -> "跟随翻译的 Go 配置"
+            optional -> "不使用"
+            else -> "选择文本配置"
         }
+        if (adapter.getItem(0) == first) return
+        val index = selectedItemPosition
+        adapter = ArrayAdapter(this@dubbingSettings,android.R.layout.simple_spinner_dropdown_item,listOf(first) + go.names())
+        setSelection(index.coerceAtLeast(0))
     }
-    val url = field("自定义 HTTPS 完整对话地址", old.endpoint)
-    url.addTextChangedListener(object: android.text.TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-            fields.getValue(TextService.CUSTOM).third.text.clear()
-        }
-        override fun afterTextChanged(s: android.text.Editable?) {}
-    })
-    section("语音识别纠错","发现单句内明显重复时，用上下文和可用的第二份识别结果让 Go 复核。只发送文字，按异常段额外调用。已有字幕不受影响。")
-    val review = select(ReviewMode.values().map { it.label },old.review.ordinal)
-    val reviewField = field("纠错模型 ID · 留空用 Go 默认模型",old.reviewModel)
+    fun goSection(title: String, note: String) {
+        section(title,note)
+        if (go.isEmpty()) group.visibility = View.GONE
+    }
+    goSection("识别纠错","遇到明显重复的转写时，让文本模型复核。")
+    val review = select(ReviewMode.entries.map { it.label },old.review.ordinal)
+    val reviewGo = goSelector(PromptTask.REVIEW)
+    val reviewField = field("纠错模型 ID · 可选",old.reviewModel)
     val reviewPicker = picker.button(group,reviewField)
-    section("怎么断句？","翻译与断句使用同一 Go 模型时，新字幕会合并请求。已有译文只需断句。规则模式不调用云端。")
-    val split = select(AnalysisMode.values().map { it.label },old.split.ordinal)
-    val sentenceField = field("断句模型 ID · 留空用 Go 默认模型",old.splitModel)
+
+    section("断句",if (go.isEmpty()) "按标点和停顿整理字幕，无需联网。"
+        else "与翻译使用同一份 Go 配置和模型时，一次请求完成两项任务。")
+    val splits = services.splitModes
+    val split = select(splits.map { it.label },splits.indexOf(old.split).coerceAtLeast(0))
+    fun currentSplit() = splits.getOrNull(split.selectedItemPosition) ?: AnalysisMode.OFF
+    val splitGo = goSelector(PromptTask.SPLIT)
+    val sentenceField = field("断句模型 ID · 可选",old.splitModel)
     val sentencePicker = picker.button(group,sentenceField)
-    section("语气与节奏","分析疑问、强调和停顿。播放时按句调整语速，音色仍由你选择。")
+
+    goSection("语气与节奏","分析语气、停顿和语速，播放时按句调整。")
     val tone = select(listOf("关闭","OpenCode Go"),if (old.tone == AnalysisMode.GO) 1 else 0)
-    val toneField = field("语气模型 ID · 留空用 Go 默认模型",old.toneModel)
+    val toneGo = goSelector(PromptTask.TONE)
+    val toneField = field("语气模型 ID · 可选",old.toneModel)
     val tonePicker = picker.button(group,toneField)
-    group = translation
-    fun showService(service: TextService) {
-        val useSplit = split.selectedItemPosition == AnalysisMode.GO.ordinal
-        val useTone = tone.selectedItemPosition == 1
-        val useReview = review.selectedItemPosition == ReviewMode.GO.ordinal ||
-            review.selectedItemPosition == ReviewMode.AUTO.ordinal && service == TextService.GO
-        val needsGo = service == TextService.GO || useSplit || useTone || useReview
-        for (view in listOf(reviewField,reviewPicker)) view.visibility = if (useReview) View.VISIBLE else View.GONE
-        for ((type, controls) in fields) {
-            val visible = if (type == TextService.GO) needsGo else service == type
-            val visibility = if (visible) View.VISIBLE else View.GONE
-            controls.first.visibility = visibility
-            controls.second.visibility = visibility
-            controls.third.visibility = if (type == TextService.LOCAL) View.GONE else visibility
-        }
-        go.first.text = "OpenCode Go · 共用一个密钥。默认模型用于 Go 翻译，也可供断句和语气分析使用。"
-        go.second.hint = "Go 默认模型 ID"
-        translationPicker.visibility = if (needsGo) View.VISIBLE else View.GONE
-        testGo.visibility = translationPicker.visibility
-        for (view in listOf(sentenceField,sentencePicker)) view.visibility = if (useSplit) View.VISIBLE else View.GONE
-        for (view in listOf(toneField,tonePicker)) view.visibility = if (useTone) View.VISIBLE else View.GONE
-        url.visibility = if (service == TextService.CUSTOM) View.VISIBLE else View.GONE
+
+    goSection("说话人分析","仅在「多人配音」启用 AI 时使用。人物数量和角色模型可在说话人设置中调整。")
+    val castGo = goSelector(PromptTask.CAST)
+
+    fun visible(on: Boolean, vararg views: View) {
+        for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
     }
-    showService(old.service)
-    val modeListener = object : AdapterView.OnItemSelectedListener {
+    fun update() {
+        val config = texts.getOrNull(text.selectedItemPosition-1)
+        val useGo = config?.kind == ServiceKind.GO
+        listOf(reviewGo,splitGo,toneGo).forEach { it.updateGoChoices(useGo) }
+        castGo.updateGoChoices(useGo,optional = true)
+        visible(config != null,translationModel,polish)
+        visible(useGo,translationPicker)
+        translationModel.hint = "默认模型 · " + config?.model.orEmpty()
+        val mode = ReviewMode.entries[review.selectedItemPosition]
+        val correction = mode == ReviewMode.GO || mode == ReviewMode.AUTO && useGo
+        visible(correction,reviewField,reviewPicker)
+        visible(mode == ReviewMode.GO,reviewGo)
+        visible(currentSplit() == AnalysisMode.GO,splitGo,sentenceField,sentencePicker)
+        visible(tone.selectedItemPosition == 1,toneGo,toneField,tonePicker)
+    }
+    var lastText = text.selectedItemPosition
+    val listener = object: AdapterView.OnItemSelectedListener {
         override fun onNothingSelected(parent: AdapterView<*>?) {}
         override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-            showService(TextService.values()[text.selectedItemPosition])
+            if (lastText != text.selectedItemPosition) {
+                translationModel.text.clear()
+                lastText = text.selectedItemPosition
+            }
+            update()
         }
     }
-    review.onItemSelectedListener = modeListener
-    split.onItemSelectedListener = modeListener
-    tone.onItemSelectedListener = modeListener
-    presets.setOnClickListener {
-        val choices = listOf(
-            Recognition.OFF to TextService.OFF,
-            Recognition.SENSE to TextService.LOCAL,
-            Recognition.SENSE to TextService.GO,
-            Recognition.CLOUD to TextService.GO
-        )
-        AlertDialog.Builder(this).setTitle("选择常用方案").setItems(arrayOf(
-            "只读中文字幕，免配置", "纯本地 · SenseVoice + 本机翻译服务",
-            "混合 · 本地识别 + OpenCode Go", "云端 · 阿里云识别 + OpenCode Go"
-        )) { _, i ->
-            val (a,t) = choices[i]
-            review.setSelection(ReviewMode.AUTO.ordinal)
-            split.setSelection(if (i == 0) 0 else AnalysisMode.RULE.ordinal)
-            tone.setSelection(0)
-            asr.setSelection(a.ordinal)
-            text.setSelection(t.ordinal)
-            showService(t)
-            refresh()
+    listOf(text,review,split,tone).forEach { it.onItemSelectedListener = listener }
+    update()
+    fun chooseAccount(title: String, items: List<ServiceConfig>, apply: (ServiceConfig?) -> Unit) {
+        if (items.size <= 1) return apply(items.singleOrNull())
+        AlertDialog.Builder(this).setTitle(title).setItems(items.names().toTypedArray()) { _,i ->
+            apply(items[i])
         }.show()
     }
-    val polish = CheckBox(this).apply {
-        this.text = "也为中文字幕补标点（Go 同时生成英文读音）"
-        isChecked = old.polish
-        minHeight = dp(48)
-        group.addView(this)
+    presets.setOnClickListener {
+        val choices = services.presets(modes)
+        AlertDialog.Builder(this).setTitle("选择常用方案").setItems(choices.map { it.title }.toTypedArray()) { _,i ->
+            val preset = choices[i]
+            val translators = texts.filter { it.kind.text == preset.service }
+            val recognizers = if (preset.recognition == Recognition.CLOUD) services.asr else emptyList()
+            chooseAccount("选择翻译配置",translators) { translator ->
+                chooseAccount("选择识别配置",recognizers) { recognizer ->
+                    review.setSelection(ReviewMode.AUTO.ordinal)
+                    split.setSelection(if (preset == TaskPreset.SUBTITLES) 0 else splits.indexOf(AnalysisMode.RULE))
+                    tone.setSelection(0)
+                    asr.setSelection(modes.indexOf(preset.recognition).coerceAtLeast(0))
+                    audioProfile.setSelection(services.asr.index(recognizer?.id.orEmpty()))
+                    text.setSelection(texts.index(translator?.id.orEmpty()))
+                    update()
+                    refresh()
+                }
+            }
+        }.show()
     }
-    text.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-        override fun onNothingSelected(parent: AdapterView<*>?) {}
-        override fun onItemSelected(parent: AdapterView<*>?, view: View?, index: Int, id: Long) {
-            showService(TextService.values()[index])
-            polish.visibility = if (index == TextService.OFF.ordinal) View.GONE else View.VISIBLE
-        }
-    }
-    polish.visibility = if (old.service == TextService.OFF) View.GONE else View.VISIBLE
-    section("什么时候开始配音？","边分析边播放能更早开播。等待全片可减少中途停顿。")
+
+    section("开始配音","边分析边播放能更早开播。等待全片可减少中途停顿。")
     val wait = select(listOf("边分析边播放","等待全片分析完成"),if (old.waitAll) 1 else 0)
     group = content
-    label("启用云端后，打开视频会按需发送音频或字幕，可能计费。保存后重新打开视频生效。")
+    label(if (texts.any { it.kind != ServiceKind.LOCAL } || services.asr.isNotEmpty())
+        "启用云端后会按需发送音频或字幕，可能计费。修改后重新打开当前视频生效。"
+        else "修改后重新打开当前视频生效。")
     val dialog = page.dialog
-    content.addView(page.action("恢复默认设置").apply {
+    content.addView(page.action("恢复任务默认值").apply {
         setTextColor(android.graphics.Color.parseColor("#B3C0D4"))
         setOnClickListener {
-            AlertDialog.Builder(this@dubbingSettings).setMessage("清除 AI 配音配置和全部 API 密钥？已下载的模型和脚本会保留。")
-                .setNegativeButton("取消",null).setPositiveButton("清除") { _, _ -> save(DubbingOptions()); dialog.dismiss() }.show()
+            AlertDialog.Builder(this@dubbingSettings).setMessage("重置字幕任务选项？服务配置、密钥、提示词和下载内容都会保留。")
+                .setNegativeButton("取消",null).setPositiveButton("重置") { _, _ ->
+                    save(DubbingOptions(prompts = old.prompts))
+                    dialog.dismiss()
+                }.show()
         }
     })
-    page.end.apply {
-        visibility = View.VISIBLE
-        this.text = "保存"
-    }
+    page.end.visibility = View.VISIBLE
+    page.end.text = "保存"
     page.end.setOnClickListener {
-        val service = TextService.values()[text.selectedItemPosition]
-        val endpoint = url.text.toString().trim()
-        val saved = fields.mapValues { (_, controls) ->
-            ServiceProfile(controls.second.text.toString().trim(),controls.third.text.toString().trim())
+        val translation = texts.getOrNull(text.selectedItemPosition-1)
+        val recognition = currentRecognition()
+        val asrConfig = services.asr.getOrNull(audioProfile.selectedItemPosition-1)
+        val reviewMode = if (go.isEmpty()) ReviewMode.OFF else ReviewMode.entries[review.selectedItemPosition]
+        val splitMode = currentSplit()
+        val toneMode = if (go.isNotEmpty() && tone.selectedItemPosition == 1) AnalysisMode.GO else AnalysisMode.OFF
+        val accounts = mutableMapOf<PromptTask,String>()
+        fun bind(task: PromptTask, picker: Spinner) {
+            go.getOrNull(picker.selectedItemPosition-1)?.let { accounts[task] = it.id }
         }
-        val active = saved[service] ?: ServiceProfile("","")
-        val choice = DubbingOptions(Recognition.values()[asr.selectedItemPosition], service,
-            active.model, endpoint, workspace.text.toString().trim(),
-            service != TextService.OFF && polish.isChecked, wait.selectedItemPosition == 1,
-            audioKey.text.toString().trim(), active.key, saved,
-            AnalysisMode.values()[split.selectedItemPosition],
-            if (tone.selectedItemPosition == 1) AnalysisMode.GO else AnalysisMode.OFF,
-            sentenceField.text.toString().trim(), toneField.text.toString().trim(),promptDraft.toMap(),
-            ReviewMode.values()[review.selectedItemPosition],reviewField.text.toString().trim())
-        fun missing(field: EditText, message: String) {
-            field.requestFocus()
-            field.error = message
+        if (reviewMode == ReviewMode.GO) bind(PromptTask.REVIEW,reviewGo)
+        if (splitMode == AnalysisMode.GO) bind(PromptTask.SPLIT,splitGo)
+        if (toneMode == AnalysisMode.GO) bind(PromptTask.TONE,toneGo)
+        bind(PromptTask.CAST,castGo)
+        if (recognition == Recognition.CLOUD && asrConfig == null)
+            return@setOnClickListener message("请选择阿里云识别配置")
+        translation?.problem()?.let { return@setOnClickListener message("请到服务配置检查「" + translation.name + "」 · " + it) }
+        val routes = TaskRoutes(translation?.id.orEmpty(),
+            if (recognition == Recognition.CLOUD) asrConfig?.id.orEmpty() else "",
+            if (translation == null) "" else translationModel.text.toString().trim(),accounts)
+        val choice = services.resolve(DubbingOptions(recognition = recognition,
+            polish = translation != null && polish.isChecked, waitAll = wait.selectedItemPosition == 1,
+            split = splitMode,tone = toneMode,splitModel = sentenceField.text.toString().trim(),
+            toneModel = toneField.text.toString().trim(), prompts = promptDraft.toMap(),
+            review = reviewMode,reviewModel = reviewField.text.toString().trim(),routes = routes))
+        val models = buildMap {
+            if (reviewMode == ReviewMode.GO || choice.reviewEnabled) put(PromptTask.REVIEW,choice.reviewId)
+            if (splitMode == AnalysisMode.GO) put(PromptTask.SPLIT,choice.sentenceId)
+            if (toneMode == AnalysisMode.GO) put(PromptTask.TONE,choice.toneId)
         }
-        when {
-            choice.reviewEnabled && choice.goProfile.key.isBlank() -> missing(go.third,"识别纠错需要 OpenCode Go 密钥")
-            choice.reviewEnabled && choice.reviewId.isBlank() -> missing(reviewField,"请选择纠错模型或 Go 默认模型")
-            (choice.split == AnalysisMode.GO || choice.tone == AnalysisMode.GO) && choice.goProfile.key.isBlank() ->
-                missing(go.third,"断句或语气分析需要 OpenCode Go 密钥")
-            choice.split == AnalysisMode.GO && choice.sentenceId.isBlank() -> missing(sentenceField,"请选择断句模型或 Go 默认模型")
-            choice.tone == AnalysisMode.GO && choice.toneId.isBlank() -> missing(toneField,"请选择语气模型或 Go 默认模型")
-            service != TextService.OFF && active.model.isBlank() -> missing(fields.getValue(service).second,"请填写模型 ID")
-            service in listOf(TextService.GO,TextService.CUSTOM) && active.key.isBlank() ->
-                missing(fields.getValue(service).third,"请填写 API Key")
-            service == TextService.CUSTOM && runCatching { choice.textUrl() }.isFailure -> missing(url,"请输入完整 HTTPS 地址")
-            choice.recognition == Recognition.CLOUD && !choice.workspace.matches(Regex("[a-zA-Z0-9-]{1,63}")) ->
-                missing(workspace,"请填写北京工作空间 ID")
-            choice.recognition == Recognition.CLOUD && choice.audioKey.isBlank() -> missing(audioKey,"请填写阿里云 API Key")
-            else -> { save(choice); dialog.dismiss() }
+        for ((task,id) in models) {
+            if (choice.account(task).key.isBlank() || id.isBlank())
+                return@setOnClickListener message("请为「" + task.title + "」选择可用的 Go 配置和模型")
         }
+        save(choice)
+        dialog.dismiss()
     }
     downloads.addListener(refresh)
     dialog.setOnDismissListener { downloads.removeListener(refresh) }

@@ -74,7 +74,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         val current = item ?: return
         val cfg = config
         val opts = options
-        if (!active || cfg.mode == CastMode.LOCAL || opts.goProfile.key.isBlank()) return
+        if (!active || cfg.mode == CastMode.LOCAL || opts.account(PromptTask.CAST).key.isBlank()) return
         val token = generation
         val serial = ++bioVersion
         main.postDelayed({
@@ -105,8 +105,8 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         val cfg = config
         val opts = options
         val token = generation
-        val model = cfg.model.ifBlank { opts.goProfile.model }
-        if (model.isBlank() || opts.goProfile.key.isBlank()) {
+        val model = cfg.model.ifBlank { opts.account(PromptTask.CAST).model }
+        if (model.isBlank() || opts.account(PromptTask.CAST).key.isBlank()) {
             state = "请先配置 OpenCode Go 密钥和模型"
             failed = true
             changed()
@@ -134,13 +134,14 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                     按输入顺序逐条返回 {"roles":[{"i":0,"role":1,"confidence":95,"name":"主持人"}]}。
                     role 从 1 到 max，必须给出编号。confidence 为 0 到 100 的整数。name 填最可能的姓名或身份。
                 """.trimIndent()
-                val file = File(dir,digestKey("v2|$scope|$model|$task|" + castRequest(cfg,lines,emptyMap(),emptyList()))+".json")
+                val file = File(dir,digestKey("v2|$scope|$model${opts.routeTag(PromptTask.CAST)}|$task|" + castRequest(cfg,lines,emptyMap(),emptyList()))+".json")
                 val joint = jointCastFile(dir,scope,cfg,opts,lines)
-                val cached = listOf(joint,file).firstNotNullOfOrNull { path ->
+                val lookup = if (opts.sharesTranslation(PromptTask.CAST) && model == opts.model) listOf(joint,file) else listOf(file)
+                val cached = lookup.firstNotNullOfOrNull { path ->
                     runCatching { readHints(JSONObject(path.readText()),lines,cfg.max) }.getOrNull()
                 }
                 val classified = cached ?: run {
-                    val json = DubbingApi(opts,GoSession.forClip(app,current)) { token != generation }.analyze(model,task,input)
+                    val json = DubbingApi(opts,GoSession.forClip(app,current)) { token != generation }.analyze(model,task,input,PromptTask.CAST)
                     val parsed = readHints(json,lines,cfg.max)
                     runCatching { dir.mkdirs(); file.writeText(json.toString()) }
                     parsed

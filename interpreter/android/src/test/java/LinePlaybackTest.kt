@@ -8,6 +8,8 @@ import org.junit.Test
 
 class LinePlaybackTest {
     private class FakePlayer(private val callback: LinePlaybackCallback) : LineAudioPlayer {
+        var level = 1f
+        override fun setGain(value: Float) { level = value }
         var durationMs = 0
         var positionMs = 0
         var playing = false
@@ -64,6 +66,29 @@ class LinePlaybackTest {
             onStartSpeaking = { idx -> starts += idx },
         )
         val current: FakePlayer get() = players.last()
+    }
+
+    @Test fun notificationGainSurvivesSentenceBoundaryAndPause() {
+        val q = SpeechQueue(longArrayOf(0,500,500,1000),0,0)
+        val f = Fixture()
+        f.playback.sync(0,"first",true,true,0,1.0,q)
+        f.current.prepared()
+        assertEquals(1f,f.current.level)
+        f.playback.setGain(0.4f)
+        assertEquals(0.4f,f.current.level)
+        f.current.complete()
+        q.advance()
+        f.playback.sync(1,"second",true,true,500,1.0,q)
+        f.current.prepared()
+        assertEquals(0.4f,f.current.level)
+        f.playback.pause()
+        f.playback.setGain(0.65f)
+        f.playback.sync(1,"second",true,true,600,1.0,q)
+        assertEquals(0.65f,f.current.level)
+        f.playback.setGain(2f)
+        assertEquals(1f,f.current.level)
+        assertEquals(1,f.current.speeds.size)
+        assertEquals(1,f.current.resumeCalls)
     }
 
     @Test fun playerCreationFailureAfterFirstSentenceAdvancesOnce() {

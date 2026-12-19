@@ -43,6 +43,10 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         onStartSpeaking = { idx -> status("正在朗读第 ${idx + 1} 条中文配音") },
     )
     private val app = context.applicationContext
+    private var services = app.servicesOrEmpty()
+    private var cloudDefault: RoleVoice? = null
+    private var cloudJob: CloudSpeech? = null
+    private val blocked = mutableMapOf<String,String>()
     private var speech: ChineseSpeech? = null
     private var local: SherpaTts? = null
     private var localPack: VoicePack? = null
@@ -73,10 +77,12 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         Thread(r, "interpreter-tts").apply { isDaemon = true }
     }
 
-    init {
+    fun restoreVoice() {
         val saved = app.savedVoice()
         val packId = localPackId(saved.engine)
-        if (packId != null) {
+        if (services.cloud(saved.engine) != null) {
+            useCloud(saved)
+        } else if (packId != null) {
             val pack = VoicePackCatalog.byId(packId)
             if (pack != null && VoicePackStore(app).installedDir(pack) != null) {
                 connectLocal(saved, packId)
@@ -109,8 +115,36 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         }
     }
 
+    fun refreshServices(directory: ServiceDirectory) {
+        val old = services
+        services = directory
+        if (old.voices == directory.voices) return
+        blocked.clear()
+        if (cloudDefault != null || speakerVoices.values.any { CloudProvider.from(it.packId) != null }) reset()
+        if (cloudDefault != null) useCloud(app.savedVoice())
+    }
+
+    fun useCloud(request: VoiceChoice) {
+        if (closed) return
+        val c = services.cloud(request.engine) ?: return
+        val choice = c.choice(request.name?.toIntOrNull())
+        reset()
+        localToken++
+        speech?.close()
+        speech = null
+        local?.let { old -> localWork.execute { old.close() } }
+        local = null
+        localPack = null
+        cloudDefault = RoleVoice(requireNotNull(choice.engine),requireNotNull(choice.name).toInt())
+        app.saveVoice(choice)
+        engineReady = true
+        onChoice(choice)
+        status("已选择云端配音 · " + c.name)
+    }
+
     fun use(choice: VoiceChoice, session: ChineseSpeech) {
         reset()
+        cloudDefault = null
         localToken++
         engineReady = false
         localPack = null
@@ -143,8 +177,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             // 同一个音色包内换人：不重载模型，只清掉尚未播放的旧音色文件，让后续句子按新 sid 合成。
             if (target != localSid) {
                 localSid = target
-                pending?.file?.delete()
-                pending = null
+                cancelPending()
                 val keep = playback.line
                 ready.keys.filter { it != keep }.forEach {
                     ready.remove(it)?.delete()
@@ -163,6 +196,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     private fun connectLocal(requested: VoiceChoice, packId: String) {
         reset()
+        cloudDefault = null
         engineReady = false
         localPack = null
         speech?.close()
@@ -194,12 +228,6 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                         store.invalidate(pack)
                         status("本地音色包文件不完整，请重新下载")
                     } else status("本地音色包加载失败：${reason ?: "未知错误"}，已切回系统语音")
-                    connect(VoiceChoice())
-                    return@post
-                }
-                if (pack == null) {
-                    tts.close()
-                    status("本地音色包不存在，已切回系统语音")
                     connect(VoiceChoice())
                     return@post
                 }
@@ -245,7 +273,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     }
 
     // 只接受仍是当前 pending 的任务结果；过期任务的文件直接删除，不覆盖新任务或清空它的状态。
-    private fun finishJob(job: Job, ok: Boolean) {
+    private fun finishJob(job: Job, ok: Boolean, detail: String? = null) {
         if (closed) {
             job.file.delete()
             return
@@ -255,6 +283,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             return
         }
         pending = null
+        cloudJob = null
         val current = if (track != null) resolvedVoice(job.index) else job.voice
         if (ok && job.file.length() > 0 && current == job.voice) {
             if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
@@ -265,8 +294,15 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         } else {
             job.file.delete()
             failedVoice[job.index] = job.voice
-            status("第 ${job.index + 1} 条合成失败，请检查中文语音")
+            status(detail ?: "第 ${job.index + 1} 条合成失败，请检查中文语音")
         }
+    }
+
+    private fun cancelPending() {
+        cloudJob?.cancel()
+        cloudJob = null
+        pending?.file?.delete()
+        pending = null
     }
 
     // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
@@ -274,8 +310,8 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         playback.clear()
         localWork.execute { releaseSpare() }
         if (engineReady) speech?.engine?.stop()
-        pending?.file?.delete()
-        pending = null
+        cancelPending()
+        blocked.clear()
         ready.values.forEach { it.delete() }
         ready.clear()
         ends.clear()
@@ -315,15 +351,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             }
             val job = pending
             if (job != null && job.index == i && (job.voice != want || changed)) {
-                pending = null
-                job.file.delete()
+                cancelPending()
             }
             val fSid = failedVoice[i]
             if (fSid != null && fSid != want) failedVoice.remove(i)
         }
     }
 
-    private fun defaultVoice() = RoleVoice(localPack?.id.orEmpty(), if (local == null) 0 else localSid)
+    private fun defaultVoice() = cloudDefault ?: RoleVoice(localPack?.id.orEmpty(), if (local == null) 0 else localSid)
 
     private fun resolvedVoice(index: Int): RoleVoice {
         if (planTrack === track) {
@@ -333,7 +368,41 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         return defaultVoice()
     }
 
+    private fun synthesizeCloud(job: Job, line: String, target: RoleVoice) {
+        val config = services.cloud(target.packId)
+        val provider = config?.kind?.tts
+        val selected = provider?.voice(target.sid)
+        if (config == null || selected == null || !speakable(line)) {
+            finishJob(job,false,"云端音色不可用，请检查服务配置")
+            return
+        }
+        val call = CloudSpeech()
+        cloudJob = call
+        val identity = "cloud-1|${config.engine}|${provider.model}|${selected.wireId}|${config.singapore}|${config.workspace}|$line"
+        val suspended = blocked[target.packId]
+        localWork.execute {
+            val result = runCatching {
+                audioCache.render(identity,job.file) {
+                    if (suspended != null) throw CloudSpeechError(suspended,true)
+                    call.render(config,target.sid,line,job.file)
+                }
+            }
+            main.post {
+                val error = result.exceptionOrNull() as? CloudSpeechError
+                if (pending === job && error?.suspendService == true) {
+                    blocked[target.packId] = error.message.orEmpty()
+                }
+                finishJob(job,result.getOrDefault(false),
+                    config.name + " · " + (error?.message ?: "语音生成失败，请重试"))
+            }
+        }
+    }
+
     private fun synthesize(job: Job, line: String, target: RoleVoice) {
+        if (CloudProvider.from(target.packId) != null) {
+            synthesizeCloud(job,line,target)
+            return
+        }
         val pack = VoicePackCatalog.byId(target.packId)
         if (pack == null) {
             val system = speech
@@ -365,7 +434,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         }
     }
 
-    private fun prepareAhead(t: Track, cursor: Int) {
+    private fun prepareAhead(t: Track, cursor: Int, playing: Boolean) {
         if (pending != null) return
         var candidate = cursor
         var steps = 0
@@ -375,6 +444,8 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         }
         if (candidate !in t.lines.indices) return
         val i = candidate
+        val selected = resolvedVoice(i)
+        if (!playing && CloudProvider.from(selected.packId) != null) return
         val end = t.sentenceEnd(i,if (planTrack === t) lineSpeakers else null)
         ends[i] = end
         val file = try {
@@ -384,10 +455,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             status("无法写入配音缓存，请检查可用空间")
             return
         }
-        val job = Job(i,file,resolvedVoice(i),++jobSeq)
+        val job = Job(i,file,selected,++jobSeq)
         pending = job
         if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
-        synthesize(job,(i..end).joinToString("") { t.spoken(it) },job.voice)
+        val cloud = CloudProvider.from(selected.packId) != null
+        val line = (i..end).joinToString("") {
+            if (cloud) percentReading(medicalReading(t.lines[it])) else t.spoken(it)
+        }
+        synthesize(job,line,job.voice)
     }
 
     // Keep the current utterance and cursor when cloud analysis refines local captions.
@@ -401,7 +476,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             ready.remove(i)?.delete()
             readyVoice.remove(i)
             failedVoice.remove(i)
-            if (pending?.index == i) { pending?.file?.delete(); pending = null }
+            if (pending?.index == i) cancelPending()
         }
         track = updated
     }
@@ -427,7 +502,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             ready.remove(it)?.delete()
             readyVoice.remove(it)
         }
-        prepareAhead(t, q.next)
+        prepareAhead(t, q.next, running || ended)
         if (q.next in t.lines.indices) {
             val end = ends[q.next] ?: q.next
             val hint = t.readings.getOrNull(end) ?: Reading()
@@ -453,14 +528,17 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         return if (q.next in ready) q.lag(now, 0, 0) else 0L
     }
 
+    fun setGain(value: Float) = playback.setGain(value)
+
     fun pause() {
         playback.pause()
     }
 
-    fun close() {
-        closed=true
+    fun disableVoice() {
         localToken++
         reset()
+        cloudDefault = null
+        engineReady = false
         speech?.close()
         speech = null
         localPack = null
@@ -468,13 +546,18 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             local = null
             localWork.execute { old.close() }
         }
+    }
+
+    fun close() {
+        closed = true
+        disableVoice()
         localWork.shutdown()
     }
 }
 
 // 把 MediaPlayer 包成 LineAudioPlayer；回调仍回到纯状态机 LinePlayback。
 private class MediaLinePlayer(private val callback: LinePlaybackCallback) : LineAudioPlayer {
-    private val mp = MediaPlayer()
+    private val mp = MediaPlayer().apply { setAudioAttributes(narrationAttributes) }
 
     init {
         mp.setOnPreparedListener { callback.onPrepared(this) }
@@ -484,6 +567,8 @@ private class MediaLinePlayer(private val callback: LinePlaybackCallback) : Line
             true
         }
     }
+
+    override fun setGain(value: Float) = mp.setVolume(value,value)
 
     override fun setDataSource(path: String) {
         mp.setDataSource(path)

@@ -34,6 +34,7 @@ class MultiSpeakerDialog(
     private val store = SpeakerModelStore(app)
     private val downloads = SpeakerModelDownloads.get(app)
     private val pvStore = VoicePackStore(app)
+    private var previewCall: CloudSpeech? = null
     private val previewText = "你好，这是中文配音试听。今天的故事，从这里开始。"
     private var latest: MultiSpeakerState? = null
     private var closed = false
@@ -275,7 +276,7 @@ class MultiSpeakerDialog(
         modelsAction.visibility = if (local && !state.modelsInstalled) View.VISIBLE else View.GONE
         speakersTitle.text = "配音角色  ${state.speakers.size}"
         packHint.text = when {
-            !state.canUse -> "请先到首页下载音色包。两个单人音色包也能组合配音。"
+            !state.canUse -> "先在「服务配置」添加云端语音服务，或下载本地音色包。"
             local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
             state.lineCount == 0 -> "打开视频后自动分析说话人。"
             else -> "说话人分错时，点字幕旁的「错了」即可纠正。"
@@ -339,7 +340,7 @@ class MultiSpeakerDialog(
             box.addView(label("身份  " + engine.identity(row.id),14f,"#CDDAEC",10,0).apply {
                 setLineSpacing(dp(3).toFloat(),1f)
             })
-            val pick = actionButton((row.voice?.label() ?: "默认音色") + "   ›").apply {
+            val pick = actionButton((row.voice?.let(engine::voiceLabel) ?: "默认音色") + "   ›").apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 background = rounded("#111B29")
                 setPadding(dp(12),dp(10),dp(12),dp(10))
@@ -351,7 +352,7 @@ class MultiSpeakerDialog(
                 box.addView(label(row.warning.ifEmpty { "原音色不可用，暂用自动分配" },12f,"#FFCA96",6))
             val buttons = LinearLayout(activity)
             val raw = actionButton("试听原声").apply { background = rounded("#293648") }
-            val tts = actionButton("试听配音",tint).apply { background = rounded("#293648") }
+            val tts = actionButton(if (CloudProvider.from(row.voice?.packId) != null) "云端试听" else "试听配音",tint).apply { background = rounded("#293648") }
             raw.isEnabled = row.hasSample
             raw.alpha = if (row.hasSample) 1f else 0.4f
             tts.isEnabled = row.voice != null
@@ -368,7 +369,8 @@ class MultiSpeakerDialog(
 
     private fun pickVoice(row: SpeakerRow) {
         val packs = engine.availablePacks()
-        val titles = listOf("恢复自动分配") + packs.map {
+        val clouds = engine.availableClouds()
+        val titles = listOf("恢复自动分配") + clouds.map { "云端 · " + it.name } + packs.map {
             it.displayTitle + if (it.speakers == 1) " · 单人" else " · ${it.speakers} 个音色"
         }
         fun choose(pack: VoicePack, sid: Int) {
@@ -388,7 +390,7 @@ class MultiSpeakerDialog(
                 }.setNegativeButton("取消",null).show()
         }
         val selected = if (row.manual == null) 0 else
-            packs.indexOfFirst { it.id == row.manual.packId }.let { if (it < 0) -1 else it+1 }
+            (clouds.map { it.engine } + packs.map { it.id }).indexOf(row.manual.packId).let { if (it < 0) -1 else it+1 }
         AlertDialog.Builder(activity).setTitle("说话人 ${row.id+1} · 选择模型")
             .setSingleChoiceItems(titles.toTypedArray(),selected) { dialog,which ->
                 dialog.dismiss()
@@ -398,7 +400,21 @@ class MultiSpeakerDialog(
                     engine.assignVoice(row.id,null)
                     return@setSingleChoiceItems
                 }
-                val pack = packs[which-1]
+                val cloud = clouds.getOrNull(which-1)
+                if (cloud != null) {
+                    val voices = requireNotNull(cloud.kind.tts).voices
+                    val selectedSid = row.voice?.takeIf { it.packId == cloud.engine }?.sid
+                    AlertDialog.Builder(activity).setTitle(cloud.name + " · 云端配音")
+                        .setSingleChoiceItems(voices.map { it.label }.toTypedArray(),voices.indexOfFirst { it.sid == selectedSid }) { d,i ->
+                            if (!closed) {
+                                stopPreview()
+                                engine.assignVoice(row.id,cloud.role(voices[i]))
+                            }
+                            d.dismiss()
+                        }.setNegativeButton("取消",null).show()
+                    return@setSingleChoiceItems
+                }
+                val pack = packs[which-1-clouds.size]
                 val groups = pack.voiceGroups()
                 when {
                     pack.speakers == 1 -> choose(pack,pack.defaultSid())
@@ -444,11 +460,34 @@ class MultiSpeakerDialog(
 
     private fun auditionTts(row: SpeakerRow) {
         val selected = row.voice ?: return
-        val pack = VoicePackCatalog.byId(selected.packId) ?: return
+        val cloud = engine.availableClouds().find { it.engine == selected.packId }
         stopPreview()
         val token = previewToken
         val sid = selected.sid
         val line = engine.lineTextForSpeaker(row.id)?.let { if (it.length > 60) it.take(60) else it } ?: previewText
+        if (cloud != null) {
+            val call = CloudSpeech()
+            previewCall = call
+            auditionHint.text = "正在请求 " + cloud.name + "…"
+            worker.execute {
+                val out = runCatching { File.createTempFile("role-preview-", ".wav", app.cacheDir) }.getOrNull()
+                val result = runCatching {
+                    if (out == null) throw CloudSpeechError("无法创建试听文件")
+                    call.render(cloud,sid,percentReading(medicalReading(line)),out)
+                    out
+                }
+                main.post {
+                    if (closed || token != previewToken) { out?.delete(); return@post }
+                    result.onSuccess { file -> playFile(file,"正在试听 · " + engine.voiceLabel(selected)) }
+                        .onFailure {
+                            out?.delete()
+                            auditionHint.text = (it as? CloudSpeechError)?.message ?: "配音试听失败"
+                        }
+                }
+            }
+            return
+        }
+        val pack = VoicePackCatalog.byId(selected.packId) ?: return
         auditionHint.text = "正在加载音色并合成试听…"
         worker.execute {
             if (closed) return@execute
@@ -516,6 +555,8 @@ class MultiSpeakerDialog(
 
     private fun stopPreview() {
         previewToken++
+        previewCall?.cancel()
+        previewCall = null
         previewPlayer?.let { p ->
             runCatching { if (p.isPlaying) p.stop() }
             runCatching { p.release() }

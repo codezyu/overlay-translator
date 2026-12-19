@@ -18,14 +18,19 @@ import java.util.concurrent.Executors
 class VoicePicker(
     private val activity: Activity,
     selection: VoiceChoice,
+    enabled: Boolean,
+    originalOnly: () -> Unit,
     private val apply: (VoiceChoice, ChineseSpeech) -> Unit,
     private val applyLocal: (VoicePack, Int) -> Unit,
+    private val applyCloud: (VoiceChoice) -> Unit,
     private val onClose: () -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val app = activity.applicationContext
     private val store = VoicePackStore(app)
     private val engines = activity.speechEngines()
+    private val services = app.servicesOrEmpty()
+    private var previewCall: CloudSpeech? = null
     private val previewText = "你好，这是中文配音试听。今天的故事，从这里开始。"
     private val content = activity.layoutInflater.inflate(R.layout.voices, null)
     private val engineButton = content.findViewById<Button>(R.id.choose_engine)
@@ -33,10 +38,11 @@ class VoicePicker(
     private val hint = content.findViewById<TextView>(R.id.voice_hint)
     private val preview = content.findViewById<Button>(R.id.preview_voice)
     private val dialog = AlertDialog.Builder(activity)
-        .setTitle("音色与试听")
+        .setTitle(if (enabled) "音色与试听" else "当前只听原声")
         .setView(content)
+        .apply { if (enabled) setNeutralButton("只听原声") { _,_ -> originalOnly() } }
         .setNegativeButton("取消", null)
-        .setPositiveButton("保存", null)
+        .setPositiveButton(if (enabled) "保存" else "使用该音色", null)
         .create()
     private var submenu: AlertDialog? = null
     private var candidate: ChineseSpeech? = null
@@ -72,10 +78,11 @@ class VoicePicker(
         dialog.show()
         engineButton.setOnClickListener {
             val localPacks = VoicePackCatalog.packs.filter { store.installedDir(it) != null }
-            val ids: List<String?> = listOf(null) + engines.keys.sortedBy { engines[it] } + localPacks.map { localEngine(it.id) }
+            val ids: List<String?> = services.voices.map { it.engine } + listOf(null) + engines.keys.sortedBy { engines[it] } + localPacks.map { localEngine(it.id) }
             val labels = ids.map { id ->
                 when {
                     id == null -> "跟随系统"
+                    services.cloud(id) != null -> "云端 · " + services.cloud(id)!!.name
                     localPackId(id) != null -> {
                         val pack = VoicePackCatalog.byId(localPackId(id)!!)
                         "本地音色包 · " + (pack?.displayTitle ?: id)
@@ -89,6 +96,17 @@ class VoicePicker(
             }
         }
         voiceButton.setOnClickListener {
+            val config = services.cloud(choice.engine)
+            val provider = config?.kind?.tts
+            if (provider != null) {
+                val voices = provider.voices
+                choose(config.name,voices.map { it.label },voices.indexOfFirst { it.sid.toString() == choice.name }) { i ->
+                    stopPreview()
+                    choice = config.choice(voices[i].sid)
+                    showSelection()
+                }
+                return@setOnClickListener
+            }
             val pack = localPack
             if (pack != null) {
                 if (localTts == null) return@setOnClickListener
@@ -118,10 +136,15 @@ class VoicePicker(
             }
         }
         preview.setOnClickListener {
-            if (localPack != null) auditionLocal() else audition()
+            if (localPack != null || services.cloud(choice.engine) != null) auditionFile() else audition()
         }
         save.setOnClickListener {
             stopPreview()
+            if (services.cloud(choice.engine) != null) {
+                applyCloud(choice)
+                dialog.dismiss()
+                return@setOnClickListener
+            }
             val pack = localPack
             if (pack != null) {
                 if (localTts == null) return@setOnClickListener
@@ -148,6 +171,8 @@ class VoicePicker(
     }
 
     private fun connect(newChoice: VoiceChoice) {
+        stopPreview()
+        preview.text = "试听中文"
         val packId = localPackId(newChoice.engine)
         if (packId != null) {
             val pack = VoicePackCatalog.byId(packId)
@@ -167,6 +192,17 @@ class VoicePicker(
         }
         candidate?.close()
         candidate = null
+        val cloud = services.cloud(newChoice.engine)
+        if (cloud != null) {
+            choice = cloud.choice(newChoice.name?.toIntOrNull())
+            engineButton.text = "云端 · " + cloud.name
+            voiceButton.isEnabled = true
+            save.isEnabled = true
+            preview.isEnabled = true
+            preview.text = "试听 · 调用 1 次"
+            showSelection()
+            return
+        }
         choice = newChoice
         engineButton.text = engines[choice.engine] ?: "跟随系统"
         voiceButton.text = "正在读取音色…"
@@ -264,6 +300,13 @@ class VoicePicker(
     }
 
     private fun showSelection() {
+        val cloud = services.cloud(choice.engine)
+        if (cloud != null) {
+            val provider = requireNotNull(cloud.kind.tts)
+            voiceButton.text = provider.voice(choice.name?.toIntOrNull())?.label
+            hint.text = provider.model + "\n试听和配音会把朗读文字发送至" + provider.title + "，可能产生费用。"
+            return
+        }
         val pack = localPack
         if (pack != null) {
             if (localTts == null) return
@@ -306,17 +349,24 @@ class VoicePicker(
             hint.text = "试听失败，请检查语音包或网络"
     }
 
-    private fun auditionLocal() {
-        val pack = localPack ?: return
-        val tts = localTts ?: return
+    private fun auditionFile() {
+        val pack = localPack
+        val tts = localTts
+        val cloud = services.cloud(choice.engine)
+        if (cloud == null && tts == null) return
+        val sid = choice.name?.toIntOrNull() ?: localSid
         stopPreview()
+        val call = if (cloud != null) CloudSpeech() else null
+        previewCall = call
         val id = previewId
         hint.text = "正在合成试听…"
         worker.execute {
             val file = runCatching { File.createTempFile("preview-", ".wav", app.cacheDir) }.getOrNull()
             val result = runCatching {
                 val out = file ?: error("无法写入试听缓存")
-                if (!tts.synthesize(previewText, localSid, out)) error("合成结果为空")
+                if (call != null && cloud != null) {
+                    call.render(cloud,sid,"你还读书吗？我用 ChatGPT 整理了这份报告，效率提高了百分之十。",out)
+                } else if (tts?.synthesize(previewText,sid,out) != true) error("合成结果为空")
                 out
             }
             main.post {
@@ -352,6 +402,8 @@ class VoicePicker(
 
     fun stopPreview() {
         previewId++
+        previewCall?.cancel()
+        previewCall = null
         candidate?.engine?.stop()
         player?.let { p ->
             runCatching { if (p.isPlaying) p.stop() }

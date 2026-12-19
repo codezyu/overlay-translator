@@ -57,6 +57,15 @@ class MainActivity : Activity() {
     }
 
     private fun updateSummary() {
+        val directory = runCatching { settingsStore.directory() }.getOrElse { ServiceDirectory(emptyList()) }
+        findViewById<TextView>(R.id.service_summary).text = buildList {
+            if (directory.texts.isNotEmpty()) add("文本 ${directory.texts.size}")
+            if (directory.asr.isNotEmpty()) add("语音识别 ${directory.asr.size}")
+            if (directory.voices.isNotEmpty()) add("云端配音 ${directory.voices.size}")
+        }.joinToString("   ·   ").ifEmpty {
+            if (directory.entries.isEmpty()) "添加和管理服务账号" else "请补全服务配置"
+        }
+        val translation = directory.texts.find { it.id == options.routes.translation }?.name ?: options.service.label
         val recognition = when (options.recognition) {
             Recognition.OFF -> "只读字幕"
             Recognition.SENSE -> "SenseVoice 识别"
@@ -66,10 +75,13 @@ class MainActivity : Activity() {
         val base = when (options.service) {
             TextService.OFF -> if (options.recognition == Recognition.OFF)
                 "当前只读中文字幕。外语或无字幕视频请在这里设置。" else "$recognition · 不翻译"
-            else -> "$recognition · ${options.service.label} 翻译"
+            else -> "$recognition · $translation 翻译"
         }
         findViewById<TextView>(R.id.setup_summary).text = if (!options.analyzing) base else
-            "$recognition · ${options.service.label}\n断句：${options.split.label} · 语气：${options.tone.label}"
+            base + "\n" + listOfNotNull(
+                if (options.split != AnalysisMode.OFF) "断句 · ${options.split.label}" else null,
+                if (options.tone == AnalysisMode.GO) "语气 · ${options.tone.label}" else null
+            ).joinToString("　")
     }
 
     private fun mediaVisible(visible: Boolean) {
@@ -80,7 +92,17 @@ class MainActivity : Activity() {
         if (!visible) findViewById<View>(R.id.original_video).visibility = View.GONE
     }
     private var seekCount = 0
-    private var volume = 0.2
+    private var originalVolume = 0.2
+    private var playbackGain = 1f
+    private val volume get() = originalVolume * playbackGain
+    private val volumeControl by lazy {
+        PlaybackVolume(applicationContext) { value ->
+            playbackGain = value
+            voice.setGain(value)
+            if (backgroundAudio.active) backgroundAudio.setVolume(volume)
+            else if (value == NotificationGain.REDUCED && !isDestroyed) js("")
+        }
+    }
     private lateinit var voice: Narrator
     private var enabledVoice = true
     private var selectedVoice = VoiceChoice()
@@ -158,6 +180,7 @@ class MainActivity : Activity() {
                 PlaybackService.setPlaying(!playbackState.userPaused)
                 startForegroundService(serviceIntent)
                 serviceActive = true
+                volumeControl.listen(true)
                 lastStartFailed = 0L
             } catch (_: RuntimeException) {
                 // Android 12+ 后台不允许新起前台服务：放弃本次后台会话，避免反复拉起。
@@ -171,6 +194,7 @@ class MainActivity : Activity() {
         } else {
             stopService(serviceIntent)
             serviceActive = false
+            volumeControl.listen(false)
         }
     }
 
@@ -421,6 +445,19 @@ class MainActivity : Activity() {
         fun action(id: Int, click: () -> Unit) {
             findViewById<Button>(id).setOnClickListener { click() }
         }
+        action(R.id.service_settings) {
+            serviceSettings(settingsStore) {
+                options = settingsStore.read()
+                updateSummary()
+                reloadNeeded = clip != null && currentOptions != options
+                updateOpenButton()
+                val directory = settingsStore.directory()
+                voice.refreshServices(directory)
+                multiSpeaker.refreshServices(directory)
+                applySpeakerPlan()
+                if (reloadNeeded) Toast.makeText(this,"重新打开当前视频后应用新配置",Toast.LENGTH_SHORT).show()
+            }
+        }
         action(R.id.ai_settings) {
             dubbingSettings(options) {
                 if (runCatching { settingsStore.save(it) }.isFailure) {
@@ -502,14 +539,15 @@ class MainActivity : Activity() {
                 voice.pause()
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             } else {
-                playbackState.userPlayedInApp()
+                playbackState.userPlayedInApp(SystemClock.elapsedRealtime())
+                backgroundPlayback(true)
                 js(PLAY_VIDEO)
             }
         }
         val vol=findViewById<TextView>(R.id.volume_label)
         findViewById<SeekBar>(R.id.volume).apply {
             progress = playerPrefs.getInt("original-volume",20).coerceIn(0,100)
-            volume = progress / 100.0
+            originalVolume = progress / 100.0
             vol.text = "视频原声    $progress%"
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onStartTrackingTouch(s:SeekBar){}
@@ -517,10 +555,14 @@ class MainActivity : Activity() {
                     playerPrefs.edit().putInt("original-volume",s.progress).apply()
                 }
                 override fun onProgressChanged(s:SeekBar,i:Int,user:Boolean){
-                    volume=i/100.0;vol.text="视频原声    $i%";js("v.volume=$volume;v.muted=${i==0}")
+                    originalVolume = i / 100.0
+                    vol.text = "视频原声    $i%"
+                    if (backgroundAudio.active) backgroundAudio.setVolume(volume) else js("")
                 }
             })
         }
+        enabledVoice = playerPrefs.getBoolean("auto-narrate",true)
+        selectedVoice = savedVoice()
         val voiceState=findViewById<TextView>(R.id.voice_state)
         val voiceButton = findViewById<Button>(R.id.voice_options)
         multiSpeaker = MultiSpeakerEngine(this)
@@ -535,31 +577,22 @@ class MainActivity : Activity() {
                 val detail = pack?.voiceLabel(sid)
                     ?: if ((pack?.speakers ?: 1) > 1) "说话人 ${sid + 1}" else null
                 if (detail != null) "$title · $detail" else title
+            } else if (CloudProvider.from(choice.engine) != null) {
+                RoleVoice(choice.engine.orEmpty(),choice.name?.toIntOrNull() ?: 0).cloudLabel(servicesOrEmpty()) ?: "云端配音"
             } else choice.name ?: "默认中文"
             voiceButton.text = "音色与试听  ·  $label"
             multiSpeaker.setVoice(choice)
             applySpeakerPlan()
         }) { voiceState.text = it }
         multiSpeaker.setVoice(selectedVoice)
+        updateVoiceMode()
+        if (enabledVoice) voice.restoreVoice()
         action(R.id.voice_options) { chooseVoice() }
         multiButton.setOnClickListener {
             if (multiDialog == null) {
                 multiDialog = MultiSpeakerDialog(this, multiSpeaker) { multiDialog = null }.also { it.show() }
             }
         }
-        findViewById<Switch>(R.id.auto_voice).setOnCheckedChangeListener { _,checked ->
-            playerPrefs.edit().putBoolean("auto-narrate",checked).apply()
-            enabledVoice=checked
-            multiSpeaker.setAutoVoice(checked)
-            voiceState.visibility=if(checked) View.VISIBLE else View.GONE
-            if (!checked) {
-                voice.reset()
-                applySpeakerPlan()
-                if (catchUp.holding) resumeHeldVideo()
-                cancelHold()
-            }
-        }
-        findViewById<Switch>(R.id.auto_voice).isChecked = playerPrefs.getBoolean("auto-narrate",true)
         PlaybackBridge.toggle = onPlaybackToggle
         if(input.text.isNotBlank()) load()
         timer.post(tick)
@@ -573,8 +606,28 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateVoiceMode() {
+        multiSpeaker.setAutoVoice(enabledVoice)
+        findViewById<TextView>(R.id.voice_state).visibility = if (enabledVoice) View.VISIBLE else View.GONE
+        findViewById<Button>(R.id.voice_options).text =
+            if (enabledVoice) "音色与试听" else "音色与试听  ·  只听原声"
+    }
+
+    private fun setVoiceEnabled(enabled: Boolean) {
+        if (enabled == enabledVoice) return
+        enabledVoice = enabled
+        playerPrefs.edit().putBoolean("auto-narrate",enabled).apply()
+        updateVoiceMode()
+        if (!enabled) {
+            voice.disableVoice()
+            if (catchUp.holding) resumeHeldVideo()
+            cancelHold()
+        }
+    }
+
     private fun showVoicePacks() {
         VoicePackDialog(this) { pack, sid ->
+            setVoiceEnabled(true)
             voice.useLocal(pack, sid)
         }.show()
     }
@@ -584,10 +637,15 @@ class MainActivity : Activity() {
         commandVersion++
         voice.pause()
         js("if (!v.paused) { v.dataset.preview='1'; v.pause() }")
-        val picker = VoicePicker(this, selectedVoice, { choice, speech ->
+        val picker = VoicePicker(this, selectedVoice, enabledVoice, { setVoiceEnabled(false) }, { choice, speech ->
+            setVoiceEnabled(true)
             voice.use(choice, speech)
         }, { pack, sid ->
+            setVoiceEnabled(true)
             voice.useLocal(pack, sid)
+        }, { choice ->
+            setVoiceEnabled(true)
+            voice.useCloud(choice)
         }) {
             voicePicker = null
             if (session == generation && !isFinishing && !isDestroyed) {
@@ -704,7 +762,7 @@ class MainActivity : Activity() {
             try {
                 val source = store.subtitles(item,cookie,refresh) { id == generation }
                 if (id != generation) return@resolve
-                check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在 AI 配音中开启语音识别" }
+                check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在「字幕与翻译选项」中开启语音识别" }
                 val prepared = if (source?.chinese == true) {
                     val turns = chineseTurns(source.track)
                     val local = if (config.split == AnalysisMode.OFF) turns else sentencePlan(turns)
@@ -799,6 +857,7 @@ class MainActivity : Activity() {
         val id=generation
         val version=commandVersion
         val resumeSeconds = resumePoint.pending / 1000.0
+        val targetVolume = if (backgroundAudio.active) 0.0 else volume
         web.evaluateJavascript("""(()=>{
             if(!window.__interpVisible){window.__interpVisible=1;
                 try{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false})}catch(e){}
@@ -810,8 +869,8 @@ class MainActivity : Activity() {
                     document.addEventListener('webkitvisibilitychange',stop,true)}catch(e){}
             }
             const v=document.querySelector('video');if(!v)return JSON.stringify({missing:true});
-            v.dataset.targetVolume=String($volume);
-            if(Math.abs(v.volume-$volume)>0.001||v.muted!==($volume<=0)){v.volume=$volume;v.muted=($volume<=0)}
+            v.dataset.targetVolume=String($targetVolume);
+            if(Math.abs(v.volume-$targetVolume)>0.001||v.muted!==($targetVolume<=0)){v.volume=$targetVolume;v.muted=($targetVolume<=0)}
             if(!v.dataset.timeline){v.dataset.timeline='1';v.dataset.jumps='0';
             const syncVol=()=>{const t=+v.dataset.targetVolume;
                 if(!isNaN(t)&&(Math.abs(v.volume-t)>0.001||v.muted!==(t<=0))){v.volume=t;v.muted=(t<=0)}};
@@ -876,6 +935,9 @@ class MainActivity : Activity() {
         if (!audio.active) return
         val resume = !playbackState.userPaused && !audio.ended
         val seconds = audio.position / 1000.0
+        if (audio.narrationOnly) {
+            Toast.makeText(this,"后台原声音轨暂不可用，已继续中文配音",Toast.LENGTH_SHORT).show()
+        }
         audio.close()
         cancelHold()
         scriptWaiting = false
@@ -1011,7 +1073,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         saveTime()
         foreground=false
-        playbackState.leaveForeground()
+        playbackState.leaveForeground(SystemClock.elapsedRealtime())
         CookieManager.getInstance().flush()
         multiDialog?.onActivityPause()
         if (voicePicker != null) {
@@ -1020,13 +1082,27 @@ class MainActivity : Activity() {
             playbackState.abandonBackground()
             backgroundPlayback(false)
             voice.pause()
-        } else if (serviceActive && playbackState.backgroundWanted && !isFinishing && clip != null) {
-            commandVersion++
-            voice.pause()
-            js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
-            backgroundAudio.open(requireNotNull(clip),analysisCookie,videoMs,videoRate,volume)
+        } else if (playbackState.backgroundWanted && !isFinishing && clip != null) {
+            backgroundPlayback(true)
         } else if (!serviceActive) voice.pause()
         super.onPause()
+    }
+
+    // A heads-up window may briefly pause a still-visible Activity. Wait until
+    // the window is hidden to switch from WebView to the native audio track.
+    override fun onStop() {
+        val item = clip
+        if (item != null && !isFinishing && !foreground && serviceActive && !backgroundAudio.active &&
+            playbackState.backgroundWanted && !playbackState.userPaused) {
+            cancelHold()
+            val start = resumePoint.pending.takeIf { it > 0 } ?: videoMs
+            val length = maxOf(item.durationMs,script?.duration ?: 0L,track?.bounds?.lastOrNull() ?: 0L)
+            val narration = enabledVoice && (track != null || script != null && !allowOriginal)
+            backgroundAudio.open(item.copy(durationMs=length),analysisCookie,start,videoRate,volume,narration)
+            js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
+            if (!backgroundAudio.ready) voice.pause()
+        }
+        super.onStop()
     }
 
     override fun onDestroy(){

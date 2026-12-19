@@ -4,6 +4,7 @@ package app.interpreter.bili
 interface LineAudioPlayer {
     fun setDataSource(path: String)
     fun prepareAsync()
+    fun setGain(value: Float)
     fun duration(): Int
     fun currentPosition(): Int
     fun isPlaying(): Boolean
@@ -41,6 +42,12 @@ class LinePlayback(
         private set
 
     private var player: LineAudioPlayer? = null
+    private var gain = 1f
+    fun setGain(value: Float) {
+        gain = value.coerceIn(0f,1f)
+        if (state == State.SPEAKING) runCatching { player?.setGain(gain) }
+    }
+
     private var allowed = false
     private var lastDue = false
     private var lastNow = 0L
@@ -137,6 +144,7 @@ class LinePlayback(
         val lag = q.lag(lastNow, 0, duration)
         val fixed = q.speed(duration, lastRate, lag)
         try {
+            p.setGain(gain)
             p.startWithSpeed(fixed)
         } catch (_: Exception) {
             finishCurrent(failed = true)
@@ -151,6 +159,7 @@ class LinePlayback(
         if (state != State.PAUSED) return
         val p = player ?: return
         try {
+            p.setGain(gain)
             p.resume()
         } catch (_: Exception) {
             finishCurrent(failed = true)

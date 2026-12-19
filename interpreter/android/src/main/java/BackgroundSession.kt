@@ -25,6 +25,7 @@ class BackgroundSession {
     private var recoveryStartedAt = 0L
     private var lastRecoveryAt = 0L
     private var playingSince = 0L
+    private var waitingForPlayUntil = 0L
 
     fun reset() {
         foreground = true
@@ -32,6 +33,7 @@ class BackgroundSession {
         keepPausedService = false
         backgroundWanted = false
         lastPlaying = false
+        waitingForPlayUntil = 0L
         clearRecovery()
     }
 
@@ -43,20 +45,23 @@ class BackgroundSession {
     }
 
     // 离开前台：只有真正在播放且未被用户暂停时，才进入后台播放。
-    fun leaveForeground() {
+    fun leaveForeground(now: Long = 0L) {
         foreground = false
         clearRecovery()
-        backgroundWanted = lastPlaying && !userPaused
+        backgroundWanted = (lastPlaying || now < waitingForPlayUntil) && !userPaused
     }
 
     fun userPausedInApp() {
+        waitingForPlayUntil = 0L
         userPaused = true
         keepPausedService = false
         backgroundWanted = false
         clearRecovery()
     }
 
-    fun userPlayedInApp() {
+    fun userPlayedInApp(now: Long = 0L) {
+        // A swipe may reach onPause before the first WebView playback callback.
+        waitingForPlayUntil = now + 2500L
         userPaused = false
         keepPausedService = false
         if (!foreground) backgroundWanted = true
@@ -65,6 +70,7 @@ class BackgroundSession {
 
     // 通知栏“暂停”：在后台时保留前台服务，这样通知里的“继续”还能恢复播放。
     fun notificationPaused() {
+        waitingForPlayUntil = 0L
         userPaused = true
         keepPausedService = !foreground
         clearRecovery()
@@ -88,13 +94,14 @@ class BackgroundSession {
              playError: String, now: Long): BackgroundTick {
         val playing = !paused && !ended
         if (foreground) {
+            if (playing || ended || playError.isNotBlank()) waitingForPlayUntil = 0L
             lastPlaying = playing || (held && !ended && !userPaused)
             if (playing) {
                 userPaused = false
                 keepPausedService = false
             }
             clearRecovery()
-            return BackgroundTick(!paused || held || voiceFinishing, false, false)
+            return BackgroundTick(playing || held || voiceFinishing || now < waitingForPlayUntil, false, false)
         }
         if (userPaused) return BackgroundTick(keepPausedService, false, true)
         if (!backgroundWanted) return BackgroundTick(false, false, true)

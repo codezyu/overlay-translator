@@ -107,3 +107,36 @@ class RoleMemory {
         }.getOrElse { RoleMemory() }
     }
 }
+
+// Selecting a cloud default authorizes automatic casting only in that account.
+// Additional paid services participate only through an explicit role assignment.
+fun mixedCastVoices(
+    ids: List<Int>, packs: List<VoicePack>, preferred: RoleVoice?,
+    manual: Map<Int,RoleVoice>, config: CastConfig, directory: ServiceDirectory
+): Map<Int,RoleVoice> {
+    val pinned = manual.filter { (id,v) -> id in ids && directory.accepts(v) }
+    val cloud = preferred?.let { directory.cloud(it.packId) }
+    if (cloud == null) {
+        return castVoices(ids.filterNot { it in pinned },packs,preferred,manual,config) + pinned
+    }
+    val result = manual.filter { (id,v) -> id in ids && packs.any(v::validFor) }.toMutableMap()
+    result.putAll(pinned)
+    val choices = requireNotNull(cloud.kind.tts).voices.sortedByDescending { it.sid == preferred.sid }
+    for (id in ids.sorted()) {
+        if (id in result) continue
+        val gender = config.type(id)
+        val best = choices.filter { gender == null || it.gender == gender }
+            .minByOrNull { voice -> result.values.count { it == cloud.role(voice) } } ?: continue
+        result[id] = cloud.role(best)
+    }
+    return result
+}
+
+fun ServiceDirectory.accepts(v: RoleVoice) =
+    cloud(v.packId)?.kind?.tts?.voice(v.sid) != null
+
+fun RoleVoice.cloudLabel(directory: ServiceDirectory): String? {
+    val service = directory.cloud(packId) ?: return null
+    val voice = service.kind.tts?.voice(sid) ?: return null
+    return service.name + " · " + voice.name
+}

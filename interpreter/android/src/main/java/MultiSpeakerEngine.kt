@@ -99,7 +99,7 @@ class MultiSpeakerEngine(context: Context) {
     private fun ids(): List<Int> = (speakerIds?.filter { it >= 0 }.orEmpty() +
         if (config.types.isNotEmpty()) config.types.indices.toList() else emptyList()).distinct().sorted().filter { it !in merged }
     fun canAnalyse(model: String): Boolean {
-        val profile = DubbingPreferences(app).read().goProfile
+        val profile = DubbingPreferences(app).read().account(PromptTask.CAST)
         return profile.key.isNotBlank() && (model.isNotBlank() || profile.model.isNotBlank())
     }
     fun hasVideo() = clip != null
@@ -127,6 +127,16 @@ class MultiSpeakerEngine(context: Context) {
     private val voiceStore = VoicePackStore(app)
     private val downloads = VoicePackDownloads.get(app)
     private var installed = emptyList<VoicePack>()
+    private var services = app.servicesOrEmpty()
+    private fun hasVoices() = installed.isNotEmpty() || services.voices.isNotEmpty()
+    fun refreshServices(directory: ServiceDirectory) {
+        services = directory
+        setVoice(app.savedVoice())
+        statusText = statusForIdle()
+        notifyListeners()
+    }
+    fun availableClouds() = services.voices
+    fun voiceLabel(v: RoleVoice) = v.cloudLabel(services) ?: v.label()
     private val packsChanged: () -> Unit = {
         if (!closed && !downloads.isBusy()) {
             installed = VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
@@ -139,8 +149,8 @@ class MultiSpeakerEngine(context: Context) {
     private val pinned = mutableMapOf<Int,RoleVoice>()
     private fun pinKey(item: Clip, id: Int) = "cast-voice-${item.id}-${item.cid}-${config.types}-$id"
     private fun manualVoices() = if (config.types.isEmpty()) roles.manual() else pinned.toMap()
-    private fun effectiveVoices(ids: List<Int>) = castVoices(ids, installed,
-        packId?.let { RoleVoice(it,defaultSid) },manualVoices(),config)
+    private fun effectiveVoices(ids: List<Int>) = mixedCastVoices(ids, installed,
+        packId?.let { RoleVoice(it,defaultSid) },manualVoices(),config,services)
     private val samples = HashMap<Int, FloatArray>()
     private var statusText = "等待载入视频"
     private var progress: Int? = null
@@ -182,18 +192,18 @@ class MultiSpeakerEngine(context: Context) {
     }
 
     private fun planActive(): Boolean =
-        enabled && autoVoice && track != null && speakerIds != null && installed.isNotEmpty()
+        enabled && autoVoice && track != null && speakerIds != null && hasVoices()
 
     private fun analysisActive(): Boolean =
-        enabled && autoVoice && track != null && clip != null && installed.isNotEmpty()
+        enabled && autoVoice && track != null && clip != null && hasVoices()
 
     private fun isModelsInstalled(): Boolean = store.paths() != null
 
     private fun statusForIdle(): String = when {
         track == null -> "等待载入视频"
         !enabled -> "多人配音已关闭"
-        !autoVoice -> "中文配音已关闭"
-        installed.isEmpty() -> "请先下载至少一个本地音色包"
+        !autoVoice -> "当前只听原声"
+        !hasVoices() -> "请先配置云端语音服务或下载本地音色包"
         config.max == 1 -> "固定单人配音"
         !localEnabled() -> "AI 语义分析"
         !isModelsInstalled() -> "本地声纹需要下载识别模型"
@@ -201,7 +211,7 @@ class MultiSpeakerEngine(context: Context) {
     }
 
     private fun buildState(): MultiSpeakerState {
-        val canUse = installed.isNotEmpty()
+        val canUse = hasVoices()
         val ids = speakerIds
         val rolesHere = if (clip == null) emptyList() else this.ids()
         val effective = effectiveVoices(rolesHere)
@@ -212,8 +222,8 @@ class MultiSpeakerEngine(context: Context) {
             val label = listOfNotNull("说话人 ${id+1}",config.names[id] ?: ai.names[id],type).joinToString(" · ")
             val warning = when {
                 type == null || manual[id] == voice && voice != null -> ""
-                voice == null -> "缺少推荐$type，暂用默认音色"
-                effective.values.count { it == voice } > 1 -> "推荐${type}不足，正在复用"
+                voice == null -> "缺少$type，暂用默认音色"
+                effective.values.count { it == voice } > 1 -> "${type}不足，正在复用"
                 else -> ""
             }
             SpeakerRow(id,ids?.count { it == id } ?: 0,voice,manual[id],sample(id) != null,label,warning)
@@ -237,7 +247,8 @@ class MultiSpeakerEngine(context: Context) {
     // 新视频/分 P 的字幕准备好后开始一个分析会话，清空上一会话的声纹、区间、试听片段与手动选音。
     fun setTrack(clip: Clip, cookie: String?, track: Track, settings: DubbingOptions, keepText: Boolean = false) {
         options = settings
-        config = CastConfig.decode(prefs.getString(castKey(clip),prefs.getString("cast-default",null)))
+        val savedCast = CastConfig.decode(prefs.getString(castKey(clip),prefs.getString("cast-default",null)))
+        config = if (settings.account(PromptTask.CAST).key.isBlank()) savedCast.copy(mode = CastMode.LOCAL) else savedCast
         pinned.clear()
         for (id in config.types.indices) {
             val saved = prefs.getString(pinKey(clip,id),null) ?: continue
@@ -314,10 +325,11 @@ class MultiSpeakerEngine(context: Context) {
     // 全局音色只决定自动分配的首选项及未识别语句的回退。
     fun setVoice(choice: VoiceChoice) {
         val pack = localPackId(choice.engine)?.let { VoicePackCatalog.byId(it) }
-        val newId = pack?.id
-        val newSpeakers = pack?.speakers ?: 1
+        val cloud = services.cloud(choice.engine)
+        val newId = cloud?.engine ?: pack?.id
+        val newSpeakers = cloud?.kind?.tts?.voices?.size ?: pack?.speakers ?: 1
         packId = newId
-        packTitle = pack?.title
+        packTitle = cloud?.name ?: pack?.title
         packSpeakers = newSpeakers
         defaultSid = choice.name?.toIntOrNull() ?: 0
         publishControl()
@@ -415,7 +427,7 @@ class MultiSpeakerEngine(context: Context) {
     fun assignVoice(speakerId: Int, voice: RoleVoice?) {
         val current = clip ?: return
         if (speakerId !in ids()) return
-        if (voice != null && installed.none(voice::validFor)) return
+        if (voice != null && !services.accepts(voice) && installed.none(voice::validFor)) return
         if (config.types.isEmpty()) {
             roles.choose(speakerId,voice,mappedTurns)
             prefs.edit().putString(roleKey(current),roles.encode()).apply()
@@ -490,7 +502,7 @@ class MultiSpeakerEngine(context: Context) {
         ai.move(positionMs,analysisActive())
         val c = Control(
             sessionId, enabled && localEnabled(), autoVoice, clip, cookie, track,
-            installed.isNotEmpty(), jumpGen, positionMs, durationMs, atEnd, retryToken,
+            hasVoices(), jumpGen, positionMs, durationMs, atEnd, retryToken,
         )
         synchronized(lock) {
             control = c

@@ -41,16 +41,60 @@ object OptionsCodec {
     }
 }
 
+// V2 stores only task choices. API keys and account defaults are resolved at use time.
+object TaskOptionsCodec {
+    fun encode(o: DubbingOptions): String {
+        val routes = o.routes
+        val go = JSONObject()
+        for ((task,id) in routes.go) go.put(task.name,id)
+        return JSONObject().put("asr",o.recognition.name).put("recognitionId",routes.recognition)
+            .put("translationId",routes.translation).put("model",routes.translationModel).put("go",go)
+            .put("polish",o.polish).put("waitAll",o.waitAll)
+            .put("split",o.split.name).put("splitModel",o.splitModel)
+            .put("tone",o.tone.name).put("toneModel",o.toneModel)
+            .put("review",o.review.name).put("reviewModel",o.reviewModel)
+            .put("prompts",encodePrompts(o.prompts)).toString()
+    }
+
+    fun decode(value: String, directory: ServiceDirectory): DubbingOptions {
+        val j = JSONObject(value)
+        val go = j.optJSONObject("go") ?: JSONObject()
+        val routes = TaskRoutes(j.optString("translationId"),j.optString("recognitionId"),j.optString("model"),
+            goTasks.filter { go.optString(it.name).isNotBlank() }.associateWith { go.getString(it.name) })
+        return directory.resolve(DubbingOptions(
+            recognition = Recognition.valueOf(j.optString("asr","OFF")), polish = j.optBoolean("polish"),
+            waitAll = j.optBoolean("waitAll"), split = AnalysisMode.valueOf(j.optString("split","OFF")),
+            tone = AnalysisMode.valueOf(j.optString("tone","OFF")), splitModel = j.optString("splitModel"),
+            toneModel = j.optString("toneModel"), review = ReviewMode.valueOf(j.optString("review","AUTO")),
+            reviewModel = j.optString("reviewModel"), prompts = decodePrompts(j.optJSONObject("prompts")),
+            routes = routes
+        ))
+    }
+}
+
 class DubbingPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("dubbing-settings",Context.MODE_PRIVATE)
-    fun read(): DubbingOptions {
-        val stored = prefs.getString("options-v1",null) ?: return DubbingOptions()
-        return OptionsCodec.decode(stored)
+
+    fun directory(): ServiceDirectory = synchronized(prefs) {
+        prefs.getString("services-v2",null)?.let { return ServiceDirectory.decode(it) }
+        val old = prefs.getString("options-v1",null)?.let(OptionsCodec::decode) ?: DubbingOptions()
+        val (services,options) = ServiceDirectory.migrate(old)
+        // All three changes are one SharedPreferences transaction.
+        prefs.edit().putString("services-v2",services.encode())
+            .putString("tasks-v2",TaskOptionsCodec.encode(options)).remove("options-v1").apply()
+        services
     }
+
+    fun read(): DubbingOptions {
+        val services = directory()
+        return TaskOptionsCodec.decode(prefs.getString("tasks-v2","{}") ?: "{}",services)
+    }
+
     fun save(options: DubbingOptions) {
-        val editor = prefs.edit()
-        if (options == DubbingOptions()) editor.clear()
-        else editor.putString("options-v1",OptionsCodec.encode(options))
-        editor.apply()
+        prefs.edit().putString("tasks-v2",TaskOptionsCodec.encode(options)).apply()
+    }
+
+    fun saveDirectory(services: ServiceDirectory) {
+        prefs.edit().putString("services-v2",services.encode()).apply()
     }
 }
