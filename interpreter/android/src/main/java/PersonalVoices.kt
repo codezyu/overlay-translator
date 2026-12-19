@@ -94,7 +94,7 @@ object PersonalVoices {
     }
     private val pending = mutableSetOf<String>()
     fun create(owner:String,name:String,source:String,favorite:Boolean,load:()->FloatArray,
-               result:(Result<PersonalVoice>)->Unit) {
+               fromAuto:Boolean = false, result:(Result<PersonalVoice>)->Unit) {
         if (owner.isNotEmpty() && !pending.add(owner)) {
             result(Result.failure(Exception("正在提取，请稍后再试")))
             return
@@ -112,7 +112,7 @@ object PersonalVoices {
             }.onFailure { file(id,"wav").delete();file(id,"npy").delete() }
             main.post {
                 pending.remove(owner)
-                if (!favorite && (!automatic || !available)) {
+                if (fromAuto && (!automatic || !available)) {
                     file(id,"wav").delete()
                     file(id,"npy").delete()
                     result(Result.failure(Exception("自动提取已关闭")))

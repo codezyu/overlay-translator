@@ -160,12 +160,9 @@ class MultiSpeakerEngine(context: Context) {
             if (services.cloud(packId) != null) v.packId == packId && services.accepts(v)
             else installed.any(v::validFor)
         }
-        val result = mixedCastVoices(ids,installed,preferred,stable + manual,config,services,locks.types)
+        val result = mixedCastVoices(ids,availablePacks(),preferred,stable + manual,config,services,locks.types)
         for ((id,voice) in result) if (id !in manual) locks.assigned[id] = voice
-        if (!PersonalVoices.available || !PersonalVoices.automatic) return result
-        return result + ids.filterNot { it in manual }.mapNotNull { id ->
-            personal(id)?.let { id to RoleVoice(it.id,0) }
-        }.toMap()
+        return result
     }
 
     fun chooseType(id: Int, type: VoiceType): Boolean {
@@ -461,12 +458,16 @@ class MultiSpeakerEngine(context: Context) {
         notifyListeners()
     }
 
-    fun availablePacks(): List<VoicePack> = installed
+    fun availablePacks(): List<VoicePack> {
+        if (!PersonalVoices.available || clip == null) return installed
+        val owners = (0 until config.max).mapNotNull(::owner).toSet()
+        return PersonalVoices.records.filter { !it.favorite && it.owner in owners }.map { it.pack() } + installed
+    }
 
     fun assignVoice(speakerId: Int, voice: RoleVoice?) {
         val current = clip ?: return
         if (speakerId !in ids()) return
-        if (voice != null && !services.accepts(voice) && installed.none(voice::validFor)) return
+        if (voice != null && !services.accepts(voice) && availablePacks().none(voice::validFor)) return
         locks.assigned.remove(speakerId)
         if (config.types.isEmpty()) {
             roles.choose(speakerId,voice,mappedTurns)
@@ -801,12 +802,13 @@ class MultiSpeakerEngine(context: Context) {
     private fun reference(id:Int) = sampleIds[id]?.let { references[it] ?: samples[it] }
 
     fun extractionStatus(id:Int):String {
-        if (!PersonalVoices.available || !PersonalVoices.automatic) return ""
+        if (!PersonalVoices.available) return ""
         val key = owner(id) ?: return ""
         val saved = personal(id)
         return when {
             saved != null -> "已提取原声 · %.1f 秒".format(saved.seconds) +
-                if (id in manualVoices()) " · 保留手动选音" else ""
+                if (manualVoices()[id]?.packId == saved.id) " · 已选用" else " · 可在音色列表选用"
+            !PersonalVoices.automatic -> ""
             PersonalVoices.suppressed(key) -> "已删除原声，自动提取已停用"
             !localEnabled() -> "提取需要开启多人本地声纹分析"
             key in extractionErrors -> "提取失败 · " + extractionErrors[key]?.take(60)
@@ -816,7 +818,7 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
     private fun owner(id:Int) = clip?.let { pinKey(it,id) }
-    private fun personal(id:Int) = PersonalVoices.records.find { it.owner == owner(id) }
+    fun personal(id:Int) = PersonalVoices.records.find { it.owner == owner(id) }
 
     fun refreshPersonal() {
         installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
@@ -836,7 +838,7 @@ class MultiSpeakerEngine(context: Context) {
             if (key in attempted && key !in extractionErrors) continue
             attempted[key] = pcm
             extractionErrors.remove(key)
-            extractPersonal(id,false) { message ->
+            extractPersonal(id,true) { message ->
                 if (owner(id)==key && personal(id)==null) {
                     extractionErrors[key] = message
                     notifyListeners()
@@ -845,19 +847,15 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
 
-    fun extractPersonal(id:Int, favorite:Boolean, done:(String)->Unit) {
+    fun extractPersonal(id:Int, automatic:Boolean, done:(String)->Unit) {
         val key = owner(id) ?: return
         val pcm = reference(id) ?: return
-        fun applyVoice(v:PersonalVoice) {
-            if (favorite) PersonalVoices.save(v.copy(favorite=true))
-            if (closed) return
-            refreshPersonal()
-            if (favorite && owner(id)==key) assignVoice(id,RoleVoice(v.id,0))
-            done("已保存到个人音色库")
-        }
-        personal(id)?.let { applyVoice(it); return }
-        PersonalVoices.create(key,speakerLabel(id),clip?.title.orEmpty(),favorite,{ pcm }) { result ->
-            result.fold(::applyVoice) { if (!closed) done(it.message ?: "提取失败") }
+        if (personal(id) != null) return done("已提取，可在音色列表选用")
+        PersonalVoices.create(key,speakerLabel(id),clip?.title.orEmpty(),false,{ pcm },automatic) { result ->
+            if (!closed) {
+                done(result.exceptionOrNull()?.message ?: "原声已存入个人音色库，当前配音不变")
+                notifyListeners()
+            }
         }
     }
 }

@@ -379,10 +379,10 @@ class MultiSpeakerDialog(
             buttons.addView(tts, LinearLayout.LayoutParams(0,dp(44),1f).apply { leftMargin = dp(10) })
             box.addView(buttons,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(10) })
             speakersBox.addView(box,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(12) })
-            if (row.hasSample && PersonalVoices.available) box.addView(actionButton("收藏原声并用于该角色").apply {
+            if (row.hasSample && PersonalVoices.available && engine.personal(row.id)==null) box.addView(actionButton("提取原声到音色库").apply {
                 setOnClickListener {
                     isEnabled = false
-                    engine.extractPersonal(row.id,true) { message ->
+                    engine.extractPersonal(row.id,false) { message ->
                         isEnabled = true
                         android.widget.Toast.makeText(activity,message,android.widget.Toast.LENGTH_LONG).show()
                     }

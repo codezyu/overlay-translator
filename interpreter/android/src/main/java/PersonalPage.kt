@@ -104,7 +104,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                     setPadding(0,page.dp(16),0,page.dp(12))
                     setOnCheckedChangeListener { _,on -> lib.automatic = on; engine.refreshPersonal() }
                 })
-                root.addView(page.text("开启多人配音和本地声纹分析后生效。提取期间沿用原配音，手动指定优先。收藏后可跨视频选用。",14f))
+                root.addView(page.text("开启多人配音和本地声纹分析后生效。提取和收藏都不会换声。在多人配音中选择后使用，收藏后可跨视频选用。",14f))
                 row(root,"导入单人音频" to {
                     stop()
                     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
