@@ -16,8 +16,10 @@ class AudioException(message: String) : Exception(message)
 // 16 kHz 单声道浮点 PCM；下标 0 对应视频时间 baseMs。
 class PcmWindow(val baseMs: Long, val samples: FloatArray, val sampleRate: Int = 16_000)
 
-private class FloatList {
-    private var data = FloatArray(16_384)
+// Only this decoder owns the buffer. Read directly when resampling to avoid
+// allocating a second full-length array at the source sample rate.
+private class FloatList(capacity: Int) {
+    private var data = FloatArray(capacity)
     var size = 0
         private set
 
@@ -26,7 +28,7 @@ private class FloatList {
         data[size++] = value
     }
 
-    fun toArray(): FloatArray = data.copyOf(size)
+    operator fun get(index: Int) = data[index]
 }
 
 // 从 B 站 DASH 音轨取视频原声：解析音轨地址、下载到 cacheDir/multi-speaker/<cid>/、按媒体区间解码。
@@ -220,7 +222,9 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
             var sampleRate = 0
             var channels = 0
             var firstUs = Long.MIN_VALUE
-            val mono = FloatList()
+            val hz = runCatching { format.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(0)
+            val reserved = (endMs - startMs).coerceAtMost(60_000) + 500
+            val mono = FloatList((reserved * hz.coerceIn(0,48_000) / 1000).toInt().coerceAtLeast(16_384))
             while (!outputDone && !reachedEnd) {
                 if (cancelled()) throw TaskCancelled()
                 if (!inputDone) {
@@ -289,7 +293,7 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
             }
 
             if (firstUs == Long.MIN_VALUE || mono.size == 0) return PcmWindow(startMs, FloatArray(0))
-            val raw = mono.toArray()
+            val raw = mono
             val outLen = ((endMs - startMs) * 16L).toInt().coerceAtLeast(0)
             val out = FloatArray(outLen)
             val t0 = firstUs.toDouble() / 1000.0

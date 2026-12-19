@@ -11,6 +11,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                private val status: (String) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val cache = context.cacheDir
+    private val prefetch = SpeechPrefetch(android.os.SystemClock::elapsedRealtime) { cache.usableSpace }
     val output = VoicePlaybackState()
     private val ready = mutableMapOf<Int, PreparedSpeech>()
     private val ends = mutableMapOf<Int,Int>()
@@ -496,18 +497,9 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     private fun prepareAhead(t: Track, cursor: Int, playing: Boolean) {
         if (pending != null) return
-        var candidate = cursor
-        var steps = 0
-        while (candidate in ready || candidate in failedVoice) {
-            if (++steps >= 160) return
-            candidate = (ends[candidate] ?: candidate) + 1
-        }
-        if (candidate !in t.lines.indices) return
-        val i = candidate
+        val i = prefetch.next(t.bounds, cursor, ready.keys, failedVoice.keys, ends, now,
+            playing, videoUnderLoad) { CloudProvider.from(resolvedVoice(it).packId) != null } ?: return
         val selected = resolvedVoice(i)
-        if (CloudProvider.from(selected.packId) != null && (!playing || steps >= 4)) return
-        val horizon = if (videoUnderLoad) 18000L else 310000L
-        if (steps >= 4 && (t.bounds[2*i] - now > horizon || cache.usableSpace < 100_000_000L)) return
         val end = t.sentenceEnd(i,if (planTrack === t) lineSpeakers else null)
         ends[i] = end
         val file = try {

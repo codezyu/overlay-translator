@@ -1,6 +1,5 @@
 package app.interpreter.bili
 
-import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -52,19 +51,4 @@ fun trimQuietEdges(pcm:ShortArray,rate:Int):ShortArray {
     val start = (first-rate*75/1000).coerceAtLeast(0)
     val end = (last+1+rate*100/1000).coerceAtMost(pcm.size)
     return if (start==0 && end==pcm.size) pcm else pcm.copyOfRange(start,end)
-}
-
-object SpeechOutput {
-    fun prepare(file:File, measured:(Int)->Unit = {}):Boolean {
-        if (!file.isFile) return false
-        if (file.length() !in 44..24_000_000L) return true
-        val bytes = editMonoWave(file.readBytes()) { pcm,rate ->
-            trimQuietEdges(pcm,rate).also {
-                balancePcm(it,rate)
-                measured((it.size*1000L/rate).toInt())
-            }
-        }
-        file.writeBytes(bytes)
-        return true
-    }
 }

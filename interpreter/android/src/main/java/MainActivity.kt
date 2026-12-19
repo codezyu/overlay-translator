@@ -109,8 +109,6 @@ class MainActivity : Activity() {
     private var selectedVoice = VoiceChoice()
     private var voicePicker: VoicePicker? = null
     private var foreground = false
-    private var serviceActive = false
-    private var lastStartFailed = 0L
     private val playbackState = BackgroundSession()
     private val backgroundAudio by lazy { BackgroundAudio(applicationContext,worker) }
     private var videoMs = 0L
@@ -123,7 +121,6 @@ class MainActivity : Activity() {
     private lateinit var multiState: TextView
     private val multiListener: (MultiSpeakerState) -> Unit = { onMultiSpeakerState(it) }
     private var commandVersion = 0
-    private val serviceIntent by lazy { Intent(this,PlaybackService::class.java) }
     private val history by lazy { VideoHistory(this) }
     private var resumePoint = ResumePoint(0)
     private var mediaEnded = false
@@ -147,36 +144,21 @@ class MainActivity : Activity() {
                 voice.pause()
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             }
-            if (serviceActive) PlaybackService.setPlaying(!playbackState.userPaused)
+            playbackService.update(!playbackState.userPaused)
         }
     }
 
-    private fun backgroundPlayback(active: Boolean) {
-        if (active == serviceActive) return
-        if (active) {
-            val now = SystemClock.elapsedRealtime()
-            if (lastStartFailed != 0L && now - lastStartFailed < 1000) return
-            try {
-                PlaybackService.setPlaying(!playbackState.userPaused)
-                startForegroundService(serviceIntent)
-                serviceActive = true
-                volumeControl.listen(true)
-                lastStartFailed = 0L
-            } catch (_: RuntimeException) {
-                // Android 12+ 后台不允许新起前台服务：放弃本次后台会话，避免反复拉起。
-                serviceActive = false
-                lastStartFailed = now
-                if (!foreground) {
-                    playbackState.abandonBackground()
-                    voice.pause()
-                }
+    private val playbackService by lazy {
+        PlaybackServiceController(this, { volumeControl.listen(it) }) {
+            if (!foreground) {
+                playbackState.abandonBackground()
+                voice.pause()
             }
-        } else {
-            stopService(serviceIntent)
-            serviceActive = false
-            volumeControl.listen(false)
         }
     }
+    private val serviceActive get() = playbackService.active
+    private fun backgroundPlayback(active: Boolean) =
+        playbackService.setActive(active, !playbackState.userPaused)
 
     private fun cancelHold() {
         commandVersion++
@@ -206,8 +188,10 @@ class MainActivity : Activity() {
     }
 
     private fun onMultiSpeakerState(state: MultiSpeakerState) {
-        applySpeakerPlan()
-        subtitles.refreshMarks()
+        if (!state.progressOnly) {
+            applySpeakerPlan()
+            subtitles.refreshMarks()
+        }
         if (!::multiState.isInitialized) return
         multiState.text = multiStateText(state)
         multiButton.text = if (state.speakers.isNotEmpty()) "多人配音 · ${state.speakers.size} 位说话人" else "多人配音"
@@ -897,7 +881,7 @@ class MainActivity : Activity() {
                 )
                 if (decision.pauseVoice) voice.pause()
                 backgroundPlayback(decision.serviceWanted)
-                if (serviceActive) PlaybackService.setPlaying(!playbackState.userPaused)
+                playbackService.update(!playbackState.userPaused)
                 if (decision.playVideo) js(PLAY_VIDEO)
             }
             timer.postDelayed(this,100)

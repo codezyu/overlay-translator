@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1000" width="1440" height="1000">
+<defs><marker id="end" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#536783"/></marker></defs>
+<rect width="1440" height="1000" fill="#f5f7fb"/><g font-family="PingFang SC,Microsoft YaHei,sans-serif">
+<text x="54" y="64" fill="#152b47" font-size="36" text-anchor="start">多人配音   /   模块边界与数据流</text>
+<text x="1386" y="61" fill="#526783" font-size="20" text-anchor="end">设计稿     ·     基线 0.22.8</text>
+<text x="53" y="143" fill="#2158ab" font-size="23" text-anchor="start">识别</text>
+<text x="53" y="460" fill="#027662" font-size="23" text-anchor="start">配音</text>
+<text x="53" y="776" fill="#794598" font-size="23" text-anchor="start">音色库</text>
+<rect x="170" y="108" width="328" height="106" rx="16" fill="white" stroke="#2158ab" stroke-width="1.6"/>
+<text x="334.0" y="151" fill="#2158ab" font-size="24" text-anchor="middle">原声音轨</text>
+<text x="334.0" y="187" fill="#152b47" font-size="18" text-anchor="middle">窗口调度 · 解码 · 取消</text>
+<rect x="556" y="108" width="355" height="106" rx="16" fill="white" stroke="#2158ab" stroke-width="1.6"/>
+<text x="733.5" y="151" fill="#2158ab" font-size="24" text-anchor="middle">声纹分析</text>
+<text x="733.5" y="187" fill="#152b47" font-size="18" text-anchor="middle">分段 · 提取声纹 · 跨窗口登记</text>
+<rect x="993" y="108" width="390" height="106" rx="16" fill="white" stroke="#2158ab" stroke-width="1.6"/>
+<text x="1188.0" y="151" fill="#2158ab" font-size="24" text-anchor="middle">角色判断</text>
+<text x="1188.0" y="187" fill="#152b47" font-size="18" text-anchor="middle">字幕时间轴 · 本地声纹 · Go</text>
+<rect x="993" y="276" width="390" height="106" rx="16" fill="white" stroke="#2158ab" stroke-width="1.6"/>
+<text x="1188.0" y="319" fill="#2158ab" font-size="24" text-anchor="middle">角色修正</text>
+<text x="1188.0" y="355" fill="#152b47" font-size="18" text-anchor="middle">用户反馈 · 合并 · 身份画像</text>
+<rect x="993" y="442" width="390" height="106" rx="16" fill="white" stroke="#027662" stroke-width="1.6"/>
+<text x="1188.0" y="485" fill="#027662" font-size="24" text-anchor="middle">音色选择</text>
+<text x="1188.0" y="521" fill="#152b47" font-size="18" text-anchor="middle">角色指定 · 自动匹配 · 默认音色</text>
+<rect x="556" y="442" width="355" height="106" rx="16" fill="white" stroke="#027662" stroke-width="1.6"/>
+<text x="733.5" y="485" fill="#027662" font-size="24" text-anchor="middle">语音合成</text>
+<text x="733.5" y="521" fill="#152b47" font-size="18" text-anchor="middle">本地 / 个人 / 云端 · 回退</text>
+<rect x="170" y="442" width="328" height="106" rx="16" fill="white" stroke="#027662" stroke-width="1.6"/>
+<text x="334.0" y="485" fill="#027662" font-size="24" text-anchor="middle">播放与显示</text>
+<text x="334.0" y="521" fill="#152b47" font-size="18" text-anchor="middle">对白衔接 · 实际音色 · 字幕</text>
+<rect x="170" y="744" width="328" height="106" rx="16" fill="white" stroke="#794598" stroke-width="1.6"/>
+<text x="334.0" y="787" fill="#794598" font-size="24" text-anchor="middle">样本筛选</text>
+<text x="334.0" y="823" fill="#152b47" font-size="18" text-anchor="middle">原声片段 · 清理 · 候选比较</text>
+<rect x="556" y="744" width="355" height="106" rx="16" fill="white" stroke="#794598" stroke-width="1.6"/>
+<text x="733.5" y="787" fill="#794598" font-size="24" text-anchor="middle">样本评分</text>
+<text x="733.5" y="823" fill="#152b47" font-size="18" text-anchor="middle">时长 · 强弱对比 · 有效声音</text>
+<rect x="993" y="744" width="390" height="106" rx="16" fill="white" stroke="#794598" stroke-width="1.6"/>
+<text x="1188.0" y="787" fill="#794598" font-size="24" text-anchor="middle">个人音色库</text>
+<text x="1188.0" y="823" fill="#152b47" font-size="18" text-anchor="middle">普通 / 增强 · 收藏 · 删除</text>
+<path d="M498 161H554" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M911 161H991" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M1188 214V274" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M1188 382V440" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M993 495H913" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M556 495H500" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M498 797H554" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M911 797H991" stroke="#536783" stroke-width="2.3" stroke-dasharray="none" fill="none" marker-end="url(#end)"/>
+<path d="M734 214V311H527V646H334V742" stroke="#536783" stroke-width="2.3" stroke-dasharray="8 7" fill="none" marker-end="url(#end)"/>
+<path d="M1188 744V550" stroke="#536783" stroke-width="2.3" stroke-dasharray="8 7" fill="none" marker-end="url(#end)"/>
+<text x="550" y="615" fill="#794598" font-size="20" text-anchor="start">可选提取</text>
+<text x="1210" y="637" fill="#794598" font-size="20" text-anchor="start">用户选用</text>
+<text x="1210" y="668" fill="#794598" font-size="18" text-anchor="start">或已有绑定</text>
+<text x="170" y="920" fill="#445b74" font-size="21" text-anchor="start">实线为主流程或模块内数据流，虚线为可选支路。关闭提取后，已保存的音色仍可使用。</text>
+<text x="170" y="960" fill="#445b74" font-size="21" text-anchor="start">会话统一管理切换与跳转。后台结果通过校验后才能更新角色、音色库或播放队列。</text>
+</g></svg>

@@ -278,6 +278,7 @@ class MultiSpeakerDialog(
         if (closed) return
         latest = state
         renderStatus(state)
+        if (state.progressOnly) return
         settingSwitch = true
         if (enableSwitch.isChecked != state.enabled) enableSwitch.isChecked = state.enabled
         settingSwitch = false
