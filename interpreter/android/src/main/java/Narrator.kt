@@ -78,7 +78,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     private var local: SherpaTts? = null
     private var localPack: VoicePack? = null
     private var localSid = 0
-    private var localToken = 0
+    private val startup = VoiceStartup()
 
     private val synthesis = SpeechSynthesis(app)
     private val scheduler = SpeechScheduler(cache,synthesis.workers.systemAudio,{ main.post(it) },
@@ -88,8 +88,18 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     private var systemBackup:ChineseSpeech? = null
     private val installed get() = VoicePackCatalog.packs.filter { VoicePackStore(app).installedDir(it)!=null }
 
-    fun restoreVoice() {
-        val saved = app.savedVoice()
+    fun start(saved: VoiceChoice, hasLink: Boolean) {
+        if (startup.defer(saved,hasLink)) {
+            onChoice(saved)
+            status("载入视频时自动加载本地音色")
+        } else restoreVoice(saved)
+    }
+
+    fun videoRequested() = startup.videoRequested {
+        if (!closed) restoreVoice()
+    }
+
+    private fun restoreVoice(saved: VoiceChoice = app.savedVoice()) {
         val packId = localPackId(saved.engine)
         if (services.cloud(saved.engine) != null) {
             useCloud(saved)
@@ -109,7 +119,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     }
 
     private fun connect(requested: VoiceChoice) {
-        localToken++
+        startup.changeEngine()
         engineReady = false
         speech?.close()
         speech = ChineseSpeech(app, requested.engine) { session, ok ->
@@ -141,7 +151,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         val c = services.cloud(request.engine) ?: return
         val choice = c.choice(request.name?.toIntOrNull())
         reset()
-        localToken++
+        startup.changeEngine()
         speech?.close()
         speech = null
         local?.let { old -> localWork.execute { old.close() } }
@@ -157,7 +167,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     fun use(choice: VoiceChoice, session: ChineseSpeech) {
         reset()
         cloudDefault = null
-        localToken++
+        startup.changeEngine()
         engineReady = false
         localPack = null
         local?.let { old ->
@@ -213,9 +223,9 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
             val choice = VoiceChoice(localEngine(replacement.packId),replacement.sid.toString())
             connectLocal(choice,replacement.packId,onLoaded=ready)
         } else {
-            val token = localToken
+            val token = startup.version
             ChineseSpeech(app,null) { session,ok ->
-                if (closed || token != localToken || !ok || !session.select(null)) {
+                if (closed || token != startup.version || !ok || !session.select(null)) {
                     session.close()
                     if (!closed) status("未能切换到系统中文语音，原音色已保留")
                 } else {
@@ -238,7 +248,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
             local = null
             localWork.execute { old.close() }
         }
-        val token = ++localToken
+        val token = startup.changeEngine()
         val rawSid = requested.name?.toIntOrNull()
         status("正在加载本地音色…")
         localWork.execute {
@@ -249,7 +259,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
                 store.installedDir(p)?.let { dir -> runCatching { SherpaTts(p, dir) } }
             }
             main.post {
-                if (closed || token != localToken) {
+                if (closed || token != startup.version) {
                     loaded?.getOrNull()?.let { stale -> if (closed) stale.close() else localWork.execute { stale.close() } }
                     return@post
                 }
@@ -625,7 +635,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     }
 
     fun disableVoice() {
-        localToken++
+        startup.changeEngine()
         reset()
         cloudDefault = null
         engineReady = false

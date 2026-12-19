@@ -422,7 +422,7 @@ class MainActivity : Activity() {
         }) { voiceState.text = it }
         multiSpeaker.setVoice(selectedVoice)
         updateVoiceMode()
-        if (enabledVoice) voice.restoreVoice()
+        if (enabledVoice) voice.start(selectedVoice,input.text.isNotBlank())
         action(R.id.personal_library) {
             personalPage(multiSpeaker,{ localPackId(selectedVoice.engine) },{ replacement,ready ->
                 if (enabledVoice) voice.replaceDefault(replacement,ready)
@@ -542,6 +542,7 @@ class MainActivity : Activity() {
         currentOptions = config
         voicePicker?.dismiss()
         resetSession()
+        if (enabledVoice) voice.videoRequested()
         showLogin(false)
         clip=null;track=null;seekCount=0
         opening = true

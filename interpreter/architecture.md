@@ -1,4 +1,4 @@
-# 同传 0.23.0 的播放与线程架构
+# 同传 0.23.1 的播放与线程架构
 
 ![从触控、字幕或音频到中文配音的线程分工](architecture.svg)
 
@@ -10,6 +10,8 @@
 2. 已有中文字幕先按本地规则生成可播放脚本。外语字幕先翻译。没有字幕才按设置启动语音识别。[脚本队列](android/src/main/java/DubbingPipeline.kt)与识别预取可以并行。若当前段的文本和断句已确定，独立语气请求仍在进行，边播模式可以先用完整句。跨批残句继续留到下批，用户选择「等全片」时仍等结果完成。
 3. [合成调度](android/src/main/java/SpeechScheduler.kt)先找第一处没有音频的必读句。角色结果还没到时沿用可用的音色。合成成功立即尝试补下一句。手动改角色音色保留正在读的一句，重新检查后续任务。
 4. [播放会话](android/src/main/java/PlaybackSession.kt)只接受当前时钟。前台读 WebView，回桌面后由[原生音轨或配音时钟](android/src/main/java/BackgroundAudio.kt)推进。回前台时交还位置。[前台服务](android/src/main/java/PlaybackService.kt)负责媒体通知和命令回传。
+
+[本地音色的启动时机](android/src/main/java/VoiceStartup.kt)由入口决定。普通打开空白首页时只显示已保存的音色，载入视频时才在后台加载模型，和链接解析并行。从 B 站直接分享进来时立即加载。手选音色或切到只听原声会取消待加载的默认音色。
 
 ## 哪些工作会互相等待
 
@@ -34,6 +36,7 @@
 
 - [播放与链接](android/src/test/java/PlaybackSessionTest.kt)检查过期查询、前后台交接、字幕边界和粘贴替换。
 - [角色合并](android/src/test/java/RoleProjectionTest.kt)检查窗口按序提交、过期结果和手动反馈。
+- [音色启动](android/src/test/java/VoiceStartupTest.kt)检查空白首页、分享入口、切换选择和重复载入。
 - [合成调度](android/src/test/java/SpeechSchedulingTest.kt)检查缺口、暂停试听、跳转清理和任务优先级。
 - [解码与缓存](android/src/test/java/PcmResamplerTest.kt)逐采样对照旧实现，覆盖分包、截断、起点冲突和容量限制。
 - 真机交替对照同一音轨的解码耗时、进程 CPU、内存、转写与角色归属。另测触控到可见反馈、后台连续播放和回前台是否重音。离线一致性只能说明输出有没有改变，识别准确率需要人工标注。
