@@ -533,6 +533,10 @@ class MainActivity : Activity() {
             }
         }
         action(R.id.play) {
+            if (playerRetry) {
+                clip?.let { openPlayer(it,true) }
+                return@action
+            }
             cancelHold()
             if (pauseAction) {
                 scriptWaiting = false
@@ -725,6 +729,8 @@ class MainActivity : Activity() {
         pauseAction = false
         findViewById<Button>(R.id.play).apply { isEnabled = false; this.text = "播放" }
         getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
+        playerRetry = false
+        web.stopLoading()
         web.loadUrl("about:blank")
         titleView.text="正在解析分享链接…";caption.text="";playback.text="等待载入"
         val cookie=CookieManager.getInstance().getCookie(Bili.api+"/x/player/wbi/v2")
@@ -760,7 +766,7 @@ class MainActivity : Activity() {
                     analysisPosition = resumePoint.pending
                     mediaVisible(true)
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
-                    web.loadUrl("https://player.bilibili.com/player.html?${it.params}&autoplay=0&danmaku=0")
+                    openPlayer(it,true)
                 }
             }
             val item=result.getOrNull() ?: return@resolve
@@ -880,12 +886,42 @@ class MainActivity : Activity() {
         }""")
     }
 
+    private var playerRetry = false
+    private var loadStarted = 0L
+    private var retried = false
+    private fun openPlayer(item:Clip, fresh:Boolean) {
+        commandVersion++
+        playerRetry = false
+        retried = !fresh
+        loadStarted = SystemClock.elapsedRealtime()
+        if (videoMs > 0 && resumePoint.pending == 0L && !mediaEnded) resumePoint = ResumePoint(videoMs)
+        web.stopLoading()
+        web.loadUrl("https://player.bilibili.com/player.html?${item.params}&autoplay=0&danmaku=0")
+        findViewById<Button>(R.id.play).apply { isEnabled = false; text = "加载中" }
+        playback.text = if (fresh) "正在加载 B 站视频" else "正在重试加载视频"
+    }
+
+    private fun missingPlayer() {
+        val item = clip ?: return
+        if (playerRetry || !foreground || login || backgroundAudio.active) return
+        val now = SystemClock.elapsedRealtime()
+        if (loadStarted == 0L) loadStarted = now
+        if (now-loadStarted < 12000L) return
+        if (!retried) {
+            openPlayer(item,false)
+        } else {
+            playerRetry = true
+            findViewById<Button>(R.id.play).apply { isEnabled = true; text = "重载视频" }
+            playback.text = "播放器未载入，点左侧重试"
+        }
+    }
+
     private fun js(cmd:String, callback: ((String)->Unit)?=null){
         if (login || clip == null) return
         if (!isPlayerPage(web.url)) {
             backgroundPlayback(false)
             voice.pause()
-            playback.text = "等待 B 站播放器页面，配音尚未同步"
+            missingPlayer()
             return
         }
         val id=generation
@@ -989,13 +1025,15 @@ class MainActivity : Activity() {
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
-                    findViewById<Button>(R.id.play).isEnabled = false
+                    missingPlayer()
                     playbackState.abandonBackground()
                     backgroundPlayback(false)
-                    playback.text = "等待视频加载，配音尚未同步"
                     voice.pause()
                     return@js
                 }
+                loadStarted = 0L
+                retried = false
+                playerRetry = false
                 val time=(data.getDouble("t")*1000).toLong()
                 videoMs = time
                 videoRate = data.getDouble("r")

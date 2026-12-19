@@ -102,9 +102,18 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                     text = "自动提取视频角色原声"
                     isChecked = lib.automatic
                     setPadding(0,page.dp(16),0,page.dp(12))
-                    setOnCheckedChangeListener { _,on -> lib.automatic = on; engine.refreshPersonal() }
+                    setOnCheckedChangeListener { _,on -> lib.automatic = on; engine.refreshPersonal(); draw() }
                 })
                 root.addView(page.text("开启多人配音和本地声纹分析后生效。提取和收藏都不会换声。在多人配音中选择后使用，收藏后可跨视频选用。",14f))
+                if (lib.automatic) {
+                    root.addView(Switch(this).apply {
+                        text = "深度提取"
+                        isChecked = lib.deep
+                        setPadding(0,page.dp(14),0,page.dp(8))
+                        setOnCheckedChangeListener { _,on -> lib.deep = on; engine.refreshPersonal() }
+                    })
+                    root.addView(page.text("跳过前 20 秒，比较多段 4.5 至 8 秒的独白。找到更清晰的候选时另存一份增强版，不覆盖原声。无法完全排除配乐。",13f))
+                }
                 row(root,"导入单人音频" to {
                     stop()
                     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -122,10 +131,10 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
             }
         }
         if (lib.records.isEmpty()) root.addView(page.text("\n暂无个人音色",16f))
-        for (favorite in listOf(true,false)) {
-            val list = lib.records.filter { it.favorite == favorite }
+        for (section in listOf("我的收藏","视频角色","本地导入")) {
+            val list = lib.records.filter { it.section == section }
             if (list.isEmpty()) continue
-            root.addView(page.text(if (favorite) "\n我的收藏" else "\n视频角色",18f,"#F5F8FF"))
+            root.addView(page.text("\n$section",18f,"#F5F8FF"))
             for (v in list) {
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -138,9 +147,12 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                 fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
                 if (lib.available) row(card,"原声" to { stop(); play(lib.file(v.id,"wav")) },
                     "中文试听" to { preview(v) },
-                    if (favorite) "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() }
-                    else "收藏" to { save(v.copy(favorite=true)) })
+                    "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() })
                 else row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) })
+                row(card,(if (v.favorite) "取消收藏" else "收藏") to {
+                    save(v.copy(favorite=!v.favorite))
+                    if (v.favorite) notice("已取消收藏，保留样本和原有选音")
+                })
                 row(card,"改名" to {
                     val input = EditText(this).apply { setText(v.name); setSingleLine() }
                     AlertDialog.Builder(this).setTitle("音色名称").setView(input).setNegativeButton("取消",null)

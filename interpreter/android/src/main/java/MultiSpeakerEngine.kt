@@ -68,7 +68,7 @@ class MultiSpeakerEngine(context: Context) {
         var committed = false
     }
 
-    private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>, val registers: Map<Int,VoiceType>, val references: Map<Int,FloatArray>)
+    private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>, val registers: Map<Int,VoiceType>, val references: Map<Int,FloatArray>, val deep:Map<Int,List<DeepSample>>)
 
     @Volatile private var control = Control(0, false, false, null, null, null, false, 0, 0L, 0L, false, 0)
     @Volatile private var cancelGeneration = 0
@@ -128,7 +128,7 @@ class MultiSpeakerEngine(context: Context) {
     private val downloads = VoicePackDownloads.get(app)
     private var installed = emptyList<VoicePack>()
     private var services = app.servicesOrEmpty()
-    private fun hasVoices() = (PersonalVoices.available && PersonalVoices.automatic) || installed.isNotEmpty() || services.voices.isNotEmpty()
+    private fun hasVoices() = (PersonalVoices.available && (PersonalVoices.automatic || packId?.startsWith("personal-")==true || manualVoices().values.any { it.packId.startsWith("personal-") })) || installed.isNotEmpty() || services.voices.isNotEmpty()
     fun refreshServices(directory: ServiceDirectory) {
         services = directory
         setVoice(app.savedVoice())
@@ -160,7 +160,10 @@ class MultiSpeakerEngine(context: Context) {
             if (services.cloud(packId) != null) v.packId == packId && services.accepts(v)
             else installed.any(v::validFor)
         }
-        val result = mixedCastVoices(ids,availablePacks(),preferred,stable + manual,config,services,locks.types)
+        val retained = if (PersonalVoices.available) PersonalVoices.records.filter { sample ->
+            !sample.favorite && (sample.id == preferred?.packId || manual.values.any { it.packId == sample.id })
+        }.map { it.pack() } else emptyList()
+        val result = mixedCastVoices(ids,installed+retained,preferred,stable + manual,config,services,locks.types)
         for ((id,voice) in result) if (id !in manual) locks.assigned[id] = voice
         return result
     }
@@ -175,6 +178,10 @@ class MultiSpeakerEngine(context: Context) {
         assignVoice(id,chosen)
         return true
     }
+    private val candidates = mutableMapOf<Int,DeepSample>()
+    private val compared = mutableMapOf<Int,Int>()
+    private val checked = mutableMapOf<String,Double>()
+    private val deepStatus = mutableMapOf<String,String>()
     private val references = mutableMapOf<Int,FloatArray>()
     private val samples = HashMap<Int, FloatArray>()
     private var statusText = "等待载入视频"
@@ -293,6 +300,10 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
+        candidates.clear()
+        compared.clear()
+        checked.clear()
+        deepStatus.clear()
         references.clear()
         attempted.clear()
         extractionErrors.clear()
@@ -337,6 +348,10 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
+        candidates.clear()
+        compared.clear()
+        checked.clear()
+        deepStatus.clear()
         references.clear()
         attempted.clear()
         extractionErrors.clear()
@@ -461,7 +476,7 @@ class MultiSpeakerEngine(context: Context) {
     fun availablePacks(): List<VoicePack> {
         if (!PersonalVoices.available || clip == null) return installed
         val owners = (0 until config.max).mapNotNull(::owner).toSet()
-        return PersonalVoices.records.filter { !it.favorite && it.owner in owners }.map { it.pack() } + installed
+        return PersonalVoices.records.filter { !it.favorite && it.owner.removeSuffix(":deep") in owners }.map { it.pack() } + installed
     }
 
     fun assignVoice(speakerId: Int, voice: RoleVoice?) {
@@ -667,7 +682,9 @@ class MultiSpeakerEngine(context: Context) {
                         }
                         referenceSample(parts)?.let { speaker.localId to it }
                     }.toMap() else emptyMap()
-                    WindowResult(pcm,speakers,detected,refs)
+                    val deep = if (PersonalVoices.available && PersonalVoices.automatic && PersonalVoices.deep)
+                        speakers.associate { it.localId to deepSamples(pcm,it.segments) } else emptyMap()
+                    WindowResult(pcm,speakers,detected,refs,deep)
                 }
                 val failure = result.exceptionOrNull()
                 if (failure != null) {
@@ -725,6 +742,11 @@ class MultiSpeakerEngine(context: Context) {
         for (ws in result.speakers) {
             val global = mapping[ws.localId] ?: -1
             if (global < 0) continue
+            val options = result.deep[ws.localId].orEmpty()
+            compared[global] = (compared[global] ?: 0)+options.size
+            options.maxByOrNull { it.quality }?.let {
+                if (it.quality > (candidates[global]?.quality ?: 0.0)) candidates[global] = it
+            }
             result.references[ws.localId]?.let { ref ->
                 if (ref.size >= (references[global]?.size ?: 0)) references[global] = ref
             }
@@ -807,7 +829,12 @@ class MultiSpeakerEngine(context: Context) {
         val saved = personal(id)
         return when {
             saved != null -> "已提取原声 · %.1f 秒".format(saved.seconds) +
-                if (manualVoices()[id]?.packId == saved.id) " · 已选用" else " · 可在音色列表选用"
+                (if (manualVoices()[id]?.packId == saved.id) " · 已选用" else " · 可在音色列表选用") +
+                when {
+                    PersonalVoices.records.any { it.owner == "$key:deep" } -> " · 增强版已生成"
+                    PersonalVoices.deep && PersonalVoices.automatic -> " · " + (deepStatus[key] ?: "正在筛选独白")
+                    else -> ""
+                }
             !PersonalVoices.automatic -> ""
             PersonalVoices.suppressed(key) -> "已删除原声，自动提取已停用"
             !localEnabled() -> "提取需要开启多人本地声纹分析"
@@ -831,8 +858,12 @@ class MultiSpeakerEngine(context: Context) {
         if (closed || !PersonalVoices.available || !PersonalVoices.automatic || !analysisActive() || !localEnabled()) return
         // A playback pin must not prevent collection of the original voice.
         for (id in sampleIds.keys) {
-            if (personal(id) != null) continue
             val key = owner(id) ?: continue
+            val original = personal(id)
+            if (original != null) {
+                if (PersonalVoices.deep) tryDeep(id,original)
+                continue
+            }
             val pcm = reference(id) ?: continue
             if (PersonalVoices.suppressed(key) || pcm.size < 32000 || pcm === attempted[key]) continue
             if (key in attempted && key !in extractionErrors) continue
@@ -847,6 +878,30 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
 
+    private fun tryDeep(id:Int,original:PersonalVoice) {
+        val local = sampleIds[id] ?: return
+        val best = candidates[local] ?: return
+        val key = original.owner
+        val enhanced = "$key:deep"
+        if ((compared[local] ?: 0) < 2 || PersonalVoices.suppressed(enhanced) ||
+            PersonalVoices.records.any { it.owner == enhanced } ||
+            best.quality <= (checked[key] ?: 0.0) || deepStatus[key] == "正在生成增强版") return
+        checked[key] = best.quality
+        deepStatus[key] = "正在生成增强版"
+        PersonalVoices.create(enhanced,original.name+" · 增强版",
+            mediaTime(best.start)+" · "+original.source,false,{
+                check(beatsReference(best,PersonalVoices.file(original.id,"wav").readBytes())) { "继续寻找更清晰的独白" }
+                best.pcm
+            },true) { result ->
+            if (!closed && owner(id)==key) {
+                deepStatus[key] = result.exceptionOrNull()?.message?.take(45) ?: "增强版已生成"
+                if (result.isFailure && PersonalVoices.deep && PersonalVoices.automatic &&
+                    personal(id)?.id == original.id) tryDeep(id,original)
+                notifyListeners()
+            }
+        }
+    }
+
     fun extractPersonal(id:Int, automatic:Boolean, done:(String)->Unit) {
         val key = owner(id) ?: return
         val pcm = reference(id) ?: return
@@ -854,6 +909,7 @@ class MultiSpeakerEngine(context: Context) {
         PersonalVoices.create(key,speakerLabel(id),clip?.title.orEmpty(),false,{ pcm },automatic) { result ->
             if (!closed) {
                 done(result.exceptionOrNull()?.message ?: "原声已存入个人音色库，当前配音不变")
+                if (result.isSuccess && owner(id)==key) tryPersonal()
                 notifyListeners()
             }
         }

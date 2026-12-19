@@ -44,4 +44,13 @@ class PersonalVoiceTest {
         assertTrue(ref.size in 48000..96000)
         assertEquals(57000,ref.count { it == .1f })
     }
+
+    @Test fun unfavoritePreservesIdentityAndSource() {
+        val v = PersonalVoice("personal-a","访谈",VoiceType.M,"视频","role",true,6.0)
+        val unstarred = v.copy(favorite=false)
+        assertEquals("视频角色",unstarred.section)
+        assertEquals("本地导入",unstarred.copy(owner="").section)
+        assertEquals(v.pack(),unstarred.pack())
+        assertEquals("我的收藏",unstarred.copy(favorite=true).section)
+    }
 }
