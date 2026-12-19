@@ -12,6 +12,8 @@ internal class SpeechWorkers : AutoCloseable {
     val network = lane("cloud")
     val systemAudio = lane("system-audio")
 
+    fun discard(file: java.io.File) = discardSpeechFile(systemAudio,file)
+
     override fun close() {
         listOf(local,personal,network,systemAudio).forEach { it.shutdown() }
     }

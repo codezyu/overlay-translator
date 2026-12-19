@@ -9,7 +9,7 @@ import org.json.JSONObject
 
 // One Go request in flight alongside the independent translation and audio workers.
 // Schedule only nearby chunks. Never block playback on a model response.
-class CastWorker(context: Context, private val changed: () -> Unit) {
+class CastWorker(context: Context, private val budget: PlaybackBudget, private val changed: () -> Unit) {
     private val app = context.applicationContext
     private val dir = File(context.cacheDir,"speaker-text")
     private var item: Clip? = null
@@ -17,10 +17,12 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
     private val executor = Executors.newSingleThreadExecutor()
     private val biographyWorker = Executors.newSingleThreadExecutor()
     private var bioVersion = 0
+    private var profilesDeferred = false
     val bios = mutableMapOf<Int,String>()
     private val chunks = sortedMapOf<Long,List<Cue>>()
     private val done = mutableSetOf<Long>()
-    val hints = mutableMapOf<CueTime,CastHint>()
+    var hints: Map<CueTime,CastHint> = emptyMap()
+        private set
     val names = mutableMapOf<Int,String>()
     var state = ""
         private set
@@ -39,10 +41,11 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         failed = false
         state = ""
         if (!keepText) { chunks.clear(); position = 0L }
-        hints.clear()
+        hints = emptyMap()
         names.clear()
         bios.clear()
         bioVersion++
+        profilesDeferred = false
         if (clip != null) bios.putAll(CastRoster(app,clip,cfg).descriptions())
         if (clip != null) names.putAll(CastRoster(app,clip,cfg).read())
         done.clear()
@@ -61,6 +64,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
     fun move(time: Long, enabled: Boolean) {
         val same = time / 1000 == position / 1000 && enabled == active
         position = time
+        if (enabled && active && profilesDeferred && budget.spare) refreshProfiles()
         if (same) return
         if (!enabled && active) { generation++; busy = false; state = "" }
         active = enabled
@@ -75,10 +79,16 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         val cfg = config
         val opts = options
         if (!active || cfg.mode == CastMode.LOCAL || opts.account(PromptTask.CAST).key.isBlank()) return
+        profilesDeferred = !budget.spare
+        if (profilesDeferred) return
         val token = generation
         val serial = ++bioVersion
         main.postDelayed({
             if (serial != bioVersion || token != generation) return@postDelayed
+            if (!budget.spare) {
+                profilesDeferred = true
+                return@postDelayed
+            }
             biographyWorker.execute {
                 val roster = CastRoster(app,current,cfg)
                 runCatching { roster.describe(current,opts) { token != generation } }
@@ -119,6 +129,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
         }
         val current = item ?: return
         val scope = video
+        val priorHints = hints
         busy = true
         state = "正在分析角色"
         changed()
@@ -156,12 +167,15 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                     }
                 }
             }
+            // Publish an immutable snapshot. Neither playback ticks nor role
+            // corrections need to copy the hint map on the main thread.
+            val updated = result.getOrNull()?.let { priorHints + it } ?: priorHints
             main.post {
                 if (generation != token) return@post
                 busy = false
                 result.onSuccess { data ->
                     done.add(key)
-                    hints.putAll(data)
+                    hints = updated
                     for (h in data.values) if (h.id >= 0 && h.name.isNotBlank())
                         names.putIfAbsent(h.id,h.name)
                     state = "AI 已分析 ${hints.size} 条"

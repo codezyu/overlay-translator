@@ -8,7 +8,8 @@ internal class SpeechPrefetch(private val nowMs: () -> Long, private val freeByt
 
     fun next(
         bounds: LongArray, cursor: Int, ready: Set<Int>, failed: Set<Int>, ends: Map<Int,Int>,
-        position: Long, playing: Boolean, videoUnderLoad: Boolean, cloud: (Int) -> Boolean
+        position: Long, playing: Boolean, videoUnderLoad: Boolean,
+        horizonMs: Long = 30_000L, cloud: (Int) -> Boolean
     ): Int? {
         var candidate = cursor
         var steps = 0
@@ -19,7 +20,7 @@ internal class SpeechPrefetch(private val nowMs: () -> Long, private val freeByt
         if (candidate !in 0 until bounds.size / 2) return null
         if (cloud(candidate) && (!playing || steps >= 4)) return null
         if (steps < 4) return candidate
-        val horizon = if (videoUnderLoad) 18_000L else 310_000L
+        val horizon = if (videoUnderLoad) minOf(horizonMs,18_000L) else horizonMs
         if (bounds[candidate*2] - position > horizon) return null
         val time = nowMs()
         val last = checkedAt

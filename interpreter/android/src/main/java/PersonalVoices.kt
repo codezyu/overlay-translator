@@ -39,6 +39,8 @@ object PersonalVoices {
         private set
     private lateinit var root:File
     private lateinit var runtime:ZonosRuntime
+    private val admission = VoiceAdmission()
+    internal fun playback(active: Boolean) = admission.playback(active)
     private val worker by lazy { Executors.newSingleThreadExecutor() }
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val prefs get() = app.getSharedPreferences("personal-voices",0)
@@ -113,13 +115,19 @@ object PersonalVoices {
         file(v.id,"npy").delete()
         listeners.toList().forEach { it() }
     }
-    fun render(id:String,text:String,out:File) {
-        check(available && records.any { it.id==id }) { "音色或引擎不可用" }
-        out.writeBytes(runtime.run(file(id,"npy").readBytes(),text))
+    fun render(id:String,text:String,out:File,priority:VoicePriority = VoicePriority.PREVIEW,
+               active:()->Boolean = { true }) {
+        val wav = admission.run(priority,active) {
+            check(available && records.any { it.id==id }) { "音色或引擎不可用" }
+            runtime.run(file(id,"npy").readBytes(),text)
+        }
+        if (!active()) throw TaskCancelled()
+        out.writeBytes(wav)
     }
     private val pending = mutableSetOf<String>()
     fun create(owner:String,name:String,source:String,favorite:Boolean,load:()->FloatArray,
                fromAuto:Boolean = false, previous:PersonalVoice? = null,
+               budget:PlaybackBudget? = null, active:()->Boolean = { true },
                accept:()->Boolean = { true }, result:(Result<PersonalVoice>)->Unit) {
         if (owner.isNotEmpty() && !pending.add(owner)) {
             result(Result.failure(Exception("正在提取，请稍后再试")))
@@ -129,9 +137,19 @@ object PersonalVoices {
             val id="personal-"+UUID.randomUUID()
             val attempt=runCatching {
                 check(available) { "请先下载 ZONOS3-Mini" }
+                if (!active()) throw TaskCancelled()
+                if (fromAuto && budget?.spare == false) throw VoiceDeferred()
                 val sample=cleanVoiceSample(load()) ?: error("需要至少 2 秒清晰、无削波的单人语音")
                 val wav=wav16(sample)
-                val embedding=runtime.run(wav)
+                val priority = if (fromAuto) VoicePriority.AUTOMATIC else VoicePriority.PREVIEW
+                val embedding = admission.run(priority,active) {
+                    if (fromAuto && (budget?.spare == false || !automatic || owner.endsWith(":deep") && !deep))
+                        throw VoiceDeferred()
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    runtime.run(wav).also {
+                        budget?.measuredExtraction(android.os.SystemClock.elapsedRealtime()-started)
+                    }
+                }
                 file(id,"wav").writeBytes(wav)
                 file(id,"npy").writeBytes(embedding)
                 PersonalVoice(id,previous?.name ?: name,previous?.type ?: voiceRegister(sample,16000),
@@ -142,9 +160,11 @@ object PersonalVoices {
                 val stopped = fromAuto && (!automatic || !available || suppressed(owner) ||
                     (owner.endsWith(":deep") && (!deep || (previous == null && records.none { it.owner == owner.removeSuffix(":deep") }))))
                 val stale = owner.isNotEmpty() && records.find { it.owner == owner } != previous
-                if (stopped || stale || !accept()) {
-                    file(id,"wav").delete()
-                    file(id,"npy").delete()
+                if (stopped || stale || !active() || !accept()) {
+                    worker.execute {
+                        file(id,"wav").delete()
+                        file(id,"npy").delete()
+                    }
                     result(Result.failure(Exception("已停止更新，保留原音色")))
                 } else {
                     attempt.onSuccess { publish(it,previous) }

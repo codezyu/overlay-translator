@@ -1,0 +1,4 @@
+<resources>
+    <string name="video_link_hint">B 站链接或 BV 号</string>
+    <string name="clear_video_link">清空视频链接</string>
+</resources>

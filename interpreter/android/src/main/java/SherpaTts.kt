@@ -80,9 +80,10 @@ class SherpaTts(private val pack: VoicePack, dir: File) {
     }
 
     // 生成一行配音并写成 WAV（MediaPlayer 直接可播）。语速由 Narrator 播放端统一调整。
-    fun synthesize(text: String, sid: Int, out: File): Boolean {
+    fun synthesize(text: String, sid: Int, out: File, active: () -> Boolean = { true }): Boolean {
+        if (!active()) return false
         if (tts == null) {
-            PersonalVoices.render(pack.id,text,out)
+            PersonalVoices.render(pack.id,text,out,active = active)
             return true
         }
         val audio = tts.generate(text, sid, 1.0f)

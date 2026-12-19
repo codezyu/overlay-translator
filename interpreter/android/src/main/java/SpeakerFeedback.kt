@@ -15,6 +15,20 @@ class SpeakerFeedback(context: Context, clip: Clip) {
         }.getOrNull()
     }
 
+    // Built once on the projection worker. Most clips have no manual marks.
+    internal fun snapshot(t: Track): (Int) -> Int? {
+        val marks = prefs.all
+        if (marks.isEmpty()) return { null }
+        return { i ->
+            (marks[key(t,i)] as? String)?.let { raw ->
+                runCatching {
+                    val row = JSONObject(raw)
+                    row.getInt("role").takeIf { row.getString("text") == t.lines[i] }
+                }.getOrNull()
+            }
+        }
+    }
+
     fun set(t: Track, i: Int, id: Int?, label: String) {
         val key = key(t,i)
         val edit = prefs.edit()

@@ -1,6 +1,5 @@
 package app.interpreter.bili
 
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -10,8 +9,7 @@ internal data class SpeakerControl(
         val sessionId: Int,
         val enabled: Boolean,
         val autoVoice: Boolean,
-        val clip: Clip?,
-        val cookie: String?,
+        val audio: AnalysisAudio?,
         val hasTrack: Boolean,
         val hasPacks: Boolean,
         val jumpGen: Int,
@@ -19,23 +17,24 @@ internal data class SpeakerControl(
         val durationMs: Long,
         val ended: Boolean,
         val retryToken: Int,
+        val tight: Boolean = false,
+        val buffering: Boolean = false,
     )
 
-// Owns the native models and audio decoder. Only committed windows count as complete.
+// Owns the native speaker models. Only committed windows count as complete.
 internal class SpeakerAnalysisWorker(
-    app:Context, private val store:SpeakerModelStore,
+    private val store:SpeakerModelStore,
     private val progress:(Int,String,Int?)->Unit,
-    private val commit:(Int,Int,AnalysisWindow,WindowResult)->Boolean,
+    private val commit:(Int,Int,AnalysisWindow,WindowResult,(Boolean)->Unit)->Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
-    private val audio = AudioSource(app)
     private val lock = java.lang.Object()
     private class Ack {
         var done = false
         var committed = false
     }
 
-    @Volatile private var control = SpeakerControl(0, false, false, null, null, false, false, 0, 0L, 0L, false, 0)
+    @Volatile private var control = SpeakerControl(0, false, false, null, false, false, 0, 0L, 0L, false, 0)
     @Volatile private var cancelGeneration = 0
     @Volatile private var closed = false
     // 仅分析线程访问
@@ -115,10 +114,9 @@ internal class SpeakerAnalysisWorker(
                     workerFailedRetry = -1
                     workerFailedSession = -1
                     closeDiarizer()
-                    runCatching { audio.cleanup(c.clip?.cid) }
                 }
-                val workerClip = c.clip
-                if (!c.enabled || !c.autoVoice || !c.hasTrack || workerClip == null ||
+                val audio = c.audio
+                if (!c.enabled || !c.autoVoice || !c.hasTrack || audio == null ||
                     !c.hasPacks
                 ) {
                     closeDiarizer()
@@ -126,7 +124,9 @@ internal class SpeakerAnalysisWorker(
                     continue
                 }
                 val next = planner.nextWindow(c.positionMs, c.durationMs, c.ended, workerDone)
-                if (next == null) {
+                // Never change window boundaries or model parameters. During a
+                // stall only skip starting speculative windows ahead of the playhead.
+                if (next == null || !c.ended && (c.buffering || c.tight && next.retainedStartMs > c.positionMs)) {
                     awaitChange(c)
                     continue
                 }
@@ -165,10 +165,9 @@ internal class SpeakerAnalysisWorker(
                 val jump = c.jumpGen
                 report(session, "正在识别说话人…", 0)
                 val result = runCatching {
-                    val file = audio.prepare(workerClip, c.cookie, { text, pct -> report(session, text, pct) }, cancelled)
+                    val pcm = audio.read(next.startMs,next.endMs,
+                        { text, pct -> report(session,text,pct) },cancelled)
                     if (cancelled()) throw TaskCancelled()
-                    report(session, "正在解码原声", null)
-                    val pcm = audio.decode(file, next.startMs, next.endMs, cancelled)
                     val speakers = workerDiarizer!!.analyze(
                         pcm.samples,
                         pcm.baseMs,
@@ -197,15 +196,16 @@ internal class SpeakerAnalysisWorker(
                     continue
                 }
                 val ack = Ack()
-                main.post {
-                    try {
-                        if (!cancelled()) ack.committed = commit(session,jump,next,result.getOrThrow())
-                    } finally {
-                        synchronized(lock) {
-                            ack.done = true
-                            lock.notifyAll()
-                        }
+                fun complete(accepted: Boolean) {
+                    synchronized(lock) {
+                        ack.committed = accepted
+                        ack.done = true
+                        lock.notifyAll()
                     }
+                }
+                main.post {
+                    if (cancelled()) complete(false)
+                    else commit(session,jump,next,result.getOrThrow(),::complete)
                 }
                 synchronized(lock) {
                     while (!ack.done && !closed) {
@@ -216,7 +216,6 @@ internal class SpeakerAnalysisWorker(
             }
         } finally {
             closeDiarizer()
-            runCatching { audio.cleanup(null) }
         }
     }
 

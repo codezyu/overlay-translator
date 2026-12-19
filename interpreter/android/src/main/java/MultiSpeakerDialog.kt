@@ -43,7 +43,7 @@ class MultiSpeakerDialog(
     private var settingSwitch = false
     private var lastSpeakerSig = ""
     private var lastModelsSig = ""
-    private var previewToken = 0
+    @Volatile private var previewToken = 0
     private var previewPlayer: MediaPlayer? = null
     private var previewFile: File? = null
     private var previewTts: SherpaTts? = null
@@ -571,7 +571,7 @@ class MultiSpeakerDialog(
                 return@execute
             }
             val out = runCatching { File.createTempFile("speaker-tts-", ".wav", app.cacheDir) }.getOrNull()
-            val ok = out != null && runCatching { tts.synthesize(ReadingBook(app).render(line,pack.id), sid, out) }.getOrDefault(false)
+            val ok = out != null && runCatching { tts.synthesize(ReadingBook(app).render(line,pack.id), sid, out) { token == previewToken } }.getOrDefault(false)
             main.post {
                 if (closed || token != previewToken) {
                     out?.delete()

@@ -47,7 +47,7 @@ class VoicePicker(
     private var submenu: AlertDialog? = null
     private var candidate: ChineseSpeech? = null
     private var choice = selection
-    private var previewId = 0
+    @Volatile private var previewId = 0
     private var closed = false
     private var localPack: VoicePack? = null
     private var localTts: SherpaTts? = null
@@ -366,7 +366,7 @@ class VoicePicker(
                 val out = file ?: error("无法写入试听缓存")
                 if (call != null && cloud != null) {
                     call.render(cloud,sid,"你还读书吗？我用 ChatGPT 整理了这份报告，效率提高了百分之十。",out)
-                } else if (tts?.synthesize(previewText,sid,out) != true) error("合成结果为空")
+                } else if (tts?.synthesize(previewText,sid,out) { id == previewId } != true) error("合成结果为空")
                 out
             }
             main.post {

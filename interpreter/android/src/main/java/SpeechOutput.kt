@@ -4,7 +4,7 @@ import java.io.File
 
 object SpeechOutput {
     fun prepare(file:File, measured:(Int)->Unit = {}):Boolean {
-        if (!file.isFile) return false
+        if (!file.isFile || file.length()==0L) return false
         if (file.length() !in 44..24_000_000L) return true
         val bytes = editMonoWave(file.readBytes()) { pcm,rate ->
             trimQuietEdges(pcm,rate).also {

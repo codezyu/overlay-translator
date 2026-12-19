@@ -47,10 +47,10 @@ class SpeechSynthesis(private val app:Context) {
               urgent:Boolean,active:()->Boolean,done:(Boolean,Boolean,Int)->Unit) {
         val personal = pack.kind==VoicePackKind.ZONOS
         if (personal && !personalReady()) return done(false,true,0)
-        var expired = false
+        val expired = java.util.concurrent.atomic.AtomicBoolean(false)
         val timeout = Runnable {
             if (active()) {
-                expired = true
+                expired.set(true)
                 retryPersonalAt = SystemClock.elapsedRealtime()+45000
                 done(false,true,0)
             }
@@ -65,7 +65,8 @@ class SpeechSynthesis(private val app:Context) {
                 val identity = "sherpa-1.13.8|${pack.id}|${pack.files}|${target.sid}|$text"
                 cached(identity,out,{ duration=it }) {
                     if (personal) {
-                        PersonalVoices.render(pack.id,text,out)
+                        PersonalVoices.render(pack.id,text,out,
+                            if (urgent) VoicePriority.CURRENT else VoicePriority.NEXT) { !expired.get() && active() }
                         true
                     } else {
                         val tts = primary ?: alternate(pack)
@@ -76,7 +77,7 @@ class SpeechSynthesis(private val app:Context) {
             }.getOrDefault(false)
             main.post {
                 main.removeCallbacks(timeout)
-                if (expired || !active()) out.delete() else done(ok,false,duration)
+                if (expired.get() || !active()) workers.discard(out) else done(ok,false,duration)
             }
         }
     }

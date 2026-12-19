@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var scriptWaiting = false
     private var allowOriginal = false
     private var analysisCookie: String? = null
+    private var analysisAudio: AnalysisAudio? = null
     private var speakerStarted = false
     private val analysisWorker = Executors.newSingleThreadExecutor()
     private val analysisState by lazy { findViewById<TextView>(R.id.analysis_state) }
@@ -109,18 +110,19 @@ class MainActivity : Activity() {
     private var selectedVoice = VoiceChoice()
     private var voicePicker: VoicePicker? = null
     private var foreground = false
-    private val playbackState = BackgroundSession()
+    private val session = PlaybackSession()
+    private val budget = PlaybackBudget()
+    private val playbackState get() = session.state
     private val backgroundAudio by lazy { BackgroundAudio(applicationContext,worker) }
     private var videoMs = 0L
     private var videoRate = 1.0
-    private val catchUp = CatchUp()
+    private val catchUp get() = session.catchUp
     private lateinit var subtitles:SubtitlePanel
     private lateinit var multiSpeaker: MultiSpeakerEngine
     private var multiDialog: MultiSpeakerDialog? = null
     private lateinit var multiButton: Button
     private lateinit var multiState: TextView
     private val multiListener: (MultiSpeakerState) -> Unit = { onMultiSpeakerState(it) }
-    private var commandVersion = 0
     private val history by lazy { VideoHistory(this) }
     private var resumePoint = ResumePoint(0)
     private var mediaEnded = false
@@ -134,6 +136,7 @@ class MainActivity : Activity() {
             cancelHold()
             if (resume) {
                 playbackState.notificationResumed()
+                wakeClock()
                 if (!backgroundAudio.active) js(PLAY_VIDEO)
             } else {
                 scriptWaiting = false
@@ -160,10 +163,7 @@ class MainActivity : Activity() {
     private fun backgroundPlayback(active: Boolean) =
         playbackService.setActive(active, !playbackState.userPaused)
 
-    private fun cancelHold() {
-        commandVersion++
-        catchUp.cancel()
-    }
+    private fun cancelHold() = session.cancelHold()
 
     private fun resetSession() {
         saveTime()
@@ -172,15 +172,15 @@ class MainActivity : Activity() {
         backgroundAudio.close()
         videoMs = 0L
         videoRate = 1.0
-        cancelHold()
         script = null
         analysisPosition = 0
         allowOriginal = false
         scriptWaiting = false
         speakerStarted = false
         analysisCookie = null
+        analysisAudio = null
         analysisState.text = ""
-        playbackState.reset()
+        session.reset()
         if (::subtitles.isInitialized) subtitles.clearSubtitles()
         backgroundPlayback(false)
         voice.reset()
@@ -220,13 +220,10 @@ class MainActivity : Activity() {
         voice.setSpeakerPlan(t, plan.speakerIds, plan.voices)
     }
 
-    private external fun active(bounds: LongArray,time: Long): Int
-
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         PersonalVoices.init(this)
-        System.loadLibrary("timeline")
         setContentView(R.layout.player)
         options = runCatching { settingsStore.read() }.getOrElse {
             Toast.makeText(this,"无法读取原配置，已停用云端，请重新设置",Toast.LENGTH_LONG).show()
@@ -251,10 +248,35 @@ class MainActivity : Activity() {
             }
         }
         updateSummary()
+        val clearLink = findViewById<View>(R.id.clear_link)
+        val linkPadding = input.paddingEnd
+        clearLink.setOnClickListener {
+            input.text.clear()
+            input.requestFocus()
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(
+                input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
         input.addTextChangedListener(object : TextWatcher {
+            private var pasted: String? = null
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) { updateOpenButton() }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                pasted = s?.let { replacementLink(it,start,count) }
+            }
+            override fun afterTextChanged(s: Editable?) {
+                val link = pasted
+                if (link != null && s != null) {
+                    pasted = null
+                    s.replace(0,s.length,link)
+                    input.setSelection(s.length)
+                    return
+                }
+                val empty = s.isNullOrEmpty()
+                clearLink.visibility = if (empty) View.GONE else View.VISIBLE
+                val end = if (empty) linkPadding else clearLink.layoutParams.width
+                if (end != input.paddingEnd)
+                    input.setPaddingRelative(input.paddingStart,input.paddingTop,end,input.paddingBottom)
+                updateOpenButton()
+            }
         })
         input.setText(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
         input.setOnEditorActionListener { _,action,_ ->
@@ -365,6 +387,7 @@ class MainActivity : Activity() {
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             } else {
                 playbackState.userPlayedInApp(SystemClock.elapsedRealtime())
+                wakeClock()
                 backgroundPlayback(true)
                 js(PLAY_VIDEO)
             }
@@ -377,10 +400,10 @@ class MainActivity : Activity() {
         selectedVoice = savedVoice()
         val voiceState=findViewById<TextView>(R.id.voice_state)
         val voiceButton = findViewById<Button>(R.id.voice_options)
-        multiSpeaker = MultiSpeakerEngine(this) { id -> voice.retrySelection(id) }
+        multiSpeaker = MultiSpeakerEngine(this,worker,budget) { id -> voice.retrySelection(id) }
         subtitles = SubtitlePanel(this,multiSpeaker) { track }
         multiSpeaker.addListener(multiListener)
-        voice = Narrator(this, { choice ->
+        voice = Narrator(this,budget, { choice ->
             selectedVoice = choice
             val packId = localPackId(choice.engine)
             val label = if (packId != null) {
@@ -422,7 +445,6 @@ class MainActivity : Activity() {
         }
         PlaybackBridge.toggle = onPlaybackToggle
         if(input.text.isNotBlank()) load()
-        timer.post(tick)
         showLastExit()
     }
 
@@ -467,8 +489,8 @@ class MainActivity : Activity() {
     }
 
     private fun chooseVoice() {
-        val session = generation
-        commandVersion++
+        val pickerSession = generation
+        session.invalidate()
         voice.pause()
         js("if (!v.paused) { v.dataset.preview='1'; v.pause() }")
         val picker = VoicePicker(this, selectedVoice, enabledVoice, { setVoiceEnabled(false) }, { choice, speech ->
@@ -482,7 +504,7 @@ class MainActivity : Activity() {
             voice.useCloud(choice)
         }) {
             voicePicker = null
-            if (session == generation && !isFinishing && !isDestroyed) {
+            if (pickerSession == generation && !isFinishing && !isDestroyed) {
                 js("""if (v.dataset.preview) {
                     delete v.dataset.preview;
                     if (v.paused && !v.ended) v.play().catch(e=>v.dataset.playError=e.name)
@@ -575,7 +597,7 @@ class MainActivity : Activity() {
             fun originals(cues: List<Cue>) = post {
                 if (!speakerStarted) {
                     speakerStarted = true
-                    multiSpeaker.setTrack(item,analysisCookie,Track("",longArrayOf(),emptyList()),config)
+                    multiSpeaker.setTrack(item,checkNotNull(analysisAudio),Track("",longArrayOf(),emptyList()),config)
                 }
                 multiSpeaker.offerOriginal(cues)
             }
@@ -599,6 +621,8 @@ class MainActivity : Activity() {
                 val source = store.subtitles(item,cookie,refresh) { id == generation }
                 if (id != generation) return@resolve
                 check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在「字幕与翻译选项」中开启语音识别" }
+                val shared = AnalysisAudio(applicationContext,item,cookie,source == null) { id != generation }
+                post { analysisAudio = shared }
                 val prepared = if (source?.chinese == true) {
                     val turns = chineseTurns(source.track)
                     val local = if (config.split == AnalysisMode.OFF) turns else sentencePlan(turns)
@@ -627,10 +651,11 @@ class MainActivity : Activity() {
                 analysisWorker.execute {
                     if (id != generation) return@execute
                     try {
-                        DubbingPipeline(applicationContext,item,cookie,config,{ id != generation },
+                        DubbingPipeline(applicationContext,item,shared,config,{ id != generation },
                             { analysisPosition }, { message -> post { analysisState.text = message } },
                             { lines -> if (prepared == null) originals(lines) },
                             { minute, lines -> post { timeline.publish(minute,lines) } },
+                            { minute, lines -> post { timeline.preview(minute,lines) } },
                             paused = { playbackState.userPaused || config.waitAll },
                             speed = { analysisRate }, seek = { seekCount },
                             audioEnd = { if (enabledVoice && !config.waitAll) voice.preparedUntil else null },
@@ -645,26 +670,19 @@ class MainActivity : Activity() {
         val item = clip ?: return
         val old = track
         if (old === updated) return
-        if (old != null && script?.chinese != null && old.bounds.contentEquals(updated.bounds)) {
-            voice.extend(old,updated)
-        } else if (old != null && updated.lines.size >= old.lines.size &&
-            old.lines.indices.all { old.lines[it] == updated.lines[it] && old.spoken(it) == updated.spoken(it) && old.readings.getOrNull(it) == updated.readings.getOrNull(it) } &&
-            old.bounds.indices.all { old.bounds[it] == updated.bounds[it] }) {
-            voice.extend(old,updated)
-        }
+        if (old?.acceptsExtension(updated) == true) voice.extend(old,updated)
         track = updated
         if (!speakerStarted) {
             speakerStarted = true
-            multiSpeaker.setTrack(item,analysisCookie,updated,currentOptions)
+            multiSpeaker.setTrack(item,checkNotNull(analysisAudio),updated,currentOptions)
         } else multiSpeaker.updateScript(updated)
-        applySpeakerPlan()
         caption.text = "${updated.language} · ${updated.lines.size} 条"
     }
 
     private fun updateScript(time: Long, running: Boolean, ended: Boolean, pausedForScript: Boolean) {
         analysisPosition = time
         val timeline = script ?: return
-        val ready = timeline.ready(time) && (!currentOptions.waitAll || timeline.complete || allowOriginal)
+        val ready = session.scriptReady(timeline,time,currentOptions.waitAll,allowOriginal)
         if (ready) timeline.view(time)?.let { installTrack(it) }
         if (pausedForScript && !scriptWaiting) {
             js("delete v.dataset.scriptHold")
@@ -690,12 +708,13 @@ class MainActivity : Activity() {
     private var loadStarted = 0L
     private var retried = false
     private fun openPlayer(item:Clip, fresh:Boolean) {
-        commandVersion++
+        session.invalidate()
         playerRetry = false
         retried = !fresh
         loadStarted = SystemClock.elapsedRealtime()
         if (videoMs > 0 && resumePoint.pending == 0L && !mediaEnded) resumePoint = ResumePoint(videoMs)
         web.stopLoading()
+        wakeClock()
         web.loadUrl("https://player.bilibili.com/player.html?${item.params}&autoplay=0&danmaku=0")
         findViewById<Button>(R.id.play).apply { isEnabled = false; text = "加载中" }
         playback.text = if (fresh) "正在加载 B 站视频" else "正在重试加载视频"
@@ -725,10 +744,12 @@ class MainActivity : Activity() {
             return
         }
         val id=generation
-        val version=commandVersion
+        val poll = if (callback != null) session.beginPoll(SystemClock.elapsedRealtime()) ?: return else null
         val resumeSeconds = resumePoint.pending / 1000.0
         val targetVolume = if (backgroundAudio.active) 0.0 else volume
-        web.evaluateJavascript(PlayerScript.build(cmd,targetVolume,resumeSeconds)){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
+        web.evaluateJavascript(session.playerScript(cmd,targetVolume,resumeSeconds)) { raw ->
+            if (poll != null && session.accept(poll) && id == generation && raw != "null") callback?.invoke(raw)
+        }
     }
     private fun backgroundTick() {
         val audio = backgroundAudio
@@ -746,8 +767,7 @@ class MainActivity : Activity() {
         analysisPosition = time
         analysisRate = audio.rate
         val timeline = script
-        val available = timeline == null || timeline.ready(time) &&
-            (!currentOptions.waitAll || timeline.complete || allowOriginal)
+        val available = session.scriptReady(timeline,time,currentOptions.waitAll,allowOriginal)
         if (available) timeline?.view(time)?.let { installTrack(it) }
         if (!available && enabledVoice && !allowOriginal && !audio.ended) {
             audio.play(false)
@@ -755,9 +775,8 @@ class MainActivity : Activity() {
             return
         }
         if (available && enabledVoice) track?.let {
-            multiSpeaker.onTick(time,audio.duration,seekCount,audio.ended,true)
-            voice.sync(it,active(it.bounds,time),time,!audio.ended,seekCount,audio.rate,audio.ended)
-            catchUp.update(voice.lag(),!catchUp.holding,catchUp.holding)
+            session.synchronize(it,time,audio.duration,audio.rate,seekCount,audio.ended,true,
+                !audio.ended && !catchUp.holding,catchUp.holding,voice,multiSpeaker)
         } else voice.pause()
         audio.play(!catchUp.holding && !audio.ended)
         if (audio.ended && !(enabledVoice && voice.finishing(time))) {
@@ -775,7 +794,7 @@ class MainActivity : Activity() {
             Toast.makeText(this,"后台原声音轨暂不可用，已继续中文配音",Toast.LENGTH_SHORT).show()
         }
         audio.close()
-        cancelHold()
+        session.useNativeClock(false)
         scriptWaiting = false
         voice.pause()
         val action = if (resume) PLAY_VIDEO else "v.pause()"
@@ -839,23 +858,15 @@ class MainActivity : Activity() {
                 val clock = mediaTime(shownTime) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
                 val status = if (phase == "暂停" || phase == "播放") clock else "$phase  ·  $clock"
                 if (playback.text != status) playback.text = status
-                if (script?.ready(time) == false || scriptHold || (script?.complete == false && currentOptions.waitAll && !allowOriginal)) voice.pause()
+                if (scriptHold || !session.scriptReady(script,time,currentOptions.waitAll,allowOriginal)) voice.pause()
                 else track?.let {
-                    multiSpeaker.onTick(time, durationMs, seekCount, ended, enabledVoice)
-                    val i=active(it.bounds,time)
-                    if (enabledVoice) {
-                        voice.sync(it,i,time,running || held,seekCount,data.getDouble("r"),ended)
-                        when (catchUp.update(voice.lag(),running,held)) {
-                            VideoAction.HOLD -> {
-                                commandVersion++
-                                js("if(!v.paused && !v.seeking && !v.ended){v.dataset.hold='1';v.pause()}")
-                            }
-                            VideoAction.RESUME -> {
-                                commandVersion++
-                                resumeHeldVideo()
-                            }
-                            VideoAction.NONE -> Unit
-                        }
+                    val sync = session.synchronize(it,time,durationMs,videoRate,seekCount,ended,
+                        enabledVoice,running,held,voice,multiSpeaker)
+                    val i = sync.line
+                    when (sync.action) {
+                        VideoAction.HOLD -> js("if(!v.paused && !v.seeking && !v.ended){v.dataset.hold='1';v.pause()}")
+                        VideoAction.RESUME -> resumeHeldVideo()
+                        VideoAction.NONE -> Unit
                     }
                     val pos=if(i<0)"间隔" else "第 ${i+1} 条"
                     val speaker = multiSpeaker.speakerAt(i)
@@ -867,8 +878,9 @@ class MainActivity : Activity() {
                         "emphasis" -> " · 强调"
                         else -> ""
                     }
-                    caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos$mood" +
+                    val description="${it.language} · 共 ${it.bounds.size/2} 条 · $pos$mood" +
                         if (speaker >= 0) " · ${multiSpeaker.speakerLabel(speaker)}" else ""
+                    if (caption.text != description) caption.text = description
                     subtitles.updateSubtitles(it, i)
                 }
                 val decision = playbackState.tick(
@@ -884,7 +896,8 @@ class MainActivity : Activity() {
                 playbackService.update(!playbackState.userPaused)
                 if (decision.playVideo) js(PLAY_VIDEO)
             }
-            timer.postDelayed(this,100)
+            if (clip != null && (foreground || serviceActive) && !timer.hasCallbacks(this))
+                timer.postDelayed(this,if (playbackState.userPaused) 350L else 100L)
         }
     }
     override fun onNewIntent(intent: Intent) {
@@ -897,9 +910,15 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun wakeClock() {
+        timer.removeCallbacks(tick)
+        timer.post(tick)
+    }
+
     override fun onResume() {
         super.onResume()
         foreground=true
+        wakeClock()
         restoreWebPlayback()
         playbackState.enterForeground()
         refreshLoginState()
@@ -938,7 +957,7 @@ class MainActivity : Activity() {
         val item = clip
         if (item != null && !isFinishing && !foreground && serviceActive && !backgroundAudio.active &&
             playbackState.backgroundWanted && !playbackState.userPaused) {
-            cancelHold()
+            session.useNativeClock(true)
             val start = resumePoint.pending.takeIf { it > 0 } ?: videoMs
             val length = maxOf(item.durationMs,script?.duration ?: 0L,track?.bounds?.lastOrNull() ?: 0L)
             val narration = enabledVoice && (track != null || script != null && !allowOriginal)
@@ -949,12 +968,17 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) analysisAudio?.trim()
+    }
+
     override fun onDestroy(){
         saveTime()
         if (PlaybackBridge.toggle === onPlaybackToggle) PlaybackBridge.toggle = null
         subtitles.close()
         backgroundPlayback(false)
-        playbackState.reset()
+        session.reset()
         generation++
         multiDialog?.dismiss()
         multiDialog = null

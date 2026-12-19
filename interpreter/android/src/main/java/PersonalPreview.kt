@@ -40,7 +40,7 @@ internal class PersonalPreview(private val cache:File,private val notice:(String
             if (seq != ticket) return@execute
             val result = runCatching {
                 val tmp = File.createTempFile("personal-", ".wav",cache)
-                try { PersonalVoices.render(v.id,"你好，今天我们来聊聊，为什么有些声音一听就能认出来。",tmp) }
+                try { PersonalVoices.render(v.id,"你好，今天我们来聊聊，为什么有些声音一听就能认出来。",tmp) { seq == ticket } }
                 catch (e:Throwable) { tmp.delete(); throw e }
                 tmp
             }

@@ -91,7 +91,8 @@ class ZonosRuntime(private val app: Context, private val root: File) {
         w.loadUrl("https://voice.invalid/index.html")
     }
 
-    @Synchronized fun run(input: ByteArray, text: String? = null): ByteArray {
+    // Accessed through the single PersonalVoices admission queue.
+    fun run(input: ByteArray, text: String? = null): ByteArray {
         check(Looper.myLooper() != Looper.getMainLooper())
         val j = Job(++seq,input,text)
         job = j

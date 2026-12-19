@@ -16,21 +16,6 @@ class AudioException(message: String) : Exception(message)
 // 16 kHz 单声道浮点 PCM；下标 0 对应视频时间 baseMs。
 class PcmWindow(val baseMs: Long, val samples: FloatArray, val sampleRate: Int = 16_000)
 
-// Only this decoder owns the buffer. Read directly when resampling to avoid
-// allocating a second full-length array at the source sample rate.
-private class FloatList(capacity: Int) {
-    private var data = FloatArray(capacity)
-    var size = 0
-        private set
-
-    fun add(value: Float) {
-        if (size == data.size) data = data.copyOf(data.size * 2)
-        data[size++] = value
-    }
-
-    operator fun get(index: Int) = data[index]
-}
-
 // 从 B 站 DASH 音轨取视频原声：解析音轨地址、下载到 cacheDir/multi-speaker/<cid>/、按媒体区间解码。
 // 独立于 WebView 播放音量，也不修改播放器状态；任何失败都抛 AudioException，由上层回退单音色。
 class AudioSource(context: Context, private val folder: String = "multi-speaker") {
@@ -186,7 +171,13 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
 
     // 解码 [startMs, endMs)：定位到窗口起点之前的同步样本，MediaCodec 输出后按时间戳裁剪，
     // 混成单声道并线性重采样到 16 kHz，输出长度固定为 (end-start)*16 个采样点。
-    fun decode(file: File, startMs: Long, endMs: Long, cancelled: () -> Boolean): PcmWindow {
+    fun decode(file: File, startMs: Long, endMs: Long, cancelled: () -> Boolean): PcmWindow =
+        decodeCached(file,startMs,endMs,null,cancelled)
+
+    internal fun decodeCached(file: File, startMs: Long, endMs: Long, windows: PcmWindowCache?,
+                              cancelled: () -> Boolean): PcmWindow {
+        if (cancelled()) throw TaskCancelled()
+        windows?.find(startMs,endMs)?.let { return it }
         if (endMs <= startMs) return PcmWindow(startMs, FloatArray(0))
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
@@ -210,6 +201,8 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
             val startUs = startMs * 1000L
             val endUs = endMs * 1000L
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val originUs = extractor.sampleTime
+            windows?.find(startMs,endMs,originUs)?.let { return it }
             val codec = MediaCodec.createDecoderByType(audioMime)
             decoder = codec
             codec.configure(format, null, null, 0)
@@ -221,14 +214,14 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
             var reachedEnd = false
             var sampleRate = 0
             var channels = 0
-            var firstUs = Long.MIN_VALUE
-            val hz = runCatching { format.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(0)
-            val reserved = (endMs - startMs).coerceAtMost(60_000) + 500
-            val mono = FloatList((reserved * hz.coerceIn(0,48_000) / 1000).toInt().coerceAtLeast(16_384))
+            val resampler = PcmResampler(startMs,endMs)
             while (!outputDone && !reachedEnd) {
                 if (cancelled()) throw TaskCancelled()
+                // Fill empty input slots before blocking for output. When no input
+                // can be queued, wait in the codec instead of spinning on the CPU.
+                var fed = false
                 if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(10_000L)
+                    val inIdx = codec.dequeueInputBuffer(0L)
                     if (inIdx >= 0) {
                         val buf = codec.getInputBuffer(inIdx)
                         if (buf == null) {
@@ -242,11 +235,12 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
                             } else {
                                 codec.queueInputBuffer(inIdx, 0, size, timeUs, 0)
                                 extractor.advance()
+                                fed = true
                             }
                         }
                     }
                 }
-                val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
+                val outIdx = codec.dequeueOutputBuffer(info, if (fed) 0L else 5_000L)
                 when {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val outFormat = codec.outputFormat
@@ -269,20 +263,7 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
                                 buf.limit(info.offset + info.size)
                                 val shorts = buf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                                 val frames = info.size / (2 * channels)
-                                val baseUs = info.presentationTimeUs
-                                for (f in 0 until frames) {
-                                    val tUs = baseUs + (f.toLong() * 1_000_000L) / sampleRate
-                                    if (tUs < 0L) continue
-                                    if (tUs > endUs + 50_000L) {
-                                        reachedEnd = true
-                                        break
-                                    }
-                                    if (firstUs == Long.MIN_VALUE) firstUs = tUs
-                                    var sum = 0
-                                    val off = f * channels
-                                    for (c in 0 until channels) sum += shorts.get(off + c).toInt()
-                                    mono.add(sum / (32768f * channels))
-                                }
+                                reachedEnd = resampler.accept(shorts,info.presentationTimeUs,frames,sampleRate,channels)
                             }
                         }
                         val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -292,28 +273,8 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
                 }
             }
 
-            if (firstUs == Long.MIN_VALUE || mono.size == 0) return PcmWindow(startMs, FloatArray(0))
-            val raw = mono
-            val outLen = ((endMs - startMs) * 16L).toInt().coerceAtLeast(0)
-            val out = FloatArray(outLen)
-            val t0 = firstUs.toDouble() / 1000.0
-            val rate = sampleRate.toDouble()
-            val last = raw.size - 1
-            for (n in 0 until outLen) {
-                if ((n and 0x3FFF) == 0 && cancelled()) throw TaskCancelled()
-                val targetMs = startMs + n / 16.0
-                val pos = (targetMs - t0) * rate / 1000.0
-                val i0 = kotlin.math.floor(pos).toInt()
-                if (i0 < 0) continue
-                if (i0 >= raw.size) break
-                if (i0 >= last) {
-                    out[n] = raw[last]
-                    continue
-                }
-                val frac = (pos - i0).toFloat()
-                out[n] = raw[i0] * (1f - frac) + raw[i0 + 1] * frac
-            }
-            return PcmWindow(startMs, out, 16_000)
+            if (cancelled()) throw TaskCancelled()
+            return resampler.finish(sampleRate).also { windows?.put(originUs,it) }
         } catch (e: TaskCancelled) {
             throw e
         } catch (e: AudioException) {

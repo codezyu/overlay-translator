@@ -34,12 +34,32 @@ class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null, pri
     private var anchor = -1
     private var limit = -1
     private var snapshot: Track? = null
-    val complete get() = minutes.size == count
+    private var provisional = -1
+    val complete get() = minutes.size == count && provisional < 0
+
+    // Only a separate tone request can use this path. Text, timing and sentence
+    // boundaries are final, so no utterance has to be generated a second time.
+    fun preview(i: Int, lines: List<Cue>) {
+        if (chinese != null || provisional >= 0 || i !in 0 until count || i in minutes) return
+        provisional = i
+        minutes[i] = lines
+        snapshot = null
+    }
     fun publish(i: Int, lines: List<Cue>) {
         require(i in 0 until count)
         minutes[i]?.let { old ->
-            val keep = unfinishedFrom(old)
-            require(keep < old.size && i+1 !in minutes && old.take(keep) == lines.take(keep))
+            if (provisional == i) {
+                provisional = -1
+                require(old.size == lines.size && old.indices.all { n ->
+                    val a = old[n]
+                    val b = lines[n]
+                    a.start == b.start && a.end == b.end && a.text == b.text && a.spoken == b.spoken &&
+                        a.reading.sameBoundary(b.reading)
+                })
+            } else {
+                val keep = unfinishedFrom(old)
+                require(keep < old.size && i+1 !in minutes && old.take(keep) == lines.take(keep))
+            }
             snapshot = null
         }
         minutes[i] = lines
@@ -116,11 +136,12 @@ private class ScriptStore(private val dir: File) {
 }
 
 class DubbingPipeline(
-    private val context: Context, private val clip: Clip, private val cookie: String?,
+    private val context: Context, private val clip: Clip, private val audio: AnalysisAudio,
     private val options: DubbingOptions, private val cancelled: () -> Boolean,
     private val position: () -> Long, private val status: (String) -> Unit,
     private val originalReady: (List<Cue>) -> Unit,
     private val publish: (Int,List<Cue>) -> Unit,
+    private val preview: (Int,List<Cue>) -> Unit,
     private val paused: () -> Boolean = { false },
     private val speed: () -> Double = { 1.0 },
     private val seek: () -> Int = { 0 },
@@ -130,7 +151,6 @@ class DubbingPipeline(
     fun run(source: SubtitleInput?, duration: Long) {
         val api = DubbingApi(options,GoSession.forClip(context,clip),cancelled)
         val book = ReadingBook(context)
-        val audio = AudioSource(context,"asr-audio")
         val embeddedChinese = source?.chinese == true
         val slot = options.slotMs(embeddedChinese)
         val adaptive = options.service == TextService.GO && (!embeddedChinese || options.polish)
@@ -254,10 +274,10 @@ class DubbingPipeline(
             publish(i,turns)
             status("已分析 $finished / ${done.size} 段 · 每段 ${slot/1000} 秒")
         }
-        val file by lazy {
-            audio.cleanup(clip.cid)
-            audio.prepare(clip,cookie,{ message, percent -> status(message + (percent?.let { " $it%" } ?: "")) },cancelled)
-        }
+        fun pcm(start: Long, end: Long, epoch: Int) =
+            audio.read(start,end,{ message, percent -> status(message + (percent?.let { " $it%" } ?: "")) }) {
+                cancelled() || seek() != epoch
+            }
         var input: SpeechInput? = null
         fun clock() = android.os.SystemClock.elapsedRealtime()
         fun cachedSource(i: Int): List<Cue>? {
@@ -265,16 +285,16 @@ class DubbingPipeline(
             if (byMinute != null) return byMinute[i].orEmpty()
             return raw.read("$prefix$i") ?: if (slot != WINDOW_MS) legacy(i,raw.read("m${i/2}")) else null
         }
-        fun recognize(i: Int): List<Cue> {
+        fun recognize(i: Int, epoch: Int = seek()): List<Cue> {
             val start = i*slot
             val end = minOf(start+slot,duration)
             val cached = cachedSource(i)
             if (cached != null) return cached
             val began = clock()
             if (input == null) input = SpeechInput(context,options.recognition,api)
-            val pcm = audio.decode(file,start,end,cancelled)
+            val pcm = pcm(start,end,epoch)
             status("识别人声 · 第 ${i+1} / ${done.size} 段")
-            val cues = input!!.scan(pcm,cancelled) { a,b,recognize ->
+            val cues = input!!.scan(pcm,{ cancelled() || seek() != epoch }) { a,b,recognize ->
                 val key = "u$a-$b"
                 raw.read(key)?.singleOrNull()?.text ?: recognize().also {
                     if (it.isNotBlank()) raw.save(key,listOf(Cue(a,b,it)))
@@ -291,7 +311,7 @@ class DubbingPipeline(
             if (byMinute != null || i !in done.indices || done[i] || i in sources || i in ahead) return
             ahead[i] = recognizer.submit<List<Cue>> {
                 if (cancelled() || seek() != epoch) throw TaskCancelled()
-                recognize(i)
+                recognize(i,epoch)
             }
         }
         fun sourceAt(i: Int): List<Cue> {
@@ -317,7 +337,7 @@ class DubbingPipeline(
                                 ?: other.read(token)?.singleOrNull()?.text
                                 ?: if (alternateAvailable) runCatching {
                                     if (backup == null) backup = SpeechInput(context,alternateMode,api)
-                                    val pcm = audio.decode(file,cue.start,cue.end,cancelled)
+                                    val pcm = pcm(cue.start,cue.end,seek())
                                     backup!!.recognizeClip(pcm).also {
                                         if (it.isNotBlank()) other.save(token,listOf(Cue(cue.start,cue.end,it)))
                                     }
@@ -509,6 +529,8 @@ class DubbingPipeline(
                 }.also { if (valid) sentences.save(key(i),it) }
                 val mergedTone = if (options.combineTone(chinese)) combinedTones(planned,boundaries) else null
                 val output = mergedTone ?: if (options.tone == AnalysisMode.GO) {
+                    if (!options.waitAll && !embeddedChinese && i == current && seek() == epoch)
+                        preview(i,planned.flatMap(::dialogueTurns))
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
                     val result = optionalAnalysis(PromptTask.TONE,options.toneId,
                         """${options.prompt(PromptTask.TONE)}。每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",

@@ -4,7 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 
-internal class CloudSpeechQueue(private val synthesis:SpeechSynthesis) {
+internal class CloudSpeechQueue(private val synthesis:SpeechSynthesis, private val discard:(File)->Unit) {
     private val main = Handler(Looper.getMainLooper())
     private var cloudJob: CloudSpeech? = null
     private val blocked = mutableMapOf<String,String>()
@@ -38,7 +38,7 @@ internal class CloudSpeechQueue(private val synthesis:SpeechSynthesis) {
             }
             main.post {
                 if (cloudJob !== call || !active()) {
-                    file.delete()
+                    discard(file)
                     return@post
                 }
                 cloudJob = null

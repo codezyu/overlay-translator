@@ -53,6 +53,11 @@ class RoleMemory {
     private val entries = mutableListOf<Saved>()
     private val bindings = mutableMapOf<Int,Saved>()
 
+    internal fun snapshot() = RoleMemory().also {
+        it.entries.addAll(entries)
+        it.bindings.putAll(bindings)
+    }
+
     fun manual() = bindings.mapValues { it.value.voice }
 
     fun choose(id: Int, voice: RoleVoice?, turns: List<Turn>) {

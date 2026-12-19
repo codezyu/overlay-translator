@@ -14,7 +14,17 @@
             <TextView style="@style/Line" android:layout_marginTop="6dp" android:text="粘贴链接，或从 B 站分享给同传。"/>
         </LinearLayout>
         <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="12dp">
-            <EditText android:id="@+id/link" android:layout_width="0dp" android:layout_weight="1" android:layout_height="50dp" android:background="@drawable/panel" android:paddingHorizontal="16dp" android:hint="B 站链接或 BV 号" android:textColorHint="#9FACBF" android:textSize="15sp" android:singleLine="true" android:imeOptions="actionGo"/>
+            <FrameLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="50dp"
+                android:background="@drawable/panel">
+                <EditText android:id="@+id/link" android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:background="@null" android:paddingHorizontal="16dp" android:hint="@string/video_link_hint"
+                    android:textColorHint="#9FACBF" android:textSize="15sp" android:singleLine="true"
+                    android:inputType="textNoSuggestions" android:importantForAutofill="no" android:imeOptions="actionGo"/>
+                <ImageButton android:id="@+id/clear_link" android:layout_width="48dp" android:layout_height="48dp"
+                    android:layout_gravity="end|center_vertical" android:src="@android:drawable/ic_menu_close_clear_cancel"
+                    android:tint="#BBC9D4" android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/clear_video_link" android:visibility="gone"/>
+            </FrameLayout>
             <Button android:id="@+id/load" style="@style/Action.Primary" android:layout_width="94dp" android:layout_weight="0" android:layout_marginStart="8dp" android:text="打开视频" android:enabled="false"/>
         </LinearLayout>
         <TextView android:id="@+id/video_title" style="@style/Heading" android:visibility="gone" android:layout_marginTop="16dp" android:layout_marginBottom="10dp" android:maxLines="2" android:ellipsize="end"/>

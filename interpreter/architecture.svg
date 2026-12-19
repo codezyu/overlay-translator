@@ -1,67 +1,151 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="950" viewBox="0 0 1320 950">
-<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#526783"/></marker></defs>
-<rect width="1320" height="950" fill="#f3f6fb"/><g font-family="PingFang SC, Microsoft YaHei, sans-serif" fill="#142d49">
-<text x="60" y="65" text-anchor="start" font-size="36" fill="#142d49">同传   /   播放与配音架构</text>
-<text x="1260" y="63" text-anchor="end" font-size="19" fill="#526783">ANDROID     ·     0.22.7</text>
-<rect x="60" y="110" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
-<text x="240" y="152" text-anchor="middle" font-size="24" fill="#285fa9">播放时钟</text>
-<text x="240" y="187" text-anchor="middle" font-size="16" fill="#526783">PlayerScript · BackgroundAudio</text>
-<rect x="480" y="110" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
-<text x="660" y="152" text-anchor="middle" font-size="24" fill="#285fa9">字幕与识别</text>
-<text x="660" y="187" text-anchor="middle" font-size="16" fill="#526783">DubbingPipeline</text>
-<rect x="900" y="110" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
-<text x="1080" y="152" text-anchor="middle" font-size="24" fill="#285fa9">角色判断与翻译</text>
-<text x="1080" y="187" text-anchor="middle" font-size="16" fill="#526783">MultiSpeakerEngine · Go</text>
-<rect x="60" y="274" width="360" height="104" rx="16" stroke="#087766"  fill="white"/>
-<text x="240" y="316" text-anchor="middle" font-size="24" fill="#087766">个人音色库</text>
-<text x="240" y="351" text-anchor="middle" font-size="16" fill="#526783">PersonalVoices · ZonosRuntime</text>
-<rect x="480" y="274" width="360" height="104" rx="16" stroke="#087766"  fill="white"/>
-<text x="660" y="316" text-anchor="middle" font-size="24" fill="#087766">默认音色与角色指定</text>
-<text x="660" y="351" text-anchor="middle" font-size="16" fill="#526783">RoleMemory · mixedCastVoices</text>
-<rect x="900" y="274" width="360" height="104" rx="16" stroke="#087766"  fill="white"/>
-<text x="1080" y="316" text-anchor="middle" font-size="24" fill="#087766">逐句选择音色</text>
-<text x="1080" y="351" text-anchor="middle" font-size="16" fill="#526783">Narrator · backupVoice</text>
-<rect x="60" y="438" width="360" height="104" rx="16" stroke="#854692"  fill="white"/>
-<text x="240" y="480" text-anchor="middle" font-size="24" fill="#854692">连续播放与停顿</text>
-<text x="240" y="515" text-anchor="middle" font-size="16" fill="#526783">SpeechPlanner · MediaLinePlayer</text>
-<rect x="480" y="438" width="360" height="104" rx="16" stroke="#854692"  fill="white"/>
-<text x="660" y="480" text-anchor="middle" font-size="24" fill="#854692">响度平衡与裁剪</text>
-<text x="660" y="515" text-anchor="middle" font-size="16" fill="#526783">SpeechOutput · VoiceBalance</text>
-<rect x="900" y="438" width="360" height="104" rx="16" stroke="#854692"  fill="white"/>
-<text x="1080" y="480" text-anchor="middle" font-size="24" fill="#854692">读法与语音合成</text>
-<text x="1080" y="515" text-anchor="middle" font-size="16" fill="#526783">ReadingBook · SpeechSynthesis</text>
-<rect x="60" y="602" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
-<text x="240" y="644" text-anchor="middle" font-size="24" fill="#285fa9">实际播放音色</text>
-<text x="240" y="679" text-anchor="middle" font-size="16" fill="#526783">VoicePlaybackState</text>
-<rect x="480" y="602" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
-<text x="660" y="644" text-anchor="middle" font-size="24" fill="#285fa9">主界面与多人配音</text>
-<text x="660" y="679" text-anchor="middle" font-size="16" fill="#526783">MainActivity · MultiSpeakerDialog</text>
-<rect x="900" y="602" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
-<text x="1080" y="644" text-anchor="middle" font-size="24" fill="#285fa9">字幕与原声音量</text>
-<text x="1080" y="679" text-anchor="middle" font-size="16" fill="#526783">SubtitlePanel · OriginalVolumeControls</text>
-<rect x="60" y="766" width="360" height="104" rx="16" stroke="#526783" stroke-dasharray="7 6" fill="white"/>
-<text x="240" y="808" text-anchor="middle" font-size="24" fill="#526783">播放会话</text>
-<text x="240" y="843" text-anchor="middle" font-size="16" fill="#526783">从 MainActivity 拆出</text>
-<rect x="480" y="766" width="360" height="104" rx="16" stroke="#526783" stroke-dasharray="7 6" fill="white"/>
-<text x="660" y="808" text-anchor="middle" font-size="24" fill="#526783">合成调度与缓存</text>
-<text x="660" y="843" text-anchor="middle" font-size="16" fill="#526783">从 Narrator 拆出</text>
-<rect x="900" y="766" width="360" height="104" rx="16" stroke="#526783" stroke-dasharray="7 6" fill="white"/>
-<text x="1080" y="808" text-anchor="middle" font-size="24" fill="#526783">样本筛选</text>
-<text x="1080" y="843" text-anchor="middle" font-size="16" fill="#526783">从 MultiSpeakerEngine 拆出</text>
-<path d="M420 162h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M840 162h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M1080 214v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M420 326h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M840 326h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M1080 378v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M900 490h-58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M480 490h-58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M240 542v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M420 654h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M840 654h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<path d="M240 214v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
-<text x="259" y="250" text-anchor="start" font-size="16" fill="#087766">可选提取</text>
-<text x="450" y="259" text-anchor="middle" font-size="16" fill="#087766">手动选用</text>
-<text x="60" y="748" text-anchor="start" font-size="19" fill="#526783">下一步拆分</text>
-<text x="60" y="916" text-anchor="start" font-size="20" fill="#526783">音色提取独立运行。播放时显示实际音色，临时回退不会覆盖角色配置。</text>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:lang="zh-CN" width="1320" height="1536" viewBox="0 0 1320 1536" role="img" aria-labelledby="doc-title doc-desc">
+<title id="doc-title">同传  /  播放与线程架构</title><desc id="doc-desc">触控直接反馈。前后台共用一个播放会话，后台任务按下一句的开播时间排队。</desc>
+<style>
+    text{font-family:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif}
+    a:hover rect.panel, a:focus rect.panel {stroke:#1b63b7;stroke-width:3}
+    a{text-decoration:none}
+    </style><defs>
+<marker id="headm" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L12 6L0 12Z" fill="#1553a1"/></marker>
+<marker id="headb" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L12 6L0 12Z" fill="#006b61"/></marker>
+<marker id="headg" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L12 6L0 12Z" fill="#6940a7"/></marker>
+<marker id="headw" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L12 6L0 12Z" fill="#984714"/></marker>
+<marker id="headn" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L12 6L0 12Z" fill="#415b71"/></marker>
+</defs>
+<rect x="0" y="0" width="1320" height="1536" rx="0" fill="#f5f8fb" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1320" height="136" rx="0" fill="#102e45" stroke="none" stroke-width="1"/>
+<rect x="48" y="30" width="6" height="76" rx="3" fill="#71d6c1" stroke="none" stroke-width="1"/>
+<text x="75" y="65" text-anchor="start" fill="#ffffff" font-size="38" font-weight="700">同传  /  播放与线程架构</text>
+<text x="76" y="104" text-anchor="start" fill="#d4e5f2" font-size="21" font-weight="500">触控直接反馈。前后台共用一个播放会话，后台任务按下一句的开播时间排队。</text>
+<rect x="1028" y="39" width="244" height="52" rx="14" fill="#23485e" stroke="none" stroke-width="1"/>
+<text x="1150" y="73" text-anchor="middle" fill="#dffaf5" font-size="21" font-weight="700">02   ·   0.23.0  实现</text>
+<rect x="48" y="161" width="14" height="14" rx="4" fill="#1553a1" stroke="none" stroke-width="1"/>
+<text x="71" y="175" text-anchor="start" fill="#354f63" font-size="18" font-weight="600">主线程</text>
+<rect x="194" y="161" width="14" height="14" rx="4" fill="#006b61" stroke="none" stroke-width="1"/>
+<text x="217" y="175" text-anchor="start" fill="#354f63" font-size="18" font-weight="600">后台任务</text>
+<rect x="356" y="161" width="14" height="14" rx="4" fill="#6940a7" stroke="none" stroke-width="1"/>
+<text x="379" y="175" text-anchor="start" fill="#354f63" font-size="18" font-weight="600">独占资源</text>
+<rect x="517" y="161" width="14" height="14" rx="4" fill="#984714" stroke="none" stroke-width="1"/>
+<text x="540" y="175" text-anchor="start" fill="#354f63" font-size="18" font-weight="600">调度规则</text>
+<text x="1271" y="175" text-anchor="end" fill="#50677b" font-size="18" font-weight="500">实线为主要流程，虚线为按需处理或复用</text>
+<path d="M632 267 L687 267" fill="none" stroke="#1553a1" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headm)" marker-start="url(#headm)" />
+<path d="M338 334 L338 371" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  />
+<path d="M664 476 L664 513" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
+<path d="M48 426 L23 426 L23 743 L45 743" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
+<path d="M338 650 L338 687" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
+<path d="M980 650 L980 687" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
+<path d="M632 758 L687 758" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
+<path d="M338 826 L338 865" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  />
+<path d="M980 826 L980 865" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
+<path d="M242 1004 L242 1042" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  />
+<path d="M242 1181 L242 1220" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  />
+<path d="M660 1004 L660 1042" fill="none" stroke="#6940a7" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headg)"  />
+<path d="M660 1181 L660 1220" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  />
+<path d="M1078 1004 L1078 1042" fill="none" stroke="#006b61" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headb)"  stroke-dasharray="7 7"/>
+<path d="M884 1113 L857 1113" fill="none" stroke="#6940a7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" marker-end="url(#headg)"  stroke-dasharray="7 7"/>
+<path d="M1272 1274 L1296 1274 L1296 267 L1275 267" fill="none" stroke="#1553a1" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" marker-end="url(#headm)"  />
+<a id="commands" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/MainActivity.kt#L803" target="_blank"><title>触控与画面 · MainActivity:803</title>
+<rect class="panel" x="48" y="202" width="582" height="132" rx="17" fill="#fff" stroke="#acc8ee" stroke-width="1.8"/>
+<rect x="49" y="220" width="6" height="96" rx="3" fill="#1553a1" stroke="none" stroke-width="1"/>
+<text x="73" y="244" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">触控与画面</text>
+<rect x="500" y="217" width="110" height="34" rx="17.0" fill="#eaf3ff" stroke="none" stroke-width="1"/>
+<text x="555.0" y="240.3" text-anchor="middle" fill="#1553a1" font-size="18" font-weight="650">主线程</text>
+<text x="73" y="283" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">暂停、跳转、换视频先响应，再处理后台任务。</text>
+<text x="73" y="316" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">只更新有变化的字幕、角色和进度。</text>
+</a>
+<a id="session" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/PlaybackSession.kt#L65" target="_blank"><title>统一播放会话 · PlaybackSession:65</title>
+<rect class="panel" x="690" y="202" width="582" height="132" rx="17" fill="#fff" stroke="#acc8ee" stroke-width="1.8"/>
+<rect x="691" y="220" width="6" height="96" rx="3" fill="#1553a1" stroke="none" stroke-width="1"/>
+<text x="715" y="244" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">统一播放会话</text>
+<rect x="1053" y="217" width="199" height="34" rx="17.0" fill="#eaf3ff" stroke="none" stroke-width="1"/>
+<text x="1152.5" y="240.3" text-anchor="middle" fill="#1553a1" font-size="18" font-weight="650">主线程 · 轻量状态</text>
+<text x="715" y="283" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">前台接 WebView，后台接原生时钟。</text>
+<text x="715" y="316" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">切视频或跳转后，拒收旧会话、旧位置的结果。</text>
+</a>
+<a id="input" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/MainActivity.kt#L567" target="_blank"><title>链接、字幕和音轨 · MainActivity:567</title>
+<rect class="panel" x="48" y="374" width="1224" height="102" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
+<rect x="49" y="392" width="6" height="66" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
+<text x="73" y="416" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">链接、字幕和音轨</text>
+<rect x="1070" y="389" width="182" height="34" rx="17.0" fill="#e6f6f1" stroke="none" stroke-width="1"/>
+<text x="1161.0" y="412.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">复用 I/O 池 × 2</text>
+<text x="73" y="455" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">已有字幕直接送到中文脚本。识别与分人复用同一音轨。B 站缓冲时，暂缓新一轮声纹分析。</text>
+</a>
+<a id="pcm" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/AnalysisAudio.kt#L64" target="_blank"><title>按需共享音频解码 · AnalysisAudio:64</title>
+<rect class="panel" x="48" y="516" width="1224" height="134" rx="17" fill="#fff" stroke="#cbbbea" stroke-width="1.8"/>
+<rect x="49" y="534" width="6" height="98" rx="3" fill="#6940a7" stroke="none" stroke-width="1"/>
+<text x="73" y="558" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">按需共享音频解码</text>
+<rect x="947" y="531" width="305" height="34" rx="17.0" fill="#f3eeff" stroke="none" stroke-width="1"/>
+<text x="1099.5" y="554.3" text-anchor="middle" fill="#6940a7" font-size="18" font-weight="650">后台串行 · 按需解码</text>
+<text x="73" y="597" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">语音识别、复核和声纹分析共享 16 kHz 单声道 PCM。缓存须覆盖整段且解码起点兼容，避免改变识别结果。</text>
+<text x="73" y="630" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">流式重采样只保留相邻采样。仅做声纹时最多缓存 5 秒，含语音识别时最多 60 秒。原声播放器独立解码。</text>
+</a>
+<a id="text" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/DubbingPipeline.kt#L42" target="_blank"><title>优先生成当前脚本 · DubbingPipeline:42</title>
+<rect class="panel" x="48" y="690" width="582" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
+<rect x="49" y="708" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
+<text x="73" y="732" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">优先生成当前脚本</text>
+<rect x="411" y="705" width="199" height="34" rx="17.0" fill="#e6f6f1" stroke="none" stroke-width="1"/>
+<text x="510.5" y="728.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">识别、脚本各 × 1</text>
+<text x="73" y="771" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">优先完成当前句所需的识别、翻译和断句。</text>
+<text x="73" y="804" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">独立语气请求可晚到，保留未完成的尾句。</text>
+</a>
+<a id="roles" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/RoleProjection.kt#L110" target="_blank"><title>后台合并角色 · RoleProjection:110</title>
+<rect class="panel" x="690" y="690" width="582" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
+<rect x="691" y="708" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
+<text x="715" y="732" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">后台合并角色</text>
+<rect x="1000" y="705" width="252" height="34" rx="17.0" fill="#e6f6f1" stroke="none" stroke-width="1"/>
+<text x="1126.0" y="728.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">复用线程池 · 串行合并</text>
+<text x="715" y="771" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">低优先级线程提取声纹，角色和画像各一队。</text>
+<text x="715" y="804" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">合并声纹、Go 判断与人工修正，提交最新结果。</text>
+</a>
+<a id="plan" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/SpeechScheduler.kt#L36" target="_blank"><title>按连续可播时长调度合成 · SpeechScheduler:36</title>
+<rect class="panel" x="48" y="868" width="1224" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
+<rect x="49" y="886" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
+<text x="73" y="910" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">按连续可播时长调度合成</text>
+<rect x="951" y="883" width="301" height="34" rx="17.0" fill="#e6f6f1" stroke="none" stroke-width="1"/>
+<text x="1101.5" y="906.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">后台串行决策 · 按事件唤醒</text>
+<text x="73" y="949" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">提交当前句前检查脚本和音色版本。合成完成就安排下一句，无需等待下一轮播放器查询。</text>
+<text x="73" y="982" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">当前句优先，其次补齐后续缺口。有余量才做画像和自动增强。暂停、跳转或切换音色时重新检查队列。</text>
+</a>
+<a id="tts" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/SpeechWorkers.kt#L7" target="_blank"><title>本地与云端 · SpeechWorkers:7</title>
+<rect class="panel" x="48" y="1045" width="388" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
+<rect x="49" y="1063" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
+<text x="73" y="1087" text-anchor="start" fill="#122d43" font-size="25" font-weight="700">本地与云端</text>
+<rect x="295" y="1060" width="121" height="34" rx="17.0" fill="#e6f6f1" stroke="none" stroke-width="1"/>
+<text x="355.5" y="1083.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">各自排队</text>
+<text x="73" y="1126" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">保留现有引擎和失败回退。</text>
+<text x="73" y="1159" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">视频卡顿时收紧远处预取。</text>
+</a>
+<a id="zonos" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/VoiceAdmission.kt#L12" target="_blank"><title>个人音色 · VoiceAdmission:12</title>
+<rect class="panel" x="466" y="1045" width="388" height="136" rx="17" fill="#fff" stroke="#cbbbea" stroke-width="1.8"/>
+<rect x="467" y="1063" width="6" height="100" rx="3" fill="#6940a7" stroke="none" stroke-width="1"/>
+<text x="491" y="1087" text-anchor="start" fill="#122d43" font-size="25" font-weight="700">个人音色</text>
+<rect x="686" y="1060" width="148" height="34" rx="17.0" fill="#f3eeff" stroke="none" stroke-width="1"/>
+<text x="760.0" y="1083.3" text-anchor="middle" fill="#6940a7" font-size="18" font-weight="650">ZONOS × 1</text>
+<text x="491" y="1126" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">配音、试听和提取统一排队。</text>
+<text x="491" y="1159" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">先检查任务是否过期再运行。</text>
+</a>
+<a id="aux" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/PlaybackBudget.kt#L41" target="_blank"><title>可延后任务 · PlaybackBudget:41</title>
+<rect class="panel" x="884" y="1045" width="388" height="136" rx="17" fill="#fff" stroke="#a9dace" stroke-width="1.8"/>
+<rect x="885" y="1063" width="6" height="100" rx="3" fill="#006b61" stroke="none" stroke-width="1"/>
+<text x="909" y="1087" text-anchor="start" fill="#122d43" font-size="25" font-weight="700">可延后任务</text>
+<rect x="1124" y="1060" width="128" height="34" rx="17.0" fill="#e6f6f1" stroke="none" stroke-width="1"/>
+<text x="1188.0" y="1083.3" text-anchor="middle" fill="#006b61" font-size="18" font-weight="650">低优先级</text>
+<text x="909" y="1126" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">画像和自动增强可以等待。</text>
+<text x="909" y="1159" text-anchor="start" fill="#354f63" font-size="20" font-weight="500">提取走左侧引擎，只更新音色库。</text>
+</a>
+<a id="return" xlink:href="https://github.com/codezyu/overlay-translator/blob/interpreter-0.23.0/interpreter/android/src/main/java/Narrator.kt#L323" target="_blank"><title>按版本接收结果，交还播放会话 · Narrator:323</title>
+<rect class="panel" x="48" y="1223" width="1224" height="102" rx="17" fill="#fff" stroke="#acc8ee" stroke-width="1.8"/>
+<rect x="49" y="1241" width="6" height="66" rx="3" fill="#1553a1" stroke="none" stroke-width="1"/>
+<text x="73" y="1265" text-anchor="start" fill="#122d43" font-size="26" font-weight="700">按版本接收结果，交还播放会话</text>
+<rect x="981" y="1238" width="271" height="34" rx="17.0" fill="#eaf3ff" stroke="none" stroke-width="1"/>
+<text x="1116.5" y="1261.3" text-anchor="middle" fill="#1553a1" font-size="18" font-weight="650">主线程 · 只接收有效变更</text>
+<text x="73" y="1304" text-anchor="start" fill="#354f63" font-size="21" font-weight="500">音频准备好才计入可播时长。正在朗读的句子保持原音色，手选角色音色从下一句生效。后台增强不触发自动换声。</text>
+</a>
+<rect x="48" y="1354" width="599" height="92" rx="15" fill="#fff2df" stroke="#ecc493" stroke-width="1.5"/>
+<text x="71" y="1389" text-anchor="start" fill="#984714" font-size="22" font-weight="700">余量不足时  /  保住当前播放</text>
+<text x="71" y="1423" text-anchor="start" fill="#724523" font-size="19" font-weight="500">先做即将缺失的字幕或配音，暂缓新一轮画像和增强。</text>
+<rect x="670" y="1354" width="602" height="92" rx="15" fill="#fff2df" stroke="#ecc493" stroke-width="1.5"/>
+<text x="693" y="1389" text-anchor="start" fill="#984714" font-size="22" font-weight="700">余量恢复时  /  逐步放开预取</text>
+<text x="693" y="1423" text-anchor="start" fill="#724523" font-size="19" font-weight="500">余量稳定 1.5 秒后，再放行自动提取和增强。</text>
+<text x="48" y="1508" text-anchor="start" fill="#50677b" font-size="17" font-weight="500">队列标记工作归属。原生模型和 WebView 内部还有计算线程。播放与角色调度复用现有执行器。</text>
+<text x="1272" y="1508" text-anchor="end" fill="#50677b" font-size="17" font-weight="650">INTERPRETER   /   0.23.0</text>
+</svg>
