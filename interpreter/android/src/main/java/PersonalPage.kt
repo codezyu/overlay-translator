@@ -105,14 +105,19 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                     setOnCheckedChangeListener { _,on -> lib.automatic = on; engine.refreshPersonal(); draw() }
                 })
                 root.addView(page.text("开启多人配音和本地声纹分析后生效。提取和收藏都不会换声。在多人配音中选择后使用，收藏后可跨视频选用。",14f))
-                if (lib.automatic) {
+                run {
                     root.addView(Switch(this).apply {
-                        text = "深度提取"
+                        text = "自动生成并更新增强版"
+                        isEnabled = lib.automatic
                         isChecked = lib.deep
                         setPadding(0,page.dp(14),0,page.dp(8))
-                        setOnCheckedChangeListener { _,on -> lib.deep = on; engine.refreshPersonal() }
+                        setOnCheckedChangeListener { _,on -> lib.deep = on; engine.refreshPersonal(); draw() }
                     })
-                    root.addView(page.text("跳过前 20 秒，比较多段 4.5 至 8 秒的独白。找到更清晰的候选时另存一份增强版，不覆盖原声。无法完全排除配乐。",13f))
+                    root.addView(page.text(when {
+                        !lib.automatic -> "请先开启自动提取视频角色原声。"
+                        !lib.deep -> "已停止生成和更新，保存的增强版仍可使用。"
+                        else -> "跳过前 20 秒，持续比较独白。质量明显提升才更新。每个角色保留一份增强版，收藏或已选用的音色保持不变。"
+                    },13f))
                 }
                 row(root,"导入单人音频" to {
                     stop()
@@ -130,6 +135,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                 root.addView(page.text("建议 5 至 10 秒清晰独白。只取前 10 秒，文件上限 50 MB。",13f))
             }
         }
+        if (lib.records.isNotEmpty()) root.addView(page.text("评分参考时长、有效人声占比和音量变化，不能判断音色相似度或完全排除配乐。",13f))
         if (lib.records.isEmpty()) root.addView(page.text("\n暂无个人音色",16f))
         for (section in listOf("我的收藏","视频角色","本地导入")) {
             val list = lib.records.filter { it.section == section }
@@ -144,6 +150,14 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                 root.addView(card,LinearLayout.LayoutParams(-1,-2).apply { topMargin = page.dp(12) })
                 card.addView(page.text(v.name+"  ·  "+(v.type?.title ?: "未分类"),16f,"#F5F8FF"))
                 card.addView(page.text("%.1f 秒  ·  %s".format(v.seconds,v.source),13f).apply { maxLines = 2 })
+                val score = v.quality?.let { "样本评分 ${qualityPoints(it)}/100" } ?: "评分中"
+                val state = when {
+                    !v.owner.endsWith(":deep") -> ""
+                    engine.protectedVoice(v) -> "  ·  已锁定"
+                    lib.available && lib.automatic && lib.deep -> "  ·  可自动更新"
+                    else -> "  ·  已暂停更新"
+                }
+                card.addView(page.text(score+state,13f,"#A8BFFF"))
                 fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
                 if (lib.available) row(card,"原声" to { stop(); play(lib.file(v.id,"wav")) },
                     "中文试听" to { preview(v) },

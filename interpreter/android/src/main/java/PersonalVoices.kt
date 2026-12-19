@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 import org.json.JSONObject
 
 data class PersonalVoice(val id:String, val name:String, val type:VoiceType?, val source:String,
-                         val owner:String, val favorite:Boolean, val seconds:Double) {
+                         val owner:String, val favorite:Boolean, val seconds:Double, val quality:Double? = null) {
     val section get() = if (favorite) "我的收藏" else if (owner.isEmpty()) "本地导入" else "视频角色"
     fun pack() = VoicePack(id,"我的音色 · $name",source,VoicePackKind.ZONOS,1,"个人音色",
         emptyList(),emptyList(),personalType=type)
@@ -71,16 +71,37 @@ object PersonalVoices {
                 val o = JSONObject(v as String)
                 require(file(id,"npy").length()==896L)
                 PersonalVoice(id,o.getString("name"),VoiceType.entries.find { it.name==o.optString("type") },
-                    o.getString("source"),o.getString("owner"),o.getBoolean("favorite"),o.getDouble("seconds"))
+                    o.getString("source"),o.getString("owner"),o.getBoolean("favorite"),o.getDouble("seconds"),
+                    o.optDouble("quality").takeIf { it.isFinite() })
             }.getOrNull()
+        }
+        // Upgrade metadata from 0.22.4 without regenerating voices or blocking startup.
+        for (old in records.filter { it.quality == null }) worker.execute {
+            val score = runCatching { sampleQuality(referencePcm(file(old.id,"wav").readBytes())) }.getOrNull()
+            if (score != null) main.post {
+                records.find { it.id == old.id && it.quality == null }?.let { save(it.copy(quality=score)) }
+            }
         }
         VoicePackDownloads.get(app).addListener { available = VoicePackStore(app).installedDir(model)!=null }
     }
     fun save(v:PersonalVoice) {
+        if (records.any { it.id == v.id }) publish(v,null)
+    }
+    private fun publish(v:PersonalVoice,previous:PersonalVoice?) {
         val json = JSONObject().put("name",v.name).put("type",v.type?.name).put("source",v.source)
             .put("owner",v.owner).put("favorite",v.favorite).put("seconds",v.seconds)
-        prefs.edit().putString(v.id,json.toString()).remove("skip-${v.owner}").apply()
-        records = listOf(v)+records.filterNot { it.id==v.id }
+        v.quality?.let { json.put("quality",it) }
+        val editor = prefs.edit().putString(v.id,json.toString()).remove("skip-${v.owner}")
+        if (previous != null) editor.remove(previous.id)
+        editor.apply()
+        records = listOf(v)+records.filterNot { it.id==v.id || it.id==previous?.id }
+        if (previous != null) worker.execute {
+            // Flush the metadata swap before removing the previous pair of files.
+            if (prefs.edit().commit()) {
+                file(previous.id,"wav").delete()
+                file(previous.id,"npy").delete()
+            }
+        }
         listeners.toList().forEach { it() }
     }
     fun suppressed(owner:String) = prefs.getBoolean("skip-$owner",false)
@@ -98,7 +119,8 @@ object PersonalVoices {
     }
     private val pending = mutableSetOf<String>()
     fun create(owner:String,name:String,source:String,favorite:Boolean,load:()->FloatArray,
-               fromAuto:Boolean = false, result:(Result<PersonalVoice>)->Unit) {
+               fromAuto:Boolean = false, previous:PersonalVoice? = null,
+               accept:()->Boolean = { true }, result:(Result<PersonalVoice>)->Unit) {
         if (owner.isNotEmpty() && !pending.add(owner)) {
             result(Result.failure(Exception("正在提取，请稍后再试")))
             return
@@ -112,16 +134,20 @@ object PersonalVoices {
                 val embedding=runtime.run(wav)
                 file(id,"wav").writeBytes(wav)
                 file(id,"npy").writeBytes(embedding)
-                PersonalVoice(id,name,voiceRegister(sample,16000),source,owner,favorite,sample.size/16000.0)
+                PersonalVoice(id,previous?.name ?: name,previous?.type ?: voiceRegister(sample,16000),
+                    source,owner,favorite,sample.size/16000.0,sampleQuality(sample))
             }.onFailure { file(id,"wav").delete();file(id,"npy").delete() }
             main.post {
                 pending.remove(owner)
-                if (fromAuto && (!automatic || !available || (owner.endsWith(":deep") && (!deep || records.none { it.owner == owner.removeSuffix(":deep") })))) {
+                val stopped = fromAuto && (!automatic || !available || suppressed(owner) ||
+                    (owner.endsWith(":deep") && (!deep || records.none { it.owner == owner.removeSuffix(":deep") })))
+                val stale = owner.isNotEmpty() && records.find { it.owner == owner } != previous
+                if (stopped || stale || !accept()) {
                     file(id,"wav").delete()
                     file(id,"npy").delete()
-                    result(Result.failure(Exception("自动提取已关闭")))
+                    result(Result.failure(Exception("已停止更新，保留原音色")))
                 } else {
-                    attempt.onSuccess(::save)
+                    attempt.onSuccess { publish(it,previous) }
                     result(attempt)
                 }
             }

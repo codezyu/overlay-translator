@@ -831,7 +831,8 @@ class MultiSpeakerEngine(context: Context) {
             saved != null -> "已提取原声 · %.1f 秒".format(saved.seconds) +
                 (if (manualVoices()[id]?.packId == saved.id) " · 已选用" else " · 可在音色列表选用") +
                 when {
-                    PersonalVoices.records.any { it.owner == "$key:deep" } -> " · 增强版已生成"
+                    deepStatus[key] == "正在生成增强版" && PersonalVoices.deep -> " · 正在生成增强版"
+                    PersonalVoices.records.any { it.owner == "$key:deep" } -> " · 已有增强版"
                     PersonalVoices.deep && PersonalVoices.automatic -> " · " + (deepStatus[key] ?: "正在筛选独白")
                     else -> ""
                 }
@@ -878,25 +879,39 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
 
+    fun protectedVoice(v:PersonalVoice):Boolean =
+        v.favorite || packId == v.id || manualVoices().values.any { it.packId == v.id } ||
+            locks.assigned.values.any { it.packId == v.id } || selectionUses(v.id,prefs.all)
+
     private fun tryDeep(id:Int,original:PersonalVoice) {
         val local = sampleIds[id] ?: return
         val best = candidates[local] ?: return
         val key = original.owner
         val enhanced = "$key:deep"
         if ((compared[local] ?: 0) < 2 || PersonalVoices.suppressed(enhanced) ||
-            PersonalVoices.records.any { it.owner == enhanced } ||
             best.quality <= (checked[key] ?: 0.0) || deepStatus[key] == "正在生成增强版") return
+        val old = PersonalVoices.records.find { it.owner == enhanced }
+        if (!canImprove(best,old,false)) {
+            if (old?.favorite != true) checked[key] = best.quality
+            return
+        }
+        if (old != null && protectedVoice(old)) return
+        val baseline = old ?: original
+        val session = sessionId
         checked[key] = best.quality
         deepStatus[key] = "正在生成增强版"
         PersonalVoices.create(enhanced,original.name+" · 增强版",
             mediaTime(best.start)+" · "+original.source,false,{
-                check(beatsReference(best,PersonalVoices.file(original.id,"wav").readBytes())) { "继续寻找更清晰的独白" }
+                check(beatsReference(best,PersonalVoices.file(baseline.id,"wav").readBytes())) { "继续寻找更清晰的独白" }
                 best.pcm
-            },true) { result ->
-            if (!closed && owner(id)==key) {
+            },true,previous=old,accept={
+                !closed && session == sessionId && sampleIds[id] == local && personal(id)?.id == original.id &&
+                    (old == null || !protectedVoice(old))
+            }) { result ->
+            if (!closed && session == sessionId && owner(id)==key) {
                 deepStatus[key] = result.exceptionOrNull()?.message?.take(45) ?: "增强版已生成"
-                if (result.isFailure && PersonalVoices.deep && PersonalVoices.automatic &&
-                    personal(id)?.id == original.id) tryDeep(id,original)
+                if (PersonalVoices.deep && PersonalVoices.automatic && personal(id)?.id == original.id)
+                    tryDeep(id,original)
                 notifyListeners()
             }
         }
