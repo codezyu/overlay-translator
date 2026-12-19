@@ -41,9 +41,11 @@
             <LinearLayout style="@style/Section">
                 <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="音色与试听"/>
                 <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="#A8B5C7" android:textSize="13sp"/>
+                <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_marginTop="8dp" android:textColor="#EFF4FF" android:text="视频原声"/>
                 <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="6dp">
-                    <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_width="wrap_content" android:textColor="#EFF4FF" android:text="视频原声    20%"/>
-                    <SeekBar android:id="@+id/volume" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:contentDescription="视频原声音量" android:max="100" android:progress="20"/>
+                    <Button android:id="@+id/volume_down" style="@style/Action" android:layout_width="48dp" android:layout_weight="0" android:text="−" android:textSize="22sp" android:contentDescription="原声降低一个百分点"/>
+                    <SeekBar android:id="@+id/volume" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:contentDescription="视频原声音量" android:saveEnabled="false"/>
+                    <Button android:id="@+id/volume_up" style="@style/Action" android:layout_width="48dp" android:layout_weight="0" android:text="+" android:textSize="22sp" android:contentDescription="原声提高一个百分点"/>
                 </LinearLayout>
             </LinearLayout>
             <TextView style="@style/Heading" android:layout_marginTop="24dp" android:text="配音设置"/>
