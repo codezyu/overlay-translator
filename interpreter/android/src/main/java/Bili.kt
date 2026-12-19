@@ -81,7 +81,8 @@ object Bili {
             chineseRank(track.getString("lan")) != null && !englishScript(segments.map { it.getString("content") }), track.optString("id_str") + ":" + track.getString("lan"))
     }
 
-    const val PLAYER_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    // playurl 返回 PC 网页版 DASH 流。音轨 CDN 对相同链接使用移动版 UA 时会返回 403。
+    const val PLAYER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     // DASH 音轨列表：只取 AAC（mp4a），按码率从低到高，方便设备解码并减少流量。
     fun audio(clip: Clip, cookie: String?): List<BiliAudio> {
