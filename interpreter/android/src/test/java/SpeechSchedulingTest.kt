@@ -20,7 +20,7 @@ class SpeechSchedulingTest {
     }
 
     @Test fun idleWorkNeedsStableHeadroomAndYieldsImmediatelyToBuffering() {
-        val budget = PlaybackBudget()
+        val budget = ResourceScheduler()
         budget.update(0,16000,1.0,true,false)
         assertFalse(budget.spare)
         budget.update(1600,16000,1.0,true,false)
@@ -131,7 +131,7 @@ class SpeechSchedulingTest {
     }
 
     @Test fun measuredLatencyAndPlaybackSpeedBoundDistantLocalWork() {
-        val b = PlaybackBudget()
+        val b = ResourceScheduler()
         assertEquals(30_000L,b.horizon(1.0))
         assertEquals(45_000L,b.horizon(1.5))
         b.measuredSpeech(12_000)

@@ -9,7 +9,7 @@ import org.json.JSONObject
 
 // One Go request in flight alongside the independent translation and audio workers.
 // Schedule only nearby chunks. Never block playback on a model response.
-class CastWorker(context: Context, private val budget: PlaybackBudget, private val changed: () -> Unit) {
+class CastWorker(context: Context, private val budget: ResourceScheduler, private val changed: () -> Unit) {
     private val app = context.applicationContext
     private val dir = File(context.cacheDir,"speaker-text")
     private var item: Clip? = null

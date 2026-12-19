@@ -10,6 +10,12 @@ function npy(v){
  const h="{'descr': '<f4', 'fortran_order': False, 'shape': (192,), }".padEnd(117)+'\n'
  const bytes=new Uint8Array(128+v.byteLength);bytes.set(Array.from('\x93NUMPY\x01\x00\x76\x00'+h,c=>c.charCodeAt(0)));bytes.set(new Uint8Array(v.buffer,v.byteOffset,v.byteLength),128);return encode(bytes)
 }
+window.warmVoice=async id=>{
+ try{
+  await engine.init(()=>{},{base,cache:false})
+  Voice.finish(id,'')
+ }catch(e){Voice.finish(id,String(e.message))}
+}
 window.processVoice=async(id,text)=>{
  try{
   if(!navigator.gpu)throw Error('请升级 Android System WebView，当前版本不支持 WebGPU')

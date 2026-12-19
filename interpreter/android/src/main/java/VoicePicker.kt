@@ -91,7 +91,9 @@ class VoicePicker(
                 }
             }
             val current = ids.indexOf(choice.engine).let { if (it >= 0) it else 0 }
-            choose("语音引擎", labels, current) { i ->
+            val hint = if (PersonalVoices.available && PersonalVoices.records.any { !it.favorite })
+                "要在这里选择个人音色，请先到「个人音色库」收藏。" else null
+            choose("语音引擎", labels, current, hint) { i ->
                 if (ids[i] != choice.engine) connect(choice.inEngine(ids[i]))
             }
         }
@@ -162,8 +164,16 @@ class VoicePicker(
         connect(choice)
     }
 
-    private fun choose(title: String, labels: List<String>, index: Int, select: (Int) -> Unit) {
+    private fun choose(title: String, labels: List<String>, index: Int, hint: String? = null, select: (Int) -> Unit) {
         submenu = AlertDialog.Builder(activity).setTitle(title)
+            .apply {
+                if (hint != null) setView(TextView(activity).apply {
+                    text = hint
+                    textSize = 13f
+                    val pad = (24 * resources.displayMetrics.density).toInt()
+                    setPadding(pad,pad/3,pad,pad/3)
+                })
+            }
             .setSingleChoiceItems(labels.toTypedArray(), index) { d, i ->
                 d.dismiss()
                 select(i)

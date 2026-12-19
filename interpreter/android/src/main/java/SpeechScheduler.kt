@@ -9,7 +9,8 @@ import java.util.concurrent.RejectedExecutionException
 internal class SpeechDemand(
     val track: Track, val cursor: Int, val ready: Set<Int>, val failures: Set<Int>,
     val ends: Map<Int,Int>, val position: Long, val playing: Boolean, val busy: Boolean,
-    val speakers: IntArray?, val voices: Map<Int,RoleVoice>, val fallback: RoleVoice, val horizon: Long = 30_000L
+    val speakers: IntArray?, val voices: Map<Int,RoleVoice>, val fallback: RoleVoice, val horizon: Long = 30_000L,
+    val pending: Map<Int,RoleVoice> = emptyMap()
 ) {
     fun voice(i: Int) = speakers?.getOrNull(i)?.let { voices[it] } ?: fallback
 }
@@ -50,11 +51,13 @@ internal class SpeechScheduler(
 
     private fun plan(d: SpeechDemand): SpeechPlan? {
         val t = d.track
-        val i = prefetch.next(t.bounds,d.cursor,d.ready,d.failures,d.ends,d.position,
+        // Skip work already dispatched, but never include it in the playable reserve.
+        val i = prefetch.next(t.bounds,d.cursor,d.ready+d.pending.keys,d.failures,d.ends,d.position,
             d.playing,d.busy,d.horizon) { CloudProvider.from(d.voice(it).packId) != null } ?: return null
         // Paused playback can warm the current local sentence, never empty a full queue of work.
         if (!d.playing && i != d.cursor) return null
         val selected = d.voice(i)
+        if (!ResourceScheduler.accepts(selected,d.pending.values)) return null
         val end = t.sentenceEnd(i,d.speakers)
         val cloud = CloudProvider.from(selected.packId) != null
         val line = (i..end).joinToString("") {

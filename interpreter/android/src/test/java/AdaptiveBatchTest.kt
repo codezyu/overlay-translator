@@ -16,7 +16,8 @@ class AdaptiveBatchTest {
         assertEquals(60_000L,pacer.target(120_000,false,1.0,1.0))
         pacer.measure(30_000,60_000,true)
         assertEquals(30_000L,pacer.target(120_000,false,1.0,0.0))
-        assertEquals(300_000L,pacer.target(120_000,true,1.0,0.0))
+        assertEquals(30_000L,pacer.target(120_000,true,1.0,0.0))
+        assertEquals(300_000L,pacer.target(120_000,true,1.0,0.0,waitAll=true))
         assertEquals(30_000L,pacer.target(0,true,1.0,0.0))
     }
 
@@ -38,20 +39,21 @@ class AdaptiveBatchTest {
 
     @Test fun retriesPreserveOrderAndStopOnPermanentError() {
         val attempts = mutableListOf<Int>()
-        val ids = retryHalves(75,{false},{ attempts.add(it) }) { start,end ->
+        val ids = requestBatch(75,{false},{ attempts.add(it.count) }) { start,end ->
             if (end-start > 38) throw java.net.SocketTimeoutException()
             if (start == 0 && end == 37) emptyList() else (start until end).toList()
         }
-        assertEquals((0 until 75).toList(),ids)
+        assertEquals((0 until 75).toList(),ids.rows)
+        assertTrue(ids.retried)
         assertEquals(listOf(75,37),attempts)
         var calls = 0
-        val result = runCatching { retryHalves<Int>(75,{false},{}) { _,_ ->
+        val result = runCatching { requestBatch<Int>(75,{false},{}) { _,_ ->
             calls++
             error("授权失败")
         } }
         assertTrue(result.isFailure)
         assertEquals(1,calls)
-        assertTrue(runCatching { retryHalves<Int>(8,{true},{}) { _,_ -> error("unexpected") } }
+        assertTrue(runCatching { requestBatch<Int>(8,{true},{}) { _,_ -> error("unexpected") } }
             .exceptionOrNull() is TaskCancelled)
     }
 

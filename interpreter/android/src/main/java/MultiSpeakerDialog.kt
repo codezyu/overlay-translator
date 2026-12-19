@@ -448,6 +448,15 @@ class MultiSpeakerDialog(
             textSize = 14f
             text = row.voice?.let { "当前 · " + engine.voiceLabel(it) } ?: "选择音色后可试听"
         }
+        val details = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(hint)
+            if (PersonalVoices.available) addView(TextView(activity).apply {
+                text = "本视频提取的音色可直接选。要用其他视频的音色，请先在「个人音色库」收藏。"
+                textSize = 13f
+                setPadding(dp(24),0,dp(24),dp(10))
+            })
+        }
         val picker = AlertDialog.Builder(activity)
             .setTitle("说话人 ${row.id + 1} · 选择音色")
             .setSingleChoiceItems(options.map { it.first }.toTypedArray(), initial) { dialog, index ->
@@ -463,7 +472,7 @@ class MultiSpeakerDialog(
                 alert.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = pending != null
                 alert.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
             }
-            .setView(hint)
+            .setView(details)
             .setNeutralButton("试听", null)
             .setNegativeButton("取消", null)
             .setPositiveButton("确认使用") { _, _ ->

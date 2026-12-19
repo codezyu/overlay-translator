@@ -76,7 +76,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                     setPadding(0,page.dp(16),0,page.dp(12))
                     setOnCheckedChangeListener { _,on -> lib.automatic = on; engine.refreshPersonal(); draw() }
                 })
-                root.addView(page.text("开启多人配音和本地声纹分析后生效。提取和收藏都不会换声。在多人配音中选择后使用，收藏后可跨视频选用。",14f))
+                root.addView(page.text("需要开启多人配音和本地声纹分析。提取或收藏不会自动换声。",14f))
                 run {
                     root.addView(Switch(this).apply {
                         text = "自动生成并更新增强版"
@@ -107,7 +107,10 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                 root.addView(page.text("建议 5 至 10 秒清晰独白。只取前 10 秒，文件上限 50 MB。",13f))
             }
         }
-        if (lib.records.isNotEmpty()) root.addView(page.text("评分参考时长、有效人声占比和音量变化，不能判断音色相似度或完全排除配乐。",13f))
+        if (lib.records.isNotEmpty()) {
+            root.addView(page.text("在其他视频中给角色选用这个音色，请先点「收藏」。",14f,"#76E4C9"))
+            root.addView(page.text("评分参考时长、有效人声占比和音量变化，不能判断音色相似度或完全排除配乐。",13f))
+        }
         if (lib.records.isEmpty()) root.addView(page.text("\n暂无个人音色",16f))
         val groups = VoiceDisplay.groups(lib.records,current())
         for (section in listOf("我的收藏","视频角色","本地导入")) {
@@ -153,6 +156,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                     val collect = (if (v.favorite) "取消收藏" else "收藏") to {
                         save(v.copy(favorite=!v.favorite))
                         if (v.favorite) notice("已取消收藏，保留样本和原有选音")
+                        else notice("已收藏，可在其他视频的「多人配音」中选用")
                     }
                     if (v == versions.first() && versions.size>1) {
                         row(card,collect,(if (key in expanded) "收起版本" else "查看版本 (${versions.size})") to {

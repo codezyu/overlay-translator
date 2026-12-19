@@ -7,7 +7,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.io.File
 
-class Narrator(context: Context, private val budget: PlaybackBudget, private val onChoice: (VoiceChoice) -> Unit,
+class Narrator(context: Context, private val budget: ResourceScheduler, private val onChoice: (VoiceChoice) -> Unit,
                private val status: (String) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val cache = context.cacheDir
@@ -21,19 +21,10 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     private val ready = mutableMapOf<Int, PreparedSpeech>()
     private val ends = mutableMapOf<Int,Int>()
     private val failedVoice = mutableMapOf<Int, RoleVoice>()
-    @Volatile private var pending: Job? = null
-    private var jobSeq = 0
-    private data class Job(val index: Int, val file: File, val voice: RoleVoice, val seq: Int,
-                           val started: Long = android.os.SystemClock.elapsedRealtime(),
-                           val tried:Set<String> = emptySet(), var durationMs:Int = 0, val rendered:RoleVoice = voice)
-    @Volatile var preparedUntil: Long? = null
-        private set
-    @Volatile var synthesisCost = 0.0
-        private set
-
+    private val jobs = SpeechJobs()
     private fun updateReserve(t: Track, cursor: Int) {
-        preparedUntil = continuousAudioEnd(t.bounds,cursor,ready.keys,ends)
-        budget.update(android.os.SystemClock.elapsedRealtime(),(preparedUntil ?: now)-now,rate,playing,videoUnderLoad)
+        val end = continuousAudioEnd(t.bounds,cursor,ready.keys,ends)
+        budget.playback(android.os.SystemClock.elapsedRealtime(),now,end,rate,playing,videoUnderLoad)
     }
     // 多人配音方案：字幕行 -> 全局说话人编号，说话人 -> 独立的音色包和 sid。planTrack 与当前 Track 不同时不生效。
     private var planTrack: Track? = null
@@ -65,8 +56,11 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         onStartSpeaking = { idx ->
             ready[idx]?.let { item ->
                 val role = lineSpeakers?.getOrNull(idx)?.takeIf { it >= 0 && track===planTrack }
-                val active = PlayingVoice(idx,role,item.requested,item.rendered,defaultVoice())
+                val active = PlayingVoice(idx,role,item.requested,item.rendered,defaultVoice(),
+                    role != null && speakerVoices[role] == item.requested,item.reason)
                 output.publish(active)
+                android.util.Log.d("VoiceRoute","start=$idx role=${role ?: -1} assigned=${active.assigned} " +
+                    "match=${item.requested==item.rendered} personal=${item.rendered.packId.startsWith("personal-")}")
                 status("第 ${idx+1} 条 · "+active.describe { it.playbackLabel(services) })
             }
         },
@@ -95,8 +89,12 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         } else restoreVoice(saved)
     }
 
-    fun videoRequested() = startup.videoRequested {
-        if (!closed) restoreVoice()
+    fun videoRequested() {
+        if (closed) return
+        val saved = app.savedVoice()
+        startup.videoRequested { restoreVoice(saved) }
+        if (budget.shouldWarm(localPackId(saved.engine)))
+            PersonalVoices.preparePlayback()
     }
 
     private fun restoreVoice(saved: VoiceChoice = app.savedVoice()) {
@@ -193,7 +191,6 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
 
     fun useLocal(pack: VoicePack, sid: Int) {
         if (closed) return
-        synthesis.retryPersonal()
         val target = normalizeLocalSid(pack, sid)
         val currentPack = localPack
         if (local != null && currentPack?.id == pack.id && engineReady) {
@@ -251,8 +248,8 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         val token = startup.changeEngine()
         val rawSid = requested.name?.toIntOrNull()
         status("正在加载本地音色…")
+        synthesis.releaseSpare()
         localWork.execute {
-            synthesis.releaseSpare()
             val pack = VoicePackCatalog.byId(packId)
             val store = VoicePackStore(app)
             val loaded = pack?.let { p ->
@@ -317,8 +314,8 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
 
     private fun finishSystem(id: String, ok: Boolean) {
         main.post {
-            val job = pending
-            if (job == null || job.file.name != id) {
+            val job = jobs.byFile(id)
+            if (job == null) {
                 scheduler.discard(File(cache,id))
                 return@post
             }
@@ -329,30 +326,22 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         }
     }
 
-    // 只接受仍是当前 pending 的任务结果；过期任务的文件直接删除，不覆盖新任务或清空它的状态。
-    private fun finishJob(job: Job, ok: Boolean, detail: String? = null) {
-        if (closed) {
+    // A later role may finish first. Only SpeechQueue advances the playback cursor.
+    private fun finishJob(job: SpeechJob, ok: Boolean, detail: String? = null) {
+        if (closed || !jobs.remove(job)) {
             scheduler.discard(job.file)
             return
         }
-        if (pending !== job) {
-            scheduler.discard(job.file)
-            return
-        }
-        pending = null
+        scheduler.invalidate()
         val current = if (track != null) resolvedVoice(job.index) else job.voice
         if (ok && current == job.voice) {
-            if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
-            ready[job.index] = PreparedSpeech(job.file,job.voice,job.rendered)
+            if (job.index == queue?.next) status("中文语音已生成，等待字幕时间点")
+            ready[job.index] = PreparedSpeech(job.file,job.voice,job.rendered,job.fallbackReason)
             track?.let { t ->
                 val end = ends[job.index] ?: job.index
                 planner.measured(t,job.index,end,job.durationMs)
-                budget.measuredSpeech(android.os.SystemClock.elapsedRealtime()-job.started)
                 val ms = t.bounds[end*2+1] - t.bounds[job.index*2]
-                if (ms > 0) {
-                    val ratio = (android.os.SystemClock.elapsedRealtime()-job.started).toDouble()/ms
-                    synthesisCost = if (synthesisCost == 0.0) ratio else synthesisCost*0.8+ratio*0.2
-                }
+                budget.measuredSpeech(android.os.SystemClock.elapsedRealtime()-job.started,ms)
             }
         } else if (current != job.voice) {
             scheduler.discard(job.file)
@@ -368,22 +357,24 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         if (playing && ok) prepareAhead(t,q.next)
     }
 
-    private fun cancelPending() {
-        cloud.cancel()
+    private fun cancelPending(index: Int? = null) {
         scheduler.invalidate()
-        scheduler.discard(pending?.file)
-        pending = null
+        for (i in jobs.indices) {
+            if (index != null && i != index) continue
+            val job = jobs[i] ?: continue
+            jobs.remove(job)
+            if (CloudProvider.from(job.rendered.packId) != null) cloud.cancel()
+            scheduler.discard(job.file)
+        }
     }
 
     // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
     fun reset() {
         playing = false
         budget.reset()
-        preparedUntil = null
-        synthesisCost = 0.0
         playback.clear()
         output.publish(null)
-        localWork.execute { synthesis.releaseSpare() }
+        synthesis.releaseSpare()
         if (engineReady) speech?.engine?.stop()
         cancelPending()
         cloud.clearFailures()
@@ -402,6 +393,8 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     fun setSpeakerPlan(track: Track?, lines: IntArray?, voices: Map<Int, RoleVoice>) {
         if (planTrack === track && lineSpeakers === lines && speakerVoices == voices) return
         planTrack = track
+        if (track != null && voices.values.any { budget.shouldWarm(it.packId) } &&
+            speakerVoices.values.none { it.packId.startsWith("personal-") }) PersonalVoices.preparePlayback()
         // RoleProjection publishes a new array only when assignments change.
         lineSpeakers = lines
         speakerVoices = voices
@@ -409,7 +402,6 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     }
 
     fun retrySelection(role:Int) {
-        synthesis.retryPersonal()
         reconcile(role)
     }
 
@@ -421,7 +413,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         val indices = HashSet<Int>()
         indices.addAll(ready.keys)
         indices.addAll(failedVoice.keys)
-        pending?.let { indices.add(it.index) }
+        indices.addAll(jobs.indices)
         for (i in indices) {
             if (i < q.next || i == playback.line) continue
             val want = resolvedVoice(i)
@@ -430,9 +422,9 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
             if (ready[i]?.invalidFor(want,changed,retry)==true) {
                 scheduler.discard(ready.remove(i)?.file)
             }
-            val job = pending
-            if (job != null && job.index == i && (job.voice != want || changed || (retry && job.rendered!=want))) {
-                cancelPending()
+            val job = jobs[i]
+            if (job != null && (job.voice != want || changed || (retry && job.rendered!=want))) {
+                cancelPending(i)
             }
             val fSid = failedVoice[i]
             if (fSid != null && (retry || fSid != want)) failedVoice.remove(i)
@@ -449,46 +441,54 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         return defaultVoice()
     }
 
-    private fun synthesizeCloud(job: Job, line: String, target: RoleVoice) {
-        cloud.submit(services.cloud(target.packId),target,line,job.file,{ pending === job }) { ok,ms,detail ->
+    private fun synthesizeCloud(job: SpeechJob, line: String, target: RoleVoice) {
+        cloud.submit(services.cloud(target.packId),target,line,job.file,{ jobs.active(job) }) { ok,ms,detail ->
             job.durationMs = ms
             finishJob(job,ok,detail)
         }
     }
 
-    private fun recover(job:Job,line:String,target:RoleVoice,slow:Boolean=false) {
-        if (closed || pending !== job) return
+    private fun recover(job:SpeechJob,line:String,target:RoleVoice,slow:Boolean=false) {
+        if (closed || !jobs.active(job)) return
         val preferred = defaultVoice()
         val attempted = job.tried + target.packId
         val type = VoicePackCatalog.byId(job.voice.packId)?.voiceType()
-        val personal = !slow && synthesis.personalReady()
+        val personal = !slow && !target.packId.startsWith("personal-")
+        val role = lineSpeakers?.getOrNull(job.index)
+        val reason = job.fallbackReason ?: if (slow) "合成超时" else "原音色不可用"
         synthesis.workers.systemAudio.execute {
-            if (pending !== job) return@execute
+            if (!jobs.active(job)) return@execute
             val options = installed + listOfNotNull(VoicePackCatalog.byId(preferred.packId)?.takeIf {
                 it.kind==VoicePackKind.ZONOS && VoicePackStore(app).installedDir(it)!=null
             })
-            val other = backupVoice(preferred,attempted,type,options,personal)
             val scratch = scheduler.scratch()
             main.post {
-                if (closed || pending !== job) scheduler.discard(scratch)
+                if (closed || !jobs.active(job)) scheduler.discard(scratch)
                 else if (scratch == null) finishJob(job,false,"无法写入临时配音")
-                else replaceJob(job,line,attempted,other,scratch)
+                else {
+                    val reserved = speakerVoices.filterKeys { it != role }.values.toMutableSet()
+                    for ((i,voice) in jobs.voices) if (lineSpeakers?.getOrNull(i) != role) reserved.add(voice)
+                    for ((i,item) in ready) if (lineSpeakers?.getOrNull(i) != role) reserved.add(item.rendered)
+                    val other = backupVoice(preferred,attempted,type,options,personal,reserved)
+                    replaceJob(job,line,attempted,other,scratch,reason)
+                }
             }
         }
     }
 
-    private fun replaceJob(job:Job,line:String,attempted:Set<String>,other:RoleVoice?,scratch:File) {
-        val replacement = job.copy(file=scratch,tried=attempted,durationMs=0,rendered=other ?: RoleVoice("",0))
-        pending = replacement
+    private fun replaceJob(job:SpeechJob,line:String,attempted:Set<String>,other:RoleVoice?,scratch:File,reason:String) {
+        val replacement = job.copy(file=scratch,tried=attempted,durationMs=0,rendered=other ?: RoleVoice("",0),
+            fallbackReason=reason)
+        jobs.replace(job,replacement)
         scheduler.discard(job.file)
         if (other != null) {
-            status("原音色暂不可用，改用${other.label()}")
+            if (queue?.next == job.index) status("$reason，改用${other.label()}")
             synthesize(replacement,line,other)
             return
         }
         status("本地音色暂不可用，尝试系统中文语音")
         fun useSystem(session:ChineseSpeech) {
-            if (pending !== replacement || closed) return
+            if (!jobs.active(replacement) || closed) return
             if (session.engine.synthesizeToFile(line,android.os.Bundle(),scratch,scratch.name)!=TextToSpeech.SUCCESS)
                 finishJob(replacement,false,"系统中文语音不可用")
         }
@@ -502,14 +502,14 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
                 } else {
                     session.close()
                     systemBackup=null
-                    if (pending===replacement) finishJob(replacement,false,"没有可用的中文语音")
+                    if (jobs.active(replacement)) finishJob(replacement,false,"没有可用的中文语音")
                 }
             }
         }
-        main.postDelayed({ if (pending===replacement) finishJob(replacement,false,"系统中文语音超时") },15000)
+        main.postDelayed({ if (jobs.active(replacement)) finishJob(replacement,false,"系统中文语音超时") },15000)
     }
 
-    private fun synthesize(job: Job, line: String, target: RoleVoice) {
+    private fun synthesize(job: SpeechJob, line: String, target: RoleVoice) {
         if (CloudProvider.from(target.packId) != null) {
             synthesizeCloud(job,line,target)
             return
@@ -528,20 +528,22 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         }
         val primary = local.takeIf { pack.id == localPack?.id }
         synthesis.local(pack,primary,target,line,job.file,queue?.next==job.index,
-            active = { pending===job }) { ok,slow,ms ->
+            active = { jobs.active(job) }) { ok,slow,ms ->
             job.durationMs = ms
-            if (!ok && !closed && pending===job) recover(job,line,target,slow)
+            if (!ok && !closed && jobs.active(job)) recover(job,line,target,slow)
             else finishJob(job,ok)
         }
     }
 
     private fun prepareAhead(t: Track, cursor: Int) {
-        if (closed || pending != null || cursor !in t.lines.indices || !scheduler.available()) return
+        if (closed || !budget.canSynthesize(jobs.size,playing,videoUnderLoad) || cursor !in t.lines.indices || !scheduler.available()) return
         val demand = SpeechDemand(t,cursor,ready.keys.toSet(),failedVoice.keys.toSet(),ends.toMap(),
-            now,playing,videoUnderLoad,lineSpeakers.takeIf { planTrack === t },speakerVoices,defaultVoice(),budget.horizon(rate))
+            now,playing,videoUnderLoad,lineSpeakers.takeIf { planTrack === t },speakerVoices,defaultVoice(),
+            budget.horizon(rate),jobs.voices)
         scheduler.submit(demand) { plan ->
             val i = plan.index
-            if (closed || track !== t || queue?.next != cursor || pending != null || i in ready ||
+            if (closed || track !== t || queue?.next != cursor || jobs[i] != null || i in ready ||
+                !budget.canSynthesize(jobs.size,playing,videoUnderLoad) || !ResourceScheduler.accepts(plan.voice,jobs.voices.values) ||
                 resolvedVoice(i) != plan.voice || (demand.playing && !playing)) {
                 scheduler.discard(plan.file)
                 return@submit
@@ -553,10 +555,12 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
                 return@submit
             }
             ends[i] = plan.end
-            val job = Job(i,file,plan.voice,++jobSeq)
-            pending = job
-            if (ready.isEmpty()) status("正在合成第 ${i+1} 条中文语音")
+            val job = SpeechJob(i,file,plan.voice,android.os.SystemClock.elapsedRealtime())
+            jobs.start(job)
+            android.util.Log.d("VoiceRoute","queued=$i jobs=${jobs.size} aheadMs=${(t.bounds[i*2]-now).coerceAtLeast(0L)}")
+            if (i == cursor) status("正在合成第 ${i+1} 条中文语音")
             synthesize(job,plan.line,plan.voice)
+            if (playing && jobs.active(job)) prepareAhead(t,cursor)
         }
     }
 
@@ -565,7 +569,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
         if (track !== old) return
         scheduler.invalidate()
         queue?.extend(updated.bounds)
-        val prepared = ready.keys.toList() + listOfNotNull(pending?.index) + failedVoice.keys
+        val prepared = ready.keys.toList() + jobs.indices + failedVoice.keys
         for (i in prepared) {
             if (i == playback.line || i !in old.lines.indices) continue
             if ((i..(ends[i] ?: i)).all {
@@ -573,7 +577,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
             }) continue
             scheduler.discard(ready.remove(i)?.file)
             failedVoice.remove(i)
-            if (pending?.index == i) cancelPending()
+            if (jobs[i] != null) cancelPending(i)
         }
         track = updated
     }
@@ -599,6 +603,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
             q.advance()
         }
         ends.keys.removeAll { it < q.next }
+        for (i in jobs.indices) if (i < q.next) cancelPending(i)
         ready.keys.filter { it < q.next }.forEach {
             scheduler.discard(ready.remove(it)?.file)
         }
@@ -621,8 +626,9 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     fun lag(): Long {
         val q = queue ?: return 0L
         playback.lag(now, q)?.let { return it }
-        // 还没有播放器实例时沿用旧规则：当前句已合成才按起播后经过的时间估算。
-        return if (q.next in ready) q.lag(now, 0, 0) else 0L
+        // Slow local synthesis must not let video run far ahead of the dialogue.
+        return if (q.next in ready || jobs[q.next]?.voice?.packId?.startsWith("personal-") == true)
+            q.lag(now, 0, 0) else 0L
     }
 
     fun setGain(value: Float) = playback.setGain(value)
@@ -630,7 +636,7 @@ class Narrator(context: Context, private val budget: PlaybackBudget, private val
     fun pause() {
         if (playing) scheduler.invalidate()
         playing = false
-        budget.reset()
+        budget.pause()
         playback.pause()
     }
 

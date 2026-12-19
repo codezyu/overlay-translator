@@ -3,21 +3,23 @@ package app.interpreter.bili
 import java.io.File
 
 // The request controls invalidation. Only the rendered voice describes what the listener hears.
-data class PreparedSpeech(val file:File,val requested:RoleVoice,val rendered:RoleVoice) {
+data class PreparedSpeech(val file:File,val requested:RoleVoice,val rendered:RoleVoice,val reason:String?=null) {
     fun delete() = file.delete()
     fun invalidFor(wanted:RoleVoice,changed:Boolean,retry:Boolean) =
         changed || requested!=wanted || (retry && rendered!=wanted)
 }
 
-data class PlayingVoice(val index:Int,val role:Int?,val requested:RoleVoice,val rendered:RoleVoice,val default:RoleVoice) {
+data class PlayingVoice(val index:Int,val role:Int?,val requested:RoleVoice,val rendered:RoleVoice,val default:RoleVoice,
+                        val assigned:Boolean=false,val reason:String?=null) {
     fun describe(label:(RoleVoice)->String):String {
         val source = when {
             requested!=rendered && rendered==default -> "回退到默认"
             requested!=rendered -> "备用音色"
+            assigned && rendered==default -> "角色音色（与默认相同）"
             rendered==default -> "默认音色"
             else -> "角色音色"
         }
-        return "$source · ${label(rendered)}"
+        return listOfNotNull(reason.takeIf { requested!=rendered },source,label(rendered)).joinToString(" · ")
     }
 }
 

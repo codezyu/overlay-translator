@@ -16,6 +16,7 @@ class ZonosRuntime(private val app: Context, private val root: File) {
     private val main = Handler(Looper.getMainLooper())
     private var view: WebView? = null
     private var ready = false
+    @Volatile private var initialized = false
     private var seq = 0
     private class Job(val id: Int, val data: ByteArray, val text: String?) {
         val done = CountDownLatch(1)
@@ -25,12 +26,17 @@ class ZonosRuntime(private val app: Context, private val root: File) {
     @Volatile private var job: Job? = null
     private val idle = Runnable { if (job == null) dispose() }
     private fun dispose() {
+        initialized = false
         view?.destroy()
         view = null
         ready = false
     }
     private fun dispatch() {
         val j = job ?: return
+        if (j.text == "") {
+            view?.evaluateJavascript("window.warmVoice(${j.id})", null)
+            return
+        }
         val text = j.text?.let { JSONObject.quote(it) } ?: "null"
         view?.evaluateJavascript("window.processVoice(${j.id},$text)", null)
     }
@@ -92,7 +98,11 @@ class ZonosRuntime(private val app: Context, private val root: File) {
     }
 
     // Accessed through the single PersonalVoices admission queue.
-    fun run(input: ByteArray, text: String? = null): ByteArray {
+    internal fun warmUp() {
+        if (!initialized) run(ByteArray(0),"",40L)
+    }
+
+    fun run(input: ByteArray, text: String? = null, timeoutSeconds: Long = 90): ByteArray {
         check(Looper.myLooper() != Looper.getMainLooper())
         val j = Job(++seq,input,text)
         job = j
@@ -102,8 +112,11 @@ class ZonosRuntime(private val app: Context, private val root: File) {
                 .onFailure { Bridge().finish(j.id,"无法启动 WebView") }
         }
         try {
-            check(j.done.await(90,TimeUnit.SECONDS)) { "ZONOS3 超时，请检查 WebView 和模型" }
+            if (!j.done.await(timeoutSeconds,TimeUnit.SECONDS))
+                throw java.util.concurrent.TimeoutException("ZONOS3 超时，请检查 WebView 和模型")
             check(j.error.isBlank()) { j.error.take(150) }
+            if (text != null) initialized = true
+            if (text == "") return ByteArray(0)
             return Base64.decode(j.result.toString(),Base64.DEFAULT).also {
                 check(if (text == null) it.size == 896 else it.size > 44) { "音色数据不完整" }
             }

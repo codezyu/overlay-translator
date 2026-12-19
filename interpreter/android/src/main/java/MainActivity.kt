@@ -113,7 +113,7 @@ class MainActivity : Activity() {
     private var voicePicker: VoicePicker? = null
     private var foreground = false
     private val session = PlaybackSession()
-    private val budget = PlaybackBudget()
+    private val budget = ResourceScheduler()
     private val playbackState get() = session.state
     private val backgroundAudio by lazy { BackgroundAudio(applicationContext,worker) }
     private var videoMs = 0L
@@ -682,8 +682,7 @@ class MainActivity : Activity() {
                                 { minute, lines -> deliver(minute,lines,true) },
                                 paused = { playbackState.userPaused || config.waitAll },
                                 speed = { analysisRate }, seek = { seekCount },
-                                audioEnd = { if (enabledVoice && !config.waitAll) voice.preparedUntil else null },
-                                audioCost = { if (enabledVoice) voice.synthesisCost else 0.0 }).run(prepared?.second ?: source,duration)
+                                resources = budget, voiceEnabled = { enabledVoice }).run(prepared?.second ?: source,duration)
                         } catch (e: Exception) { report(e) { analyze(true) } }
                     }
                 }
@@ -1002,7 +1001,10 @@ class MainActivity : Activity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) analysisAudio?.trim()
+        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            budget.memoryPressure(SystemClock.elapsedRealtime())
+            analysisAudio?.trim()
+        }
     }
 
     override fun onDestroy(){

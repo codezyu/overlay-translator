@@ -40,6 +40,15 @@ object PersonalVoices {
     private lateinit var root:File
     private lateinit var runtime:ZonosRuntime
     private val admission = VoiceAdmission()
+    private val warming = java.util.concurrent.atomic.AtomicBoolean()
+    internal fun preparePlayback() {
+        if (!available || !warming.compareAndSet(false,true)) return
+        worker.execute {
+            try {
+                runCatching { admission.run(VoicePriority.NEXT,{available}) { runtime.warmUp() } }
+            } finally { warming.set(false) }
+        }
+    }
     internal fun playback(active: Boolean) = admission.playback(active)
     private val worker by lazy { Executors.newSingleThreadExecutor() }
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -119,7 +128,10 @@ object PersonalVoices {
                active:()->Boolean = { true }) {
         val wav = admission.run(priority,active) {
             check(available && records.any { it.id==id }) { "音色或引擎不可用" }
-            runtime.run(file(id,"npy").readBytes(),text)
+            // Count inference time only after admission, never cache lookups or
+            // another role's queue time. A failed utterance cannot disable others.
+            val timeout = if (priority == VoicePriority.CURRENT || priority == VoicePriority.NEXT) 40L else 90L
+            runtime.run(file(id,"npy").readBytes(),text,timeout)
         }
         if (!active()) throw TaskCancelled()
         out.writeBytes(wav)
@@ -127,7 +139,7 @@ object PersonalVoices {
     private val pending = mutableSetOf<String>()
     fun create(owner:String,name:String,source:String,favorite:Boolean,load:()->FloatArray,
                fromAuto:Boolean = false, previous:PersonalVoice? = null,
-               budget:PlaybackBudget? = null, active:()->Boolean = { true },
+               budget:ResourceScheduler? = null, active:()->Boolean = { true },
                accept:()->Boolean = { true }, result:(Result<PersonalVoice>)->Unit) {
         if (owner.isNotEmpty() && !pending.add(owner)) {
             result(Result.failure(Exception("正在提取，请稍后再试")))

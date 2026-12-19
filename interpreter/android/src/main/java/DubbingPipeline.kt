@@ -145,8 +145,8 @@ class DubbingPipeline(
     private val paused: () -> Boolean = { false },
     private val speed: () -> Double = { 1.0 },
     private val seek: () -> Int = { 0 },
-    private val audioEnd: () -> Long? = { null },
-    private val audioCost: () -> Double = { 0.0 }
+    private val resources: ResourceScheduler = ResourceScheduler(),
+    private val voiceEnabled: () -> Boolean = { true }
 ) {
     fun run(source: SubtitleInput?, duration: Long) {
         val api = DubbingApi(options,GoSession.forClip(context,clip),cancelled)
@@ -374,23 +374,26 @@ class DubbingPipeline(
             if (queued != null) return if (queued.isDone) runCatching { queued.get() }.getOrNull().orEmpty() else emptyList()
             return cachedSource(i).orEmpty()
         }
-        try {
-            for (i in done.indices) {
-                if (cancelled()) throw TaskCancelled()
-                var cachedSource = cachedSource(i)
-                if (review) {
-                    val originalLines = cachedSource ?: continue
-                    if (suspectedLoops(originalLines).isNotEmpty()) {
-                        suffix[i] = reviewSuffix(originalLines)
-                        cachedSource = fixes.read(key(i)) ?: continue
-                    }
-                }
-                val existing = script.checked(key(i)) ?: if (slot != WINDOW_MS && suffix[i] == null)
-                    legacy(i,script.checked("m${i/2}")) else null
-                existing?.let {
-                    accept(i,it,cachedSource)
+        val inspected = BooleanArray(done.size)
+        // Probe from the playhead on demand. Opening a long video must not
+        // parse every previous translation before the first useful slot.
+        fun restore(i: Int) {
+            if (i !in done.indices || inspected[i] || done[i]) return
+            if (cancelled()) throw TaskCancelled()
+            inspected[i] = true
+            var originalLines = cachedSource(i)
+            if (review) {
+                val rawLines = originalLines ?: return
+                if (suspectedLoops(rawLines).isNotEmpty()) {
+                    suffix[i] = reviewSuffix(rawLines)
+                    originalLines = fixes.read(key(i)) ?: return
                 }
             }
+            val existing = script.checked(key(i)) ?: if (slot != WINDOW_MS && suffix[i] == null)
+                legacy(i,script.checked("m${i/2}")) else null
+            existing?.let { accept(i,it,originalLines) }
+        }
+        try {
             var lastSeek = seek()
             while (finished < done.size) {
                 if (cancelled()) throw TaskCancelled()
@@ -404,6 +407,9 @@ class DubbingPipeline(
                 val current = (now / slot).toInt().coerceIn(done.indices)
                 val gap = firstGap(done,current)
                 val i = if (gap < done.size) gap else done.indexOfFirst { !it }
+                restore(i)
+                if (done[i]) continue
+                restore(i-1)
                 val lines = try { sourceAt(i) } catch (e: TaskCancelled) {
                     if (!cancelled() && seek() != epoch) continue
                     throw e
@@ -422,16 +428,16 @@ class DubbingPipeline(
                 val cached = if (i in staged) null else translations.checked(key(i))
                 if (adaptive && cached == null && i !in staged && lines.isNotEmpty()) {
                     val scriptEnd = contiguousEnd(done,held,slot,now,duration)
-                    val soundEnd = audioEnd()
-                    val reserve = (minOf(scriptEnd,soundEnd ?: scriptEnd) - now).coerceAtLeast(0)
-                    val buffered = if (paused()) scriptEnd-now else reserve
-                    val budget = pacer.target(buffered,paused(),speed(),audioCost())
-                    val limit = minOf(done.size,i+maxOf(1,(budget/slot).toInt()))
+                    val budget = resources.scriptBudget(pacer,now,scriptEnd,paused(),speed(),voiceEnabled(),options.waitAll)
+                    val reserve = budget.reserve
+                    val limit = minOf(done.size,i+maxOf(1,(budget.mediaMs/slot).toInt()))
                     var last = i
                     while (last+1 < limit && !done[last+1] && last+1 !in staged && seek() == epoch) {
                         if (cancelled()) throw TaskCancelled()
                         if (!paused() && position() - now > reserve / 3) break
                         val next = last+1
+                        restore(next)
+                        if (done[next]) break
                         try { sourceAt(next) } catch (e: TaskCancelled) {
                             if (!cancelled() && seek() != epoch) break
                             throw e
@@ -447,26 +453,33 @@ class DubbingPipeline(
                         if (zh == null) line.text else "${line.text} ｜ 译文 $zh"
                     }.takeLast(24)
                     val after = contextAt(last+1).map { it.text }.take(24)
+                    val request = TranslationBatch(group,before,after)
                     val identified = cast?.copy(names=CastRoster(context,clip,cast).read(),
                         background=CastRoster(context,clip,cast).contextFor(clip.title))
                     val ms = minOf(duration,(last+1)*slot)-i*slot
-                    val bufferLabel = if (soundEnd == null) "脚本储备" else "配音储备"
-                    status("批量处理 ${ms/1000} 秒 · ${group.size} 条 · $bufferLabel ${reserve/1000} 秒")
-                    val aheadCount = ((last-i+1)*2).coerceIn(1,10)
+                    val bufferLabel = if (budget.usesAudio) "配音储备" else "脚本储备"
+                    val priority = !options.waitAll && !embeddedChinese
+                    val firstWindow = if (priority) carry.size+lines.size else group.size
+                    val action = if (carry.isNotEmpty()) "接上残句" else "批量处理"
+                    var requestLabel = "Go $action ${ms/1000} 秒 · ${group.size} 条"
+                    status("$requestLabel · $bufferLabel ${reserve/1000} 秒")
+                    val aheadCount = resources.recognitionAhead(last-i+1)
                     for (next in last+1..minOf(last+aheadCount,done.lastIndex)) {
                         if (done[next] || next in staged || next in sources) break
                         preload(next,epoch)
                     }
                     val started = clock()
                     val go = DubbingApi(options,GoSession.forClip(context,clip)) { cancelled() || seek() != epoch }
-                    val result = try {
-                        retryHalves(group.size,{ cancelled() || seek() != epoch },
-                            { n -> status("正在拆分重试 · $n 条") }) { start,end ->
+                    val response = try {
+                        requestBatch(group.size,{ cancelled() || seek() != epoch },
+                            { retry -> requestLabel = retry.label(); status(requestLabel) },firstWindow) { start,end ->
                             val part = group.subList(start,end)
-                            val gaps = part.mapIndexed { n,c -> group.getOrNull(start+n+1)?.let { it.start-c.end } ?: 0L }
-                            val left = (before + group.subList(maxOf(0,start-24),start).map { it.text }).takeLast(24)
-                            val right = (group.subList(end,minOf(group.size,end+24)).map { it.text } + after).take(24)
-                            go.translate(part.map { it.text },chinese,left,right,gaps,identified)
+                            val timeout = batchTimeout(end-start > firstWindow,scriptEnd-position(),speed())
+                            val label = requestLabel
+                            go.translate(part.map { it.text },chinese,request.left(start),request.right(end),
+                                request.gaps(start,end),identified,timeout) { seconds ->
+                                status("$label · 已等 $seconds 秒")
+                            }
                         }
                     } catch (e: Exception) {
                         if (!cancelled() && seek() != epoch) continue
@@ -474,7 +487,15 @@ class DubbingPipeline(
                     }
                     if (cancelled()) throw TaskCancelled()
                     if (seek() != epoch) continue
-                    pacer.measure(ms,clock()-started)
+                    val result = response.rows
+                    if (result.size != group.size) {
+                        check(result.size == firstWindow)
+                        // Leave the remaining source slots in the queue. Publish
+                        // the first now, then re-evaluate playback and seek state.
+                        last = i
+                    }
+                    val delivered = minOf(duration,(last+1)*slot)-i*slot
+                    pacer.completed(ms,delivered,clock()-started,response.retried)
                     if (carry.isNotEmpty() && result.take(carry.size).all { it.end != null })
                         reviseTail(i-1,carry.size,result)
                     var offset = carry.size
@@ -529,7 +550,8 @@ class DubbingPipeline(
                 }.also { if (valid) sentences.save(key(i),it) }
                 val mergedTone = if (options.combineTone(chinese)) combinedTones(planned,boundaries) else null
                 val output = mergedTone ?: if (options.tone == AnalysisMode.GO) {
-                    if (!options.waitAll && !embeddedChinese && i == current && seek() == epoch)
+                    if (!options.waitAll && !embeddedChinese && seek() == epoch &&
+                        (i == current || (i == current+1 && current in held)))
                         preview(i,planned.flatMap(::dialogueTurns))
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
                     val result = optionalAnalysis(PromptTask.TONE,options.toneId,
