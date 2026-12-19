@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 class MultiSpeakerDialog(
     private val activity: Activity,
     private val engine: MultiSpeakerEngine,
+    private val output:VoicePlaybackState,
     private val onClose: () -> Unit = {},
 ) {
     private val app = activity.applicationContext
@@ -85,6 +86,13 @@ class MultiSpeakerDialog(
         setTextColor(Color.parseColor("#EFF4FF"))
         setMinimumHeight(dp(48))
     }
+    private val activeVoice = label("",14f,"#6DE3C5",6,6)
+    private val outputChanged:(PlayingVoice?)->Unit = { playing ->
+        activeVoice.text = playing?.let {
+            val who = it.role?.let(engine::speakerLabel) ?: "当前配音"
+            "$who · "+it.describe(engine::voiceLabel)
+        } ?: "等待下一句"
+    }
     private val packHint = label("", 13f, "#B3C0D4", top = 4, bottom = 4)
     private val modelsTitle = label("识别模型（独立于音色包，共约 ${formatBytes(SpeakerModelCatalog.totalBytes)}）", 13f, "#9FACBF", top = 12, bottom = 2)
     private val modelsBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -128,6 +136,7 @@ class MultiSpeakerDialog(
             voicePicker?.dismiss()
             stopPreview()
             engine.removeListener(stateListener)
+            output.remove(outputChanged)
             downloads.removeListener(downloadListener)
             worker.execute {
                 runCatching { previewTts?.close() }
@@ -140,6 +149,7 @@ class MultiSpeakerDialog(
         lastModelsSig = modelsSignature()
         downloads.addListener(downloadListener)
         engine.addListener(stateListener)
+        output.observe(outputChanged)
         page.show()
     }
 
@@ -177,6 +187,7 @@ class MultiSpeakerDialog(
         speakersTitle.setPadding(0,dp(20),0,dp(4))
         content.addView(speakersTitle)
         content.addView(packHint)
+        content.addView(activeVoice)
         content.addView(speakersBox)
         content.addView(auditionHint)
         content.addView(modelsTitle)
@@ -276,14 +287,14 @@ class MultiSpeakerDialog(
         listOf(modelsTitle,modelsBox).forEach { it.visibility = if (local) View.VISIBLE else View.GONE }
         modelsAction.visibility = if (local && !state.modelsInstalled) View.VISIBLE else View.GONE
         speakersTitle.text = "配音角色  ${state.speakers.size}"
-        packHint.text = when {
+        packHint.text = "默认音色 · "+engine.defaultVoiceLabel()+"\n"+when {
             !state.canUse -> "先在「服务配置」添加云端语音服务，或下载本地音色包。"
             local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
             state.lineCount == 0 -> "打开视频后自动分析说话人。"
             else -> "声纹模式下按原声匹配男声或女声。手选后固定，点「自动」恢复匹配。"
         }
         val sig = buildString {
-            append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
+            append(engine.defaultVoiceLabel()).append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
             for (row in state.speakers) {
                 append('|').append(row.id).append(',').append(row.lineCount).append(',').append(row.voice)
                 append(',').append(row.manual).append(row.label).append(row.warning).append(row.hasSample).append(engine.identity(row.id)).append(engine.extractionStatus(row.id))
@@ -345,7 +356,7 @@ class MultiSpeakerDialog(
             engine.extractionStatus(row.id).takeIf { it.isNotEmpty() }?.let {
                 box.addView(label(it,13f,"#A8BFFF",6))
             }
-            val pick = actionButton((row.voice?.let(engine::voiceLabel) ?: "默认音色") + "   ›").apply {
+            val pick = actionButton((row.voice?.let(engine::voiceLabel) ?: "默认 · "+engine.defaultVoiceLabel()) + "   ›").apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 background = rounded("#111B29")
                 setPadding(dp(12),dp(10),dp(12),dp(10))

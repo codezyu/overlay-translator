@@ -39,7 +39,7 @@ private const val KEY_MULTI_SPEAKER_ENABLED = "multi_speaker_enabled"
 // - 单个后台线程按播放位置分析窗口（下载/解码原声 -> 分段与声纹 -> 提交带会话号/跳转代次的结果），
 //   领先播放 90 秒暂停；拖动进度条会取消当前任务、增加跳转代次并丢弃迟到结果；
 // - 缺模型、无可用音轨、解码或模型失败时保持单音色播放并给出原因。
-class MultiSpeakerEngine(context: Context) {
+class MultiSpeakerEngine(context: Context, private val selectionChanged:(Int)->Unit = {}) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val prefs = app.getSharedPreferences("narration", Context.MODE_PRIVATE)
@@ -136,7 +136,8 @@ class MultiSpeakerEngine(context: Context) {
         notifyListeners()
     }
     fun availableClouds() = services.voices
-    fun voiceLabel(v: RoleVoice) = v.cloudLabel(services) ?: v.label()
+    fun voiceLabel(v: RoleVoice) = v.playbackLabel(services)
+    fun defaultVoiceLabel() = voiceLabel(RoleVoice(packId.orEmpty(),defaultSid))
     private val packsChanged: () -> Unit = {
         if (!closed && !downloads.isBusy()) {
             installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
@@ -492,6 +493,7 @@ class MultiSpeakerEngine(context: Context) {
             prefs.edit().putString(pinKey(current,speakerId),voice?.let { "${it.packId}:${it.sid}" }).apply()
         }
         notifyListeners()
+        selectionChanged(speakerId)
     }
 
     fun plan(): SpeakerPlanSnapshot {

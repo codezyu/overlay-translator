@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="950" viewBox="0 0 1320 950">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#526783"/></marker></defs>
+<rect width="1320" height="950" fill="#f3f6fb"/><g font-family="PingFang SC, Microsoft YaHei, sans-serif" fill="#142d49">
+<text x="60" y="65" text-anchor="start" font-size="36" fill="#142d49">同传   /   播放与配音架构</text>
+<text x="1260" y="63" text-anchor="end" font-size="19" fill="#526783">ANDROID     ·     0.22.7</text>
+<rect x="60" y="110" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
+<text x="240" y="152" text-anchor="middle" font-size="24" fill="#285fa9">播放时钟</text>
+<text x="240" y="187" text-anchor="middle" font-size="16" fill="#526783">PlayerScript · BackgroundAudio</text>
+<rect x="480" y="110" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
+<text x="660" y="152" text-anchor="middle" font-size="24" fill="#285fa9">字幕与识别</text>
+<text x="660" y="187" text-anchor="middle" font-size="16" fill="#526783">DubbingPipeline</text>
+<rect x="900" y="110" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
+<text x="1080" y="152" text-anchor="middle" font-size="24" fill="#285fa9">角色判断与翻译</text>
+<text x="1080" y="187" text-anchor="middle" font-size="16" fill="#526783">MultiSpeakerEngine · Go</text>
+<rect x="60" y="274" width="360" height="104" rx="16" stroke="#087766"  fill="white"/>
+<text x="240" y="316" text-anchor="middle" font-size="24" fill="#087766">个人音色库</text>
+<text x="240" y="351" text-anchor="middle" font-size="16" fill="#526783">PersonalVoices · ZonosRuntime</text>
+<rect x="480" y="274" width="360" height="104" rx="16" stroke="#087766"  fill="white"/>
+<text x="660" y="316" text-anchor="middle" font-size="24" fill="#087766">默认音色与角色指定</text>
+<text x="660" y="351" text-anchor="middle" font-size="16" fill="#526783">RoleMemory · mixedCastVoices</text>
+<rect x="900" y="274" width="360" height="104" rx="16" stroke="#087766"  fill="white"/>
+<text x="1080" y="316" text-anchor="middle" font-size="24" fill="#087766">逐句选择音色</text>
+<text x="1080" y="351" text-anchor="middle" font-size="16" fill="#526783">Narrator · backupVoice</text>
+<rect x="60" y="438" width="360" height="104" rx="16" stroke="#854692"  fill="white"/>
+<text x="240" y="480" text-anchor="middle" font-size="24" fill="#854692">连续播放与停顿</text>
+<text x="240" y="515" text-anchor="middle" font-size="16" fill="#526783">SpeechPlanner · MediaLinePlayer</text>
+<rect x="480" y="438" width="360" height="104" rx="16" stroke="#854692"  fill="white"/>
+<text x="660" y="480" text-anchor="middle" font-size="24" fill="#854692">响度平衡与裁剪</text>
+<text x="660" y="515" text-anchor="middle" font-size="16" fill="#526783">SpeechOutput · VoiceBalance</text>
+<rect x="900" y="438" width="360" height="104" rx="16" stroke="#854692"  fill="white"/>
+<text x="1080" y="480" text-anchor="middle" font-size="24" fill="#854692">读法与语音合成</text>
+<text x="1080" y="515" text-anchor="middle" font-size="16" fill="#526783">ReadingBook · SpeechSynthesis</text>
+<rect x="60" y="602" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
+<text x="240" y="644" text-anchor="middle" font-size="24" fill="#285fa9">实际播放音色</text>
+<text x="240" y="679" text-anchor="middle" font-size="16" fill="#526783">VoicePlaybackState</text>
+<rect x="480" y="602" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
+<text x="660" y="644" text-anchor="middle" font-size="24" fill="#285fa9">主界面与多人配音</text>
+<text x="660" y="679" text-anchor="middle" font-size="16" fill="#526783">MainActivity · MultiSpeakerDialog</text>
+<rect x="900" y="602" width="360" height="104" rx="16" stroke="#285fa9"  fill="white"/>
+<text x="1080" y="644" text-anchor="middle" font-size="24" fill="#285fa9">字幕与原声音量</text>
+<text x="1080" y="679" text-anchor="middle" font-size="16" fill="#526783">SubtitlePanel · OriginalVolumeControls</text>
+<rect x="60" y="766" width="360" height="104" rx="16" stroke="#526783" stroke-dasharray="7 6" fill="white"/>
+<text x="240" y="808" text-anchor="middle" font-size="24" fill="#526783">播放会话</text>
+<text x="240" y="843" text-anchor="middle" font-size="16" fill="#526783">从 MainActivity 拆出</text>
+<rect x="480" y="766" width="360" height="104" rx="16" stroke="#526783" stroke-dasharray="7 6" fill="white"/>
+<text x="660" y="808" text-anchor="middle" font-size="24" fill="#526783">合成调度与缓存</text>
+<text x="660" y="843" text-anchor="middle" font-size="16" fill="#526783">从 Narrator 拆出</text>
+<rect x="900" y="766" width="360" height="104" rx="16" stroke="#526783" stroke-dasharray="7 6" fill="white"/>
+<text x="1080" y="808" text-anchor="middle" font-size="24" fill="#526783">样本筛选</text>
+<text x="1080" y="843" text-anchor="middle" font-size="16" fill="#526783">从 MultiSpeakerEngine 拆出</text>
+<path d="M420 162h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M840 162h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1080 214v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M420 326h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M840 326h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1080 378v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M900 490h-58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M480 490h-58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M240 542v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M420 654h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M840 654h58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<path d="M240 214v58" stroke="#526783" stroke-width="2" marker-end="url(#a)"/>
+<text x="259" y="250" text-anchor="start" font-size="16" fill="#087766">可选提取</text>
+<text x="450" y="259" text-anchor="middle" font-size="16" fill="#087766">手动选用</text>
+<text x="60" y="748" text-anchor="start" font-size="19" fill="#526783">下一步拆分</text>
+<text x="60" y="916" text-anchor="start" font-size="20" fill="#526783">音色提取独立运行。播放时显示实际音色，临时回退不会覆盖角色配置。</text>
+</g></svg>

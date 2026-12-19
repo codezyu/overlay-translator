@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Typeface
 import android.view.inputmethod.EditorInfo
 import android.text.TextWatcher
 import android.text.Editable
@@ -117,33 +116,12 @@ class MainActivity : Activity() {
     private var videoMs = 0L
     private var videoRate = 1.0
     private val catchUp = CatchUp()
-    private lateinit var subtitleScroll: ScrollView
-    private lateinit var subtitleList: LinearLayout
-    private var subtitleTrack: Track? = null
-    private var subtitleFirst = 0
-    private var subtitleFocus = -1
-    private var owners = IntArray(0)
-    private var displaySpeakers: IntArray? = null
-    private val subtitleRows = mutableListOf<TextView>()
+    private lateinit var subtitles:SubtitlePanel
     private lateinit var multiSpeaker: MultiSpeakerEngine
     private var multiDialog: MultiSpeakerDialog? = null
     private lateinit var multiButton: Button
     private lateinit var multiState: TextView
     private val multiListener: (MultiSpeakerState) -> Unit = { onMultiSpeakerState(it) }
-    private var scrollTarget: Pair<Int, Boolean>? = null
-    private val subtitlePreDraw = ViewTreeObserver.OnPreDrawListener {
-        val pending = scrollTarget
-        scrollTarget = null
-        if (pending != null) {
-            val row = subtitleList.getChildAt(pending.first)
-            if (row != null && row.parent === subtitleList) {
-                val maxScroll = (subtitleList.height - subtitleScroll.height).coerceAtLeast(0)
-                val target = (row.top + row.height / 2 - subtitleScroll.height / 2).coerceIn(0, maxScroll)
-                if (pending.second) subtitleScroll.smoothScrollTo(0, target) else subtitleScroll.scrollTo(0, target)
-            }
-        }
-        true
-    }
     private var commandVersion = 0
     private val serviceIntent by lazy { Intent(this,PlaybackService::class.java) }
     private val history by lazy { VideoHistory(this) }
@@ -221,7 +199,7 @@ class MainActivity : Activity() {
         analysisCookie = null
         analysisState.text = ""
         playbackState.reset()
-        clearSubtitles()
+        if (::subtitles.isInitialized) subtitles.clearSubtitles()
         backgroundPlayback(false)
         voice.reset()
         if (::multiSpeaker.isInitialized) multiSpeaker.reset()
@@ -229,7 +207,7 @@ class MainActivity : Activity() {
 
     private fun onMultiSpeakerState(state: MultiSpeakerState) {
         applySpeakerPlan()
-        refreshMarks()
+        subtitles.refreshMarks()
         if (!::multiState.isInitialized) return
         multiState.text = multiStateText(state)
         multiButton.text = if (state.speakers.isNotEmpty()) "多人配音 · ${state.speakers.size} 位说话人" else "多人配音"
@@ -254,151 +232,10 @@ class MainActivity : Activity() {
             return
         }
         val plan = multiSpeaker.plan()
-        displaySpeakers = plan.speakerIds
+        subtitles.displaySpeakers = plan.speakerIds
         voice.setSpeakerPlan(t, plan.speakerIds, plan.voices)
     }
 
-    private fun clearSubtitles() {
-        subtitleTrack = null
-        displaySpeakers = null
-        subtitleFirst = 0
-        subtitleFocus = -1
-        scrollTarget = null
-        subtitleRows.clear()
-        if (::subtitleList.isInitialized) {
-            subtitleList.removeAllViews()
-            subtitleScroll.visibility = View.GONE
-        }
-    }
-
-    private fun refreshMarks() {
-        val t = subtitleTrack ?: return
-        if (t !== track || subtitleRows.isEmpty()) return
-        val old = owners
-        owners = IntArray(subtitleRows.size)
-        var through = -1
-        for (pos in subtitleRows.indices) {
-            val i = subtitleFirst + pos
-            val group = subtitleList.getChildAt(pos)
-            if (i <= through) {
-                owners[pos] = owners[pos-1]
-                group.visibility = View.GONE
-                continue
-            }
-            group.visibility = View.VISIBLE
-            owners[pos] = pos
-            val marked = multiSpeaker.marked(t,i)
-            var end = minOf(t.sentenceEnd(i,displaySpeakers),subtitleFirst+subtitleRows.lastIndex)
-            for (n in i+1..end) if (multiSpeaker.marked(t,n) != marked) { end = n-1; break }
-            through = end
-            val text = (i..end).joinToString("") { t.lines[it] }.ifBlank { "…" }
-            if (subtitleRows[pos].text.toString() != text) subtitleRows[pos].text = text
-            val button = (subtitleList.getChildAt(pos) as LinearLayout).getChildAt(1) as TextView
-            val id = multiSpeaker.speakerAt(i)
-            button.visibility = if (id >= 0 && multiSpeaker.config.max > 1) View.VISIBLE else View.GONE
-            if (button.visibility != View.VISIBLE) continue
-            val label = multiSpeaker.speakerLabel(id)
-            val styleKey = Triple(id,marked,label to end)
-            if (button.tag == styleKey) continue
-            button.tag = styleKey
-            button.background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 12f * resources.displayMetrics.density
-                setColor(if (marked) 0xFF1B423E.toInt() else 0xFF263247.toInt())
-            }
-            button.text = label.take(6) + "\n" + if (marked) "↶ 撤销" else "错了"
-            button.contentDescription = if (marked) "撤销角色纠正，$label" else "说话人不是$label，纠正角色"
-            button.setTextColor(if (marked) 0xFF6DE3C5.toInt() else 0xFFB9CBE4.toInt())
-            button.setOnClickListener {
-                val choices = multiSpeaker.alternatives(id)
-                when {
-                    marked -> multiSpeaker.correct(t,i,end,id,null)
-                    choices.size == 1 -> multiSpeaker.correct(t,i,end,id,choices.single())
-                    choices.isNotEmpty() -> AlertDialog.Builder(this).setTitle("这句话是谁说的？")
-                        .setItems(choices.map { "${it+1} · ${multiSpeaker.speakerLabel(it)}" }.toTypedArray()) { _,n ->
-                            multiSpeaker.correct(t,i,end,id,choices[n])
-                        }.setNegativeButton("取消",null).show()
-                    else -> Toast.makeText(this,"请先在多人配音中设置其他角色",Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        if (!owners.contentEquals(old)) {
-            applySubtitleHighlight()
-            requestSubtitleScroll(subtitleFocus,false)
-        }
-    }
-
-    private fun applySubtitleHighlight() {
-        for ((pos, row) in subtitleRows.withIndex()) {
-            val on = owners.getOrNull(subtitleFocus-subtitleFirst) == pos
-            row.setTextColor(if (on) 0xFF6DE3C5.toInt() else 0xFFB3C0D4.toInt())
-            row.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
-        }
-    }
-
-    private fun requestSubtitleScroll(highlight: Int, smooth: Boolean) {
-        val pos = highlight - subtitleFirst
-        if (highlight < 0 || pos !in subtitleRows.indices) {
-            scrollTarget = null
-            return
-        }
-        scrollTarget = (owners.getOrNull(pos) ?: pos) to smooth
-        subtitleScroll.invalidate()
-    }
-
-    // 只渲染当前朗读行附近的一段字幕；行号没变时不重建、不重绘。
-    private fun updateSubtitles(track: Track, activeLine: Int) {
-        val count = track.lines.size
-        if (count == 0) {
-            if (subtitleTrack !== track) {
-                clearSubtitles()
-                subtitleTrack = track
-            }
-            return
-        }
-        val highlight = if (activeLine in 0 until count) activeLine else subtitleFocus
-        val focus = if (highlight >= 0) highlight else 0
-        val rebuild = subtitleTrack !== track || subtitleRows.isEmpty() ||
-            focus < subtitleFirst || focus >= subtitleFirst + subtitleRows.size
-        if (rebuild) {
-            val range = subtitleWindow(focus, count)
-            subtitleTrack = track
-            subtitleFirst = range.first
-            subtitleRows.clear()
-            subtitleList.removeAllViews()
-            val pad = (6 * resources.displayMetrics.density).toInt()
-            for (idx in range) {
-                val row = TextView(this).apply {
-                    text = track.lines[idx].ifBlank { "…" }
-                    textSize = 15f
-                    setLineSpacing(0f, 1.15f)
-                    setPadding(0, pad, 0, pad)
-                }
-                val group = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-                group.addView(row,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
-                val mark = TextView(this).apply {
-                    gravity = Gravity.CENTER
-                    textSize = 12f
-                    minHeight = pad*8
-                    setPadding(0,0,0,0)
-                    isFocusable = true
-                    setBackgroundResource(android.R.drawable.list_selector_background)
-                }
-                group.addView(mark,LinearLayout.LayoutParams(pad*12,LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(pad,pad/2,0,pad/2) })
-                subtitleList.addView(group, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                subtitleRows.add(row)
-            }
-            subtitleFocus = highlight
-            refreshMarks()
-            applySubtitleHighlight()
-            subtitleScroll.visibility = View.VISIBLE
-            requestSubtitleScroll(highlight, smooth = false)
-        } else if (highlight != subtitleFocus) {
-            subtitleFocus = highlight
-            applySubtitleHighlight()
-            requestSubtitleScroll(highlight, smooth = true)
-        }
-    }
     private external fun active(bounds: LongArray,time: Long): Int
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -421,11 +258,8 @@ class MainActivity : Activity() {
         titleView = findViewById(R.id.video_title)
         playback = findViewById(R.id.playback)
         caption = findViewById(R.id.caption)
-        subtitleScroll = findViewById(R.id.subtitle_scroll)
-        subtitleList = findViewById(R.id.subtitle_list)
         multiButton = findViewById(R.id.multi_speaker)
         multiState = findViewById(R.id.multi_state)
-        subtitleScroll.viewTreeObserver.addOnPreDrawListener(subtitlePreDraw)
         findViewById<View>(R.id.stage).apply {
             clipToOutline = true
             addOnLayoutChangeListener { _,l,_,r,_,oldL,_,oldR,_ ->
@@ -551,43 +385,16 @@ class MainActivity : Activity() {
                 js(PLAY_VIDEO)
             }
         }
-        val vol = findViewById<TextView>(R.id.volume_label)
-        val down = findViewById<Button>(R.id.volume_down)
-        val up = findViewById<Button>(R.id.volume_up)
-        val bar = findViewById<SeekBar>(R.id.volume)
-        val scale = OriginalVolumeScale
-        var percent = playerPrefs.getInt("original-volume", 20).coerceIn(0, 100)
-        fun showVolume(value: Int) {
-            originalVolume = value / 100.0
-            vol.text = "视频原声    $value%"
-            if (android.os.Build.VERSION.SDK_INT >= 30) bar.stateDescription = "$value%"
-            down.isEnabled = value > 0
-            up.isEnabled = value < 100
+        bindOriginalVolume(playerPrefs) { value ->
+            originalVolume = value
+            if (backgroundAudio.active) backgroundAudio.setVolume(volume) else js("")
         }
-        bar.max = scale.MAX
-        bar.progress = scale.position(percent)
-        showVolume(percent)
-        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onStartTrackingTouch(s: SeekBar) {}
-            override fun onStopTrackingTouch(s: SeekBar) {
-                s.progress = scale.position(percent)
-            }
-            override fun onProgressChanged(s: SeekBar, i: Int, user: Boolean) {
-                val next = scale.percent(i)
-                if (next == percent) return
-                percent = next
-                showVolume(next)
-                playerPrefs.edit().putInt("original-volume", next).apply()
-                if (backgroundAudio.active) backgroundAudio.setVolume(volume) else js("")
-            }
-        })
-        down.setOnClickListener { bar.progress = scale.position((percent - 1).coerceAtLeast(0)) }
-        up.setOnClickListener { bar.progress = scale.position((percent + 1).coerceAtMost(100)) }
         enabledVoice = playerPrefs.getBoolean("auto-narrate",true)
         selectedVoice = savedVoice()
         val voiceState=findViewById<TextView>(R.id.voice_state)
         val voiceButton = findViewById<Button>(R.id.voice_options)
-        multiSpeaker = MultiSpeakerEngine(this)
+        multiSpeaker = MultiSpeakerEngine(this) { id -> voice.retrySelection(id) }
+        subtitles = SubtitlePanel(this,multiSpeaker) { track }
         multiSpeaker.addListener(multiListener)
         voice = Narrator(this, { choice ->
             selectedVoice = choice
@@ -602,7 +409,7 @@ class MainActivity : Activity() {
             } else if (CloudProvider.from(choice.engine) != null) {
                 RoleVoice(choice.engine.orEmpty(),choice.name?.toIntOrNull() ?: 0).cloudLabel(servicesOrEmpty()) ?: "云端配音"
             } else choice.name ?: "默认中文"
-            voiceButton.text = "音色与试听  ·  $label"
+            voiceButton.text = "默认音色  ·  $label"
             multiSpeaker.setVoice(choice)
             applySpeakerPlan()
         }) { voiceState.text = it }
@@ -610,7 +417,15 @@ class MainActivity : Activity() {
         updateVoiceMode()
         if (enabledVoice) voice.restoreVoice()
         action(R.id.personal_library) {
-            personalPage(multiSpeaker,{ localPackId(selectedVoice.engine) }) {
+            personalPage(multiSpeaker,{ localPackId(selectedVoice.engine) },{ replacement,ready ->
+                if (enabledVoice) voice.replaceDefault(replacement,ready)
+                else {
+                    selectedVoice = replacement?.let { VoiceChoice(localEngine(it.packId),it.sid.toString()) } ?: VoiceChoice()
+                    saveVoice(selectedVoice)
+                    multiSpeaker.setVoice(selectedVoice)
+                    ready()
+                }
+            }) {
                 setVoiceEnabled(true)
                 voice.useLocal(it,0)
             }
@@ -618,7 +433,7 @@ class MainActivity : Activity() {
         action(R.id.voice_options) { chooseVoice() }
         multiButton.setOnClickListener {
             if (multiDialog == null) {
-                multiDialog = MultiSpeakerDialog(this, multiSpeaker) { multiDialog = null }.also { it.show() }
+                multiDialog = MultiSpeakerDialog(this, multiSpeaker,voice.output) { multiDialog = null }.also { it.show() }
             }
         }
         PlaybackBridge.toggle = onPlaybackToggle
@@ -929,43 +744,7 @@ class MainActivity : Activity() {
         val version=commandVersion
         val resumeSeconds = resumePoint.pending / 1000.0
         val targetVolume = if (backgroundAudio.active) 0.0 else volume
-        web.evaluateJavascript("""(()=>{
-            if(!window.__interpVisible){window.__interpVisible=1;
-                try{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false})}catch(e){}
-                try{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'})}catch(e){}
-                try{Object.defineProperty(document,'webkitHidden',{configurable:true,get:()=>false});
-                    Object.defineProperty(document,'webkitVisibilityState',{configurable:true,get:()=>'visible'})}catch(e){}
-                try{const stop=e=>e.stopImmediatePropagation();
-                    document.addEventListener('visibilitychange',stop,true);
-                    document.addEventListener('webkitvisibilitychange',stop,true)}catch(e){}
-            }
-            const v=document.querySelector('video');if(!v)return JSON.stringify({missing:true});
-            v.dataset.targetVolume=String($targetVolume);
-            if(Math.abs(v.volume-$targetVolume)>0.001||v.muted!==($targetVolume<=0)){v.volume=$targetVolume;v.muted=($targetVolume<=0)}
-            if(!v.dataset.timeline){v.dataset.timeline='1';v.dataset.jumps='0';
-            const syncVol=()=>{const t=+v.dataset.targetVolume;
-                if(!isNaN(t)&&(Math.abs(v.volume-t)>0.001||v.muted!==(t<=0))){v.volume=t;v.muted=(t<=0)}};
-            v.addEventListener('play',()=>{delete v.dataset.scriptHold;delete v.dataset.hold;delete v.dataset.playError;syncVol()});
-            v.addEventListener('volumechange',syncVol);
-            for(const event of ['seeking','ended'])v.addEventListener(event,()=>{delete v.dataset.scriptHold;delete v.dataset.hold});
-            v.addEventListener('seeked',()=>{v.dataset.jumps=String(+v.dataset.jumps+1);syncVol()})}
-            if ($resumeSeconds > 0 && !v.dataset.resumeBound) {
-                v.dataset.resumeBound='1';
-                const restore=()=>{
-                    if(v.readyState<1)return;
-                    v.removeEventListener('loadedmetadata',restore);
-                    if(Number.isFinite(v.duration) && v.duration>0 && $resumeSeconds>=v.duration){
-                        v.dataset.jumps=String(+v.dataset.jumps+1);
-                        return;
-                    }
-                    if(v.currentTime<0.5)
-                        v.currentTime=$resumeSeconds;
-                };
-                if(v.readyState>=1)restore();else v.addEventListener('loadedmetadata',restore);
-            }
-            $cmd;
-            return JSON.stringify({dropped:v.getVideoPlaybackQuality?.().droppedVideoFrames||0,buffering:!v.paused&&!v.seeking&&v.readyState<3,t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
-        })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
+        web.evaluateJavascript(PlayerScript.build(cmd,targetVolume,resumeSeconds)){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
     }
     private fun backgroundTick() {
         val audio = backgroundAudio
@@ -1106,7 +885,7 @@ class MainActivity : Activity() {
                     }
                     caption.text="${it.language} · 共 ${it.bounds.size/2} 条 · $pos$mood" +
                         if (speaker >= 0) " · ${multiSpeaker.speakerLabel(speaker)}" else ""
-                    updateSubtitles(it, i)
+                    subtitles.updateSubtitles(it, i)
                 }
                 val decision = playbackState.tick(
                     paused = data.getBoolean("paused"),
@@ -1189,8 +968,7 @@ class MainActivity : Activity() {
     override fun onDestroy(){
         saveTime()
         if (PlaybackBridge.toggle === onPlaybackToggle) PlaybackBridge.toggle = null
-        subtitleScroll.viewTreeObserver.removeOnPreDrawListener(subtitlePreDraw)
-        clearSubtitles()
+        subtitles.close()
         backgroundPlayback(false)
         playbackState.reset()
         generation++

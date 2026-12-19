@@ -61,7 +61,7 @@ fun percentReading(text: String): String {
 
 private val phrase = Regex("""[A-Za-z]+(?:['’‘ʼ-][A-Za-z]+)*(?:[ \t]+[A-Za-z]+(?:['’‘ʼ-][A-Za-z]+)*)*""")
 private val letters = "诶 比 西 迪 伊 艾弗 吉 艾尺 艾 杰 开 艾勒 艾姆 恩 欧 皮 丘 阿尔 艾斯 提 优 维 达不溜 艾克斯 歪 贼".split(" ")
-private val commonTerms = mapOf("ai" to "诶艾","open ai" to "欧盆诶艾","openai" to "欧盆诶艾",
+private val commonTerms = mapOf("iphone" to "苹果手机","ai" to "诶艾","open ai" to "欧盆诶艾","openai" to "欧盆诶艾",
     "chatgpt" to "恰特吉皮提","san francisco" to "旧金山","san francisco public library" to "旧金山公共图书馆",
     "berkeley public library" to "伯克利公共图书馆","google" to "谷歌","steve jobs" to "史蒂夫乔布斯")
 
@@ -71,5 +71,17 @@ fun readEnglish(text: String, lookup: (String) -> String?): String = phrase.repl
     lookup(term) ?: commonTerms[term] ?: englishTerm.replace(m.value) { w ->
         val key = w.value.normalizedTerm()
         lookup(key) ?: commonTerms[key] ?: key.filter { it in 'a'..'z' }.map { letters[it-'a'] }.joinToString("")
+    }
+}
+
+// Bilingual models retain unfamiliar words. Reuse model-supplied readings for
+// cached subtitles too, including possessives and terms directly beside digits.
+fun mixedReading(text:String,lookup:(String)->String?):String {
+    fun known(term:String):String? {
+        val key = term.normalizedTerm().removeSuffix("'s")
+        return lookup(key)?.takeIf { it.isNotBlank() } ?: commonTerms[key]
+    }
+    return phrase.replace(text) { span ->
+        known(span.value) ?: englishTerm.replace(span.value) { word -> known(word.value) ?: word.value }
     }
 }

@@ -37,7 +37,8 @@ fun Activity.importVoice(uri:Uri, changed:()->Unit) {
     }
 }
 
-fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select:(VoicePack)->Unit) {
+fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
+                          replaceDefault:(RoleVoice?,()->Unit)->Unit, select:(VoicePack)->Unit) {
     val page = PlayerPage(this,"个人音色库")
     val lib = PersonalVoices
     val downloads = VoicePackDownloads.get(this)
@@ -163,9 +164,21 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                     }
                     card.addView(page.text(score+state,13f,"#A8BFFF"))
                     fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
+                    val isDefault = current()==v.id || localPackId(savedVoice().engine)==v.id
+                    val defaultAction:Pair<String,()->Unit> = if (isDefault) "取消默认" to {
+                        stop()
+                        val store = VoicePackStore(this)
+                        val installed = VoicePackCatalog.packs.filter { store.installedDir(it)!=null }
+                        val next = backupVoice(RoleVoice(v.id,0),setOf(v.id),v.type,installed,false)
+                        val label = next?.label() ?: "系统中文语音"
+                        replaceDefault(next) {
+                            notice("默认音色已切换到$label，原音色已保留")
+                            if (page.dialog.isShowing) draw()
+                        }
+                    } else "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() }
                     if (lib.available) row(card,"原声" to { stop(); play(lib.file(v.id,"wav")) },
-                        "中文试听" to { preview(v) },
-                        "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() })
+                        "中文试听" to { preview(v) },defaultAction)
+                    else if (isDefault) row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) },defaultAction)
                     else row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) })
                     val collect = (if (v.favorite) "取消收藏" else "收藏") to {
                         save(v.copy(favorite=!v.favorite))
@@ -191,7 +204,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
                         }.show()
                         Unit
                     },"删除" to {
-                        if (current()==v.id) notice("请先切换默认音色")
+                        if (current()==v.id || localPackId(savedVoice().engine)==v.id) notice("请先点「取消默认」，再删除音色")
                         else confirm("删除「${v.name}」的样本和声纹？使用它的角色将回退到可用音色。") {
                             lib.delete(v); engine.refreshPersonal()
                         }

@@ -41,6 +41,7 @@ class SpeechSynthesis(private val app:Context) {
         return requireNotNull(spare)
     }
 
+    fun retryPersonal() { retryPersonalAt = 0L }
     fun personalReady() = SystemClock.elapsedRealtime() >= retryPersonalAt
 
     fun cached(identity:String,out:File,measured:(Int)->Unit,generate:()->Boolean) =
