@@ -158,7 +158,7 @@ fun combinedTones(lines: List<Cue>, rows: List<RenderedCue>): List<Cue>? {
 
 fun combinedInstruction(splitPrompt: String) = """
     同时标注句末。$splitPrompt
-    gapMs 是该条与下一条之间的毫秒数。只标出断句位置，不合并或移动字幕内容。每个值都必须是对象。
+    gapMs 是该条与下一条之间的毫秒数。保留全部编号和时间顺序，每个编号对应一条译文，不跨说话人移动内容。每个值都必须是对象。
     输出示例 {"0":{"text":"我想说","end":false},"1":{"text":"我用 ChatGPT","end":true,"punct":"。","read":{"ChatGPT":"恰特吉皮提"}}}。
     end 为布尔值，批次边界不是句末，最后一条没说完就填 false。第 0 条用 continues 布尔值说明是否承接 before 末尾未完的话。结合前文翻译，禁止重复前文。句末 punct 用中文标点或空串。非句末不要补句号。
     保留英文专名和缩写，同时在 read 中返回其汉字读音。没有英文时可省略 read。

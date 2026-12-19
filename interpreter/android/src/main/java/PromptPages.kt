@@ -16,7 +16,7 @@ fun Activity.promptPages(draft: MutableMap<PromptTask,PromptProfile>, tasks: Lis
             setBackgroundResource(R.drawable.button)
             setPadding(menu.dp(16),menu.dp(16),menu.dp(16),menu.dp(16))
         }
-        fun refresh() { row.text = task.title + "　·　" + (draft[task]?.selected ?: "默认") + "　›" }
+        fun refresh() { row.text = task.title + "　·　" + task.displayName(draft[task]?.selected ?: "默认") + "　›" }
         refresh()
         menu.content.addView(row,android.widget.LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = menu.dp(12) })
         row.setOnClickListener {
@@ -36,7 +36,7 @@ fun Activity.promptPages(draft: MutableMap<PromptTask,PromptProfile>, tasks: Lis
             val remove = page.action("删除此自定义配置")
             fun showChoice(key: String) {
                 active = key
-                picker.text = "当前配置　·　$key　⌄"
+                picker.text = "当前配置　·　${task.displayName(key)}　⌄"
                 name.setText(if (key in profile.custom) key else "")
                 body.setText(profile.choices(task).getValue(key))
                 remove.visibility = if (key in profile.custom) View.VISIBLE else View.GONE
@@ -48,7 +48,7 @@ fun Activity.promptPages(draft: MutableMap<PromptTask,PromptProfile>, tasks: Lis
             }
             picker.setOnClickListener {
                 val names = profile.choices(task).keys.toTypedArray()
-                AlertDialog.Builder(this).setTitle("选择配置").setSingleChoiceItems(names,names.indexOf(active)) { dialog,i ->
+                AlertDialog.Builder(this).setTitle("选择配置").setSingleChoiceItems(names.map(task::displayName).toTypedArray(),names.indexOf(active)) { dialog,i ->
                     dialog.dismiss()
                     if (names[i] != active) select(names[i])
                 }.show()

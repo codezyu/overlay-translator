@@ -150,7 +150,7 @@ class DubbingPipeline(
         fun stage(vararg keys: Any) = digestKey(JSONArray(keys.map { it.toString() }).toString())
         fun withPrompt(key: String, task: PromptTask, active: Boolean = true): String {
             val prompt = options.prompt(task)
-            return if (active && prompt != task.standard) stage(key,task.name,prompt) else key
+            return if (active && prompt != task.cacheBaseline()) stage(key,task.name,prompt) else key
         }
         val translationKey = if (chinese && !options.polish) "original" else
             withPrompt(stage("v1",options.service,options.model + options.routeTag(PromptTask.TRANSLATE),options.endpoint,options.polish),
