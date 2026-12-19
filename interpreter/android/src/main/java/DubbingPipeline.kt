@@ -28,8 +28,8 @@ fun unfinishedFrom(lines: List<Cue>): Int {
     return i
 }
 
-class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null) {
-    val count = ((duration + WINDOW_MS - 1) / WINDOW_MS).toInt()
+class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null, private val slot: Long = WINDOW_MS) {
+    val count = ((duration + slot - 1) / slot).toInt()
     private val minutes = mutableMapOf<Int,List<Cue>>()
     private var anchor = -1
     private var limit = -1
@@ -56,7 +56,7 @@ class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null) {
         if (i == count-1 || i+1 in minutes) return true
         return lines.getOrNull(unfinishedFrom(lines))?.let { ms < it.start } ?: true
     }
-    private fun minute(ms: Long) = (ms.coerceAtLeast(0) / WINDOW_MS).toInt().coerceAtMost(count-1)
+    private fun minute(ms: Long) = (ms.coerceAtLeast(0) / slot).toInt().coerceAtMost(count-1)
     fun view(ms: Long): Track? {
         chinese?.let { return it.view() }
         val i = minute(ms)
@@ -120,17 +120,28 @@ class DubbingPipeline(
     private val options: DubbingOptions, private val cancelled: () -> Boolean,
     private val position: () -> Long, private val status: (String) -> Unit,
     private val originalReady: (List<Cue>) -> Unit,
-    private val publish: (Int,List<Cue>) -> Unit
+    private val publish: (Int,List<Cue>) -> Unit,
+    private val paused: () -> Boolean = { false },
+    private val speed: () -> Double = { 1.0 },
+    private val seek: () -> Int = { 0 },
+    private val audioEnd: () -> Long? = { null },
+    private val audioCost: () -> Double = { 0.0 }
 ) {
     fun run(source: SubtitleInput?, duration: Long) {
         val api = DubbingApi(options,GoSession.forClip(context,clip),cancelled)
         val book = ReadingBook(context)
         val audio = AudioSource(context,"asr-audio")
         val embeddedChinese = source?.chinese == true
+        val slot = options.slotMs(embeddedChinese)
+        val adaptive = options.service == TextService.GO && (!embeddedChinese || options.polish)
+        val pacer = BatchPacer()
+        val prefix = if (slot == WINDOW_MS) "m" else "h"
+        fun legacy(i: Int, rows: List<Cue>?) = if (slot == WINDOW_MS) null
+            else rows?.filter { it.start / slot == i.toLong() }
         val original = source?.track?.let { t ->
             t.lines.mapIndexed { i, line -> Cue(t.bounds[i*2],t.bounds[i*2+1],line) }
         }
-        val byMinute = original?.groupBy { (it.start / WINDOW_MS).toInt() }
+        val byMinute = original?.groupBy { (it.start / slot).toInt() }
         val identity = if (source == null) "asr-v1-${options.recognition}" else
             (if (embeddedChinese) "zh-turns-v1:" else "") + source.key + digestKey(JSONArray(original!!.map { listOf(it.start,it.end,it.text) }).toString())
         val base = File(context.filesDir,"dubbing/${clip.id}-${clip.cid}/" + digestKey("$duration:$identity"))
@@ -165,7 +176,7 @@ class DubbingPipeline(
             SpeakerModelStore(context).installedDir(if (alternateMode == Recognition.SENSE) AsrModels.sense else AsrModels.whisper) != null
         }
         val suffix = mutableMapOf<Int,String>()
-        fun key(i: Int) = "m$i" + suffix[i].orEmpty()
+        fun key(i: Int) = "$prefix$i" + suffix[i].orEmpty()
         fun reviewSuffix(lines: List<Cue>) = "-" + stage("review-v1",options.reviewId + options.routeTag(PromptTask.REVIEW),options.prompt(PromptTask.REVIEW),
             alternateMode,alternateAvailable,lines.map { listOf(it.start,it.end,it.text) })
         var degraded = false
@@ -178,7 +189,7 @@ class DubbingPipeline(
             }
         var reviewFallback = false
         var reviewedCount = 0
-        val done = BooleanArray(((duration + WINDOW_MS - 1) / WINDOW_MS).toInt())
+        val done = BooleanArray(((duration + slot - 1) / slot).toInt())
         var finished = 0
         val prefs = context.getSharedPreferences("narration",Context.MODE_PRIVATE)
         fun castSettings() = CastConfig.decode(prefs.getString("cast-v1-${clip.id}-${clip.cid}",prefs.getString("cast-default",null)))
@@ -186,6 +197,9 @@ class DubbingPipeline(
                 prefs.getBoolean("multi_speaker_enabled",true) && it.mode != CastMode.LOCAL &&
                 it.max > 1 && options.sharesTranslation(PromptTask.CAST) &&
                 it.model.ifBlank { options.account(PromptTask.CAST).model } == options.model }
+        val held = mutableMapOf<Int,Long>()
+        val staged = mutableMapOf<Int,List<RenderedCue>>()
+        val sources = mutableMapOf<Int,List<Cue>>()
         val tails = mutableMapOf<Int,List<String>>()
         val pending = mutableMapOf<Int,Pair<List<Cue>,List<Cue>>>()
         fun reviseTail(i: Int, count: Int, results: List<RenderedCue>) {
@@ -227,7 +241,9 @@ class DubbingPipeline(
                     }
                 }
             }
-            tails[i] = turns.takeLast(4).map { it.text }
+            tails[i] = lines.map { it.text }
+            held.remove(i-1)
+            turns.getOrNull(unfinishedFrom(turns))?.let { held[i] = it.start }
             val cut = unfinishedFrom(lines)
             if (cut < lines.size && i < done.lastIndex && !done[i+1] && sourceLines?.size == lines.size)
                 pending[i] = lines to sourceLines.drop(cut)
@@ -236,17 +252,112 @@ class DubbingPipeline(
             done[i] = true
             finished++
             publish(i,turns)
-            status("已分析 $finished / ${done.size} 段 · 每段约 1 分钟")
+            status("已分析 $finished / ${done.size} 段 · 每段 ${slot/1000} 秒")
         }
         val file by lazy {
             audio.cleanup(clip.cid)
             audio.prepare(clip,cookie,{ message, percent -> status(message + (percent?.let { " $it%" } ?: "")) },cancelled)
         }
         var input: SpeechInput? = null
+        fun clock() = android.os.SystemClock.elapsedRealtime()
+        fun cachedSource(i: Int): List<Cue>? {
+            if (i !in done.indices) return null
+            if (byMinute != null) return byMinute[i].orEmpty()
+            return raw.read("$prefix$i") ?: if (slot != WINDOW_MS) legacy(i,raw.read("m${i/2}")) else null
+        }
+        fun recognize(i: Int): List<Cue> {
+            val start = i*slot
+            val end = minOf(start+slot,duration)
+            val cached = cachedSource(i)
+            if (cached != null) return cached
+            val began = clock()
+            if (input == null) input = SpeechInput(context,options.recognition,api)
+            val pcm = audio.decode(file,start,end,cancelled)
+            status("识别人声 · 第 ${i+1} / ${done.size} 段")
+            val cues = input!!.scan(pcm,cancelled) { a,b,recognize ->
+                val key = "u$a-$b"
+                raw.read(key)?.singleOrNull()?.text ?: recognize().also {
+                    if (it.isNotBlank()) raw.save(key,listOf(Cue(a,b,it)))
+                }
+            }
+            pacer.measure(end-start,clock()-began,true)
+            return raw.save("$prefix$i",cues)
+        }
+        // One owner for native recognition. Queued work checks the seek generation
+        // before touching the decoder, so only the active interval can delay a jump.
+        val recognizer = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val ahead = mutableMapOf<Int,java.util.concurrent.Future<List<Cue>>>()
+        fun preload(i: Int, epoch: Int = seek()) {
+            if (byMinute != null || i !in done.indices || done[i] || i in sources || i in ahead) return
+            ahead[i] = recognizer.submit<List<Cue>> {
+                if (cancelled() || seek() != epoch) throw TaskCancelled()
+                recognize(i)
+            }
+        }
+        fun sourceAt(i: Int): List<Cue> {
+            sources[i]?.let { return it }
+            preload(i)
+            val rawLines = try { ahead.remove(i)?.get() ?: recognize(i) }
+                catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+            if (cancelled()) throw TaskCancelled()
+            val suspect = if (review) suspectedLoops(rawLines) else emptyList()
+            val lines = if (suspect.isEmpty()) rawLines else {
+                suffix[i] = reviewSuffix(rawLines)
+                fixes.read(key(i)) ?: run {
+                    status("复核重复人声 · 第 ${i+1} 段 · ${suspect.size} 条")
+                    val otherLines = (other.read("$prefix$i") ?: if (slot != WINDOW_MS)
+                        legacy(i,other.read("m${i/2}")) else null).orEmpty()
+                    var backup: SpeechInput? = null
+                    val items = try {
+                        suspect.map { item ->
+                            if (cancelled()) throw TaskCancelled()
+                            val cue = rawLines[item.index]
+                            val token = "u${cue.start}-${cue.end}"
+                            val alternate = otherLines.firstOrNull { it.start == cue.start && it.end == cue.end }?.text
+                                ?: other.read(token)?.singleOrNull()?.text
+                                ?: if (alternateAvailable) runCatching {
+                                    if (backup == null) backup = SpeechInput(context,alternateMode,api)
+                                    val pcm = audio.decode(file,cue.start,cue.end,cancelled)
+                                    backup!!.recognizeClip(pcm).also {
+                                        if (it.isNotBlank()) other.save(token,listOf(Cue(cue.start,cue.end,it)))
+                                    }
+                                }.getOrNull() else null
+                            val candidate = alternate?.takeIf {
+                                it.isNotBlank() && it != item.original && collapseLoops(it,false) == it
+                            }?.let { collapseLoops(it) }
+                            item.copy(alternate=candidate?.takeIf { it != item.clean })
+                        }
+                    } finally { backup?.close() }
+                    if (cancelled()) throw TaskCancelled()
+                    val response = runCatching {
+                        val answer = api.analyze(options.reviewId,options.prompt(PromptTask.REVIEW) +
+                            """每条按 i 选择 original 原文、clean 去重版或 alternate 另一份转写（仅在提供时可用）。输出如 {"2":"alternate","5":"clean"}。不要改写或翻译。""",
+                            reviewInput(rawLines,items),PromptTask.REVIEW)
+                        applyReview(rawLines,items,answer)
+                    }
+                    if (cancelled()) throw TaskCancelled()
+                    reviewedCount += items.size
+                    response.getOrNull()?.let { fixes.save(key(i),it) } ?: run {
+                        reviewFallback = true
+                        val fallback = applyReview(rawLines,items,null)
+                        suffix[i] = "-fallback-" + stage(fallback.map { it.text })
+                        fallback
+                    }
+                }
+            }
+            sources[i] = lines
+            return lines
+        }
+        fun contextAt(i: Int): List<Cue> {
+            sources[i]?.let { return it }
+            val queued = ahead[i]
+            if (queued != null) return if (queued.isDone) runCatching { queued.get() }.getOrNull().orEmpty() else emptyList()
+            return cachedSource(i).orEmpty()
+        }
         try {
             for (i in done.indices) {
                 if (cancelled()) throw TaskCancelled()
-                var cachedSource = byMinute?.get(i) ?: raw.read("m$i")
+                var cachedSource = cachedSource(i)
                 if (review) {
                     val originalLines = cachedSource ?: continue
                     if (suspectedLoops(originalLines).isNotEmpty()) {
@@ -254,118 +365,123 @@ class DubbingPipeline(
                         cachedSource = fixes.read(key(i)) ?: continue
                     }
                 }
-                script.checked(key(i))?.let {
+                val existing = script.checked(key(i)) ?: if (slot != WINDOW_MS && suffix[i] == null)
+                    legacy(i,script.checked("m${i/2}")) else null
+                existing?.let {
                     accept(i,it,cachedSource)
                 }
             }
+            var lastSeek = seek()
             while (finished < done.size) {
                 if (cancelled()) throw TaskCancelled()
-                val now = position()
-                val current = (now / WINDOW_MS).toInt().coerceIn(done.indices)
-                val i = if (current in pending && !done[current+1]) current+1 else nextMinute(done,now)
-                val start = i * WINDOW_MS
-                val end = minOf(start + WINDOW_MS,duration)
-                val rawLines = raw.read("m$i") ?: run {
-                    val cues = if (byMinute != null) byMinute[i].orEmpty() else {
-                        if (input == null) input = SpeechInput(context,options.recognition,api)
-                        val pcm = audio.decode(file,start,end,cancelled)
-                        status("识别人声 · 第 ${i+1} / ${done.size} 段")
-                        input!!.scan(pcm,cancelled) { a,b,recognize ->
-                            val key = "u$a-$b"
-                            raw.read(key)?.singleOrNull()?.text ?: recognize().also {
-                                if (it.isNotBlank()) raw.save(key,listOf(Cue(a,b,it)))
-                            }
-                        }
-                    }
-                    raw.save("m$i",cues)
+                val epoch = seek()
+                if (epoch != lastSeek) {
+                    ahead.values.forEach { it.cancel(false) }
+                    ahead.clear()
+                    lastSeek = epoch
                 }
-                if (cancelled()) throw TaskCancelled()
-                val suspect = if (review) suspectedLoops(rawLines) else emptyList()
-                val lines = if (suspect.isEmpty()) rawLines else {
-                    suffix[i] = reviewSuffix(rawLines)
-                    fixes.read(key(i)) ?: run {
-                        status("复核重复人声 · 第 ${i+1} 段 · ${suspect.size} 条")
-                        val otherLines = other.read("m$i").orEmpty()
-                        var backup: SpeechInput? = null
-                        val items = try {
-                            suspect.map { item ->
-                                if (cancelled()) throw TaskCancelled()
-                                val cue = rawLines[item.index]
-                                val token = "u${cue.start}-${cue.end}"
-                                val alternate = otherLines.firstOrNull { it.start == cue.start && it.end == cue.end }?.text
-                                    ?: other.read(token)?.singleOrNull()?.text
-                                    ?: if (alternateAvailable) runCatching {
-                                        if (backup == null) backup = SpeechInput(context,alternateMode,api)
-                                        val pcm = audio.decode(file,cue.start,cue.end,cancelled)
-                                        backup!!.recognizeClip(pcm).also {
-                                            if (it.isNotBlank()) other.save(token,listOf(Cue(cue.start,cue.end,it)))
-                                        }
-                                    }.getOrNull() else null
-                                val candidate = alternate?.takeIf {
-                                    it.isNotBlank() && it != item.original && collapseLoops(it,false) == it
-                                }?.let { collapseLoops(it) }
-                                item.copy(alternate=candidate?.takeIf { it != item.clean })
-                            }
-                        } finally { backup?.close() }
-                        if (cancelled()) throw TaskCancelled()
-                        val response = runCatching {
-                            val answer = api.analyze(options.reviewId,options.prompt(PromptTask.REVIEW) +
-                                """每条按 i 选择 original 原文、clean 去重版或 alternate 另一份转写（仅在提供时可用）。输出如 {"2":"alternate","5":"clean"}。不要改写或翻译。""",
-                                reviewInput(rawLines,items),PromptTask.REVIEW)
-                            applyReview(rawLines,items,answer)
-                        }
-                        if (cancelled()) throw TaskCancelled()
-                        reviewedCount += items.size
-                        response.getOrNull()?.let { fixes.save(key(i),it) } ?: run {
-                            reviewFallback = true
-                            val fallback = applyReview(rawLines,items,null)
-                            suffix[i] = "-fallback-" + stage(fallback.map { it.text })
-                            fallback
-                        }
-                    }
+                val now = position().coerceIn(0L,duration)
+                val current = (now / slot).toInt().coerceIn(done.indices)
+                val gap = firstGap(done,current)
+                val i = if (gap < done.size) gap else done.indexOfFirst { !it }
+                val lines = try { sourceAt(i) } catch (e: TaskCancelled) {
+                    if (!cancelled() && seek() != epoch) continue
+                    throw e
                 }
+                if (seek() != epoch) continue
                 check(!chinese || !englishScript(lines.map { it.text }) || options.service != TextService.OFF) {
                     "已识别出英文，请在「字幕与翻译选项」中选择翻译服务并重新打开"
                 }
                 status(if (chinese) "处理中文字幕 · 第 ${i+1} 段" else "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段")
-                val previous = tails[i-1] ?: (byMinute?.get(i-1) ?: raw.read("m${i-1}")).orEmpty().takeLast(4).map { it.text }
-                val following = (byMinute?.get(i+1) ?: raw.read("m${i+1}")).orEmpty().take(4).map { it.text }
+                val prior = contextAt(i-1)
+                val previous = tails[i-1] ?: prior.map { it.text }
+                val following = contextAt(i+1).take(4).map { it.text }
                 val joint = options.combineSplit(chinese)
                 val cast = if (embeddedChinese) null else castSettings()
                 val boundaries = mutableListOf<RenderedCue>()
-                val translated = translations.checked(key(i)) ?: run {
-                    val output = mutableListOf<Cue>()
-                    var offset = 0
-                    while (offset < lines.size) {
+                val cached = if (i in staged) null else translations.checked(key(i))
+                if (adaptive && cached == null && i !in staged && lines.isNotEmpty()) {
+                    val scriptEnd = contiguousEnd(done,held,slot,now,duration)
+                    val soundEnd = audioEnd()
+                    val reserve = (minOf(scriptEnd,soundEnd ?: scriptEnd) - now).coerceAtLeast(0)
+                    val buffered = if (paused()) scriptEnd-now else reserve
+                    val budget = pacer.target(buffered,paused(),speed(),audioCost())
+                    val limit = minOf(done.size,i+maxOf(1,(budget/slot).toInt()))
+                    var last = i
+                    while (last+1 < limit && !done[last+1] && last+1 !in staged && seek() == epoch) {
                         if (cancelled()) throw TaskCancelled()
-                        val carry = if (offset == 0 && joint) pending[i-1]?.second.orEmpty() else emptyList()
-                        val tail = minOf(lines.size,offset+24-carry.size)
-                        val group = carry + lines.subList(offset,tail)
-                        val before = previous.dropLast(carry.size) + output.takeLast(4).map { it.text }
-                        val after = lines.subList(tail,minOf(lines.size,tail+4)).map { it.text } + following
-                        val batchKey = "part-$i-$offset-$tail" + suffix[i].orEmpty()
-                        val cached = if (carry.isEmpty() && !joint) translations.checked(batchKey) else null
-                        if (cached != null) { output.addAll(cached); offset = tail; continue }
-                        if (carry.isNotEmpty()) status("衔接上段未完句 · 第 ${i+1} 段")
-                        else if (cast != null) status("批量翻译${if (joint) "、断句" else ""}与分角色 · 第 ${i+1} 段")
-                        else if (joint) status(if (embeddedChinese) "中文字幕 · 补标点与断句 · 第 ${i+1} 段" else "翻译与断句 · 同一次请求 · 第 ${i+1} 段")
-                        val gaps = group.mapIndexed { n,c -> (group.getOrNull(n+1) ?: lines.getOrNull(tail))?.let { it.start-c.end } ?: 0L }
-                        val identified = cast?.copy(names=CastRoster(context,clip,cast).read(),
-                            background=CastRoster(context,clip,cast).contextFor(clip.title))
-                        val texts = api.translate(group.map { it.text },chinese,before,after,gaps,identified)
-                        if (cancelled()) throw TaskCancelled()
-                        if (carry.isNotEmpty() && texts.take(carry.size).all { it.end != null })
-                            reviseTail(i-1,carry.size,texts)
-                        val fresh = texts.drop(carry.size)
-                        var take = fresh.size
-                        if (joint && tail < lines.size) {
-                            while (take > 1 && fresh.size-take < 4 && fresh[take-1].end == false) take--
+                        if (!paused() && position() - now > reserve / 3) break
+                        val next = last+1
+                        try { sourceAt(next) } catch (e: TaskCancelled) {
+                            if (!cancelled() && seek() != epoch) break
+                            throw e
                         }
-                        val accepted = fresh.take(take)
-                        if (joint || cast != null) boundaries.addAll(accepted)
-                        val rows = accepted.mapIndexed { n,r -> lines[offset+n].copy(text=r.text,spoken=r.spoken) }
-                        output.addAll(if (joint) rows else translations.save(batchKey,rows))
-                        offset += take
+                        if (translations.checked(key(next)) != null) break
+                        last = next
+                    }
+                    if (seek() != epoch) continue
+                    val carry = if (joint) pending[i-1]?.second.orEmpty() else emptyList()
+                    val group = carry + (i..last).flatMap { sources.getValue(it) }
+                    val before = prior.dropLast(carry.size).mapIndexed { n,line ->
+                        val zh = tails[i-1]?.getOrNull(n)
+                        if (zh == null) line.text else "${line.text} ｜ 译文 $zh"
+                    }.takeLast(24)
+                    val after = contextAt(last+1).map { it.text }.take(24)
+                    val identified = cast?.copy(names=CastRoster(context,clip,cast).read(),
+                        background=CastRoster(context,clip,cast).contextFor(clip.title))
+                    val ms = minOf(duration,(last+1)*slot)-i*slot
+                    val bufferLabel = if (soundEnd == null) "脚本储备" else "配音储备"
+                    status("批量处理 ${ms/1000} 秒 · ${group.size} 条 · $bufferLabel ${reserve/1000} 秒")
+                    val aheadCount = ((last-i+1)*2).coerceIn(1,10)
+                    for (next in last+1..minOf(last+aheadCount,done.lastIndex)) {
+                        if (done[next] || next in staged || next in sources) break
+                        preload(next,epoch)
+                    }
+                    val started = clock()
+                    val go = DubbingApi(options,GoSession.forClip(context,clip)) { cancelled() || seek() != epoch }
+                    val result = try {
+                        retryHalves(group.size,{ cancelled() || seek() != epoch },
+                            { n -> status("正在拆分重试 · $n 条") }) { start,end ->
+                            val part = group.subList(start,end)
+                            val gaps = part.mapIndexed { n,c -> group.getOrNull(start+n+1)?.let { it.start-c.end } ?: 0L }
+                            val left = (before + group.subList(maxOf(0,start-24),start).map { it.text }).takeLast(24)
+                            val right = (group.subList(end,minOf(group.size,end+24)).map { it.text } + after).take(24)
+                            go.translate(part.map { it.text },chinese,left,right,gaps,identified)
+                        }
+                    } catch (e: Exception) {
+                        if (!cancelled() && seek() != epoch) continue
+                        throw e
+                    }
+                    if (cancelled()) throw TaskCancelled()
+                    if (seek() != epoch) continue
+                    pacer.measure(ms,clock()-started)
+                    if (carry.isNotEmpty() && result.take(carry.size).all { it.end != null })
+                        reviseTail(i-1,carry.size,result)
+                    var offset = carry.size
+                    for (k in i..last) {
+                        val end = offset + sources.getValue(k).size
+                        staged[k] = result.subList(offset,end)
+                        offset = end
+                    }
+                }
+                val batch = staged.remove(i)
+                val translated = cached ?: if (batch != null) {
+                    boundaries.addAll(batch)
+                    translations.save(key(i),lines.mapIndexed { n,c ->
+                        c.copy(text=batch[n].text,spoken=batch[n].spoken)
+                    })
+                } else {
+                    val output = mutableListOf<Cue>()
+                    for (part in lines.chunked(24)) {
+                        val partKey = "part-$i-${output.size}-${output.size+part.size}" + suffix[i].orEmpty()
+                        val saved = translations.checked(partKey)
+                        if (saved != null) { output.addAll(saved); continue }
+                        val rendered = api.translate(part.map { it.text },chinese,
+                            (previous+output.map { it.text }).takeLast(4),
+                            (lines.drop(output.size+part.size).map { it.text }+following).take(4))
+                        output.addAll(translations.save(partKey,part.mapIndexed { n,c ->
+                            c.copy(text=rendered[n].text,spoken=rendered[n].spoken)
+                        }))
                     }
                     translations.save(key(i),output)
                 }
@@ -391,7 +507,8 @@ class DubbingPipeline(
                         catch (_: Exception) { valid = false; sentencePlan(translated) }
                     }
                 }.also { if (valid) sentences.save(key(i),it) }
-                val output = if (options.tone == AnalysisMode.GO) {
+                val mergedTone = if (options.combineTone(chinese)) combinedTones(planned,boundaries) else null
+                val output = mergedTone ?: if (options.tone == AnalysisMode.GO) {
                     status("正在分析语气和停顿 · 第 ${i+1} 段")
                     val result = optionalAnalysis(PromptTask.TONE,options.toneId,
                         """${options.prompt(PromptTask.TONE)}。每个 end=true 的句末编号返回一项。tone 仅选 neutral、question、excited、serious、gentle、emphasis。按语义建议 speed 0.85 至 1.15，句后 pauseMs 0 至 600。格式 {"1":{"tone":"question","speed":0.95,"pauseMs":180}}。""",
@@ -408,6 +525,10 @@ class DubbingPipeline(
                 reviewedCount > 0 -> "配音脚本已保存 · 已复核 $reviewedCount 条疑似重复"
                 else -> "配音脚本已保存 · ${done.size} 段"
             })
-        } finally { input?.close() }
+        } finally {
+            ahead.values.forEach { it.cancel(false) }
+            recognizer.execute { input?.close() }
+            recognizer.shutdown()
+        }
     }
 }

@@ -3,7 +3,8 @@ package app.interpreter.bili
 import android.content.Context
 import org.json.JSONObject
 
-data class ServiceProfile(val model: String, val key: String) {
+data class ServiceProfile(val model: String, val key: String, val effort: String = "", val defaultModel: String = model) {
+    fun effortFor(id: String) = effort.takeIf { defaultModel == id }.orEmpty()
     override fun toString() = "ServiceProfile(<redacted>)"
 }
 

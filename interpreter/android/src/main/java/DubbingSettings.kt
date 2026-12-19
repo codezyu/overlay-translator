@@ -31,17 +31,18 @@ data class DubbingOptions(
     val toneModel: String = "",
     val prompts: Map<PromptTask,PromptProfile> = emptyMap(),
     val review: ReviewMode = ReviewMode.AUTO, val reviewModel: String = "",
-    val routes: TaskRoutes = TaskRoutes(), val accounts: Map<PromptTask,ServiceProfile> = emptyMap()
+    val routes: TaskRoutes = TaskRoutes(), val accounts: Map<PromptTask,ServiceProfile> = emptyMap(),
+    val goEffort: String = "", val goDefault: String = ""
 ) {
     val analyzing get() = split != AnalysisMode.OFF || tone == AnalysisMode.GO
-    val goProfile get() = if (service == TextService.GO) ServiceProfile(model,textKey)
+    val goProfile get() = if (service == TextService.GO) ServiceProfile(model,textKey,goEffort,goDefault.ifBlank { model })
         else profiles[TextService.GO] ?: ServiceProfile("","")
     fun account(task: PromptTask) = accounts[task] ?: goProfile
     fun sharesTranslation(task: PromptTask) = service == TextService.GO &&
         routes.id(task) == routes.translation && account(task).key == textKey
     fun routeTag(task: PromptTask): String = routes.id(task).takeUnless {
         it.isBlank() || it.startsWith("legacy-")
-    }?.let { "@$it" }.orEmpty()
+    }?.let { "@$it" }.orEmpty() + account(task).effort.let { if (it.isBlank()) "" else "#$it" }
     val reviewId get() = reviewModel.ifBlank { account(PromptTask.REVIEW).model }
     val reviewEnabled get() = review == ReviewMode.GO || review == ReviewMode.AUTO && service == TextService.GO
     val sentenceId get() = splitModel.ifBlank { account(PromptTask.SPLIT).model }

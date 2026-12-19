@@ -22,7 +22,18 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private val failedVoice = mutableMapOf<Int, RoleVoice>()
     private var pending: Job? = null
     private var jobSeq = 0
-    private data class Job(val index: Int, val file: File, val voice: RoleVoice, val seq: Int)
+    private data class Job(val index: Int, val file: File, val voice: RoleVoice, val seq: Int,
+                           val started: Long = android.os.SystemClock.elapsedRealtime())
+    @Volatile var preparedUntil: Long? = null
+        private set
+    @Volatile var synthesisCost = 0.0
+        private set
+
+    private fun updateReserve(t: Track, cursor: Int) {
+        var i = cursor
+        while (i in ready) i = (ends[i] ?: i) + 1
+        preparedUntil = t.bounds.getOrNull(2*i) ?: t.bounds.lastOrNull()
+    }
     // 多人配音方案：字幕行 -> 全局说话人编号，说话人 -> 独立的音色包和 sid。planTrack 与当前 Track 不同时不生效。
     private var planTrack: Track? = null
     private var lineSpeakers: IntArray? = null
@@ -289,6 +300,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
             ready[job.index] = job.file
             readyVoice[job.index] = job.voice
+            track?.let { t ->
+                val end = ends[job.index] ?: job.index
+                val ms = t.bounds[end*2+1] - t.bounds[job.index*2]
+                if (ms > 0) {
+                    val ratio = (android.os.SystemClock.elapsedRealtime()-job.started).toDouble()/ms
+                    synthesisCost = if (synthesisCost == 0.0) ratio else synthesisCost*0.8+ratio*0.2
+                }
+            }
         } else if (current != job.voice) {
             job.file.delete()
         } else {
@@ -307,6 +326,8 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
 
     // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
     fun reset() {
+        preparedUntil = null
+        synthesisCost = 0.0
         playback.clear()
         localWork.execute { releaseSpare() }
         if (engineReady) speech?.engine?.stop()
@@ -439,13 +460,14 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         var candidate = cursor
         var steps = 0
         while (candidate in ready || candidate in failedVoice) {
-            if (++steps >= 4) return
+            if (++steps >= 160) return
             candidate = (ends[candidate] ?: candidate) + 1
         }
         if (candidate !in t.lines.indices) return
         val i = candidate
         val selected = resolvedVoice(i)
-        if (!playing && CloudProvider.from(selected.packId) != null) return
+        if (CloudProvider.from(selected.packId) != null && (!playing || steps >= 4)) return
+        if (steps >= 4 && (t.bounds[2*i] - now > 310_000L || cache.usableSpace < 100_000_000L)) return
         val end = t.sentenceEnd(i,if (planTrack === t) lineSpeakers else null)
         ends[i] = end
         val file = try {
@@ -502,6 +524,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             ready.remove(it)?.delete()
             readyVoice.remove(it)
         }
+        updateReserve(t, q.next)
         prepareAhead(t, q.next, running || ended)
         if (q.next in t.lines.indices) {
             val end = ends[q.next] ?: q.next

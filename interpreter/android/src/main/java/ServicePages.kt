@@ -132,13 +132,20 @@ private fun Activity.editService(
         }
     } else null
     val workspace = if (kind == ServiceKind.ALIYUN) field("业务空间 ID · 仅合成时可留空",initial.workspace) else null
+    val selectedEffort = if (kind == ServiceKind.GO && model != null) {
+        val picker = GoPicker(page)
+        picker.button(root,model)
+        val read = picker.effort(root,model,initial.effort)
+        root.addView(page.text("合并请求共用此档位。任务改用其他模型时使用服务默认强度。",13f))
+        read
+    } else null
     fun draft() = initial.copy(
+        effort = selectedEffort?.invoke().orEmpty(),
         name = name.text.toString().trim(), key = key?.text?.toString()?.trim().orEmpty(),
         model = model?.text?.toString()?.trim().orEmpty(), endpoint = url?.text?.toString()?.trim().orEmpty(),
         workspace = workspace?.text?.toString()?.trim().orEmpty(), singapore = region?.selectedItemPosition == 1
     )
     if (kind == ServiceKind.GO && model != null) {
-        GoPicker(page).button(root,model)
         root.addView(page.action("测试默认模型 · 调用 1 次").apply {
             setOnClickListener {
                 val c = draft()
@@ -147,7 +154,7 @@ private fun Activity.editService(
                 text = "正在测试…"
                 Thread {
                     val result = runCatching {
-                        DubbingApi(DubbingOptions(service=TextService.GO,model=c.model,textKey=c.key)) {
+                        DubbingApi(DubbingOptions(service=TextService.GO,model=c.model,textKey=c.key,goEffort=c.effort)) {
                             isDestroyed
                         }.checkGo(c.model)
                     }

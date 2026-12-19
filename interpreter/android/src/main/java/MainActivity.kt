@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private val worker = Executors.newFixedThreadPool(2)
     private val timer = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0
+    @Volatile private var analysisRate = 1.0
     @Volatile private var analysisPosition = 0L
     private val settingsStore by lazy { DubbingPreferences(this) }
     private val playerPrefs by lazy { getSharedPreferences("narration",MODE_PRIVATE) }
@@ -91,7 +92,7 @@ class MainActivity : Activity() {
         titleView.visibility = if (visible || login) View.VISIBLE else View.GONE
         if (!visible) findViewById<View>(R.id.original_video).visibility = View.GONE
     }
-    private var seekCount = 0
+    @Volatile private var seekCount = 0
     private var originalVolume = 0.2
     private var playbackGain = 1f
     private val volume get() = originalVolume * playbackGain
@@ -104,7 +105,7 @@ class MainActivity : Activity() {
         }
     }
     private lateinit var voice: Narrator
-    private var enabledVoice = true
+    @Volatile private var enabledVoice = true
     private var selectedVoice = VoiceChoice()
     private var voicePicker: VoicePicker? = null
     private var foreground = false
@@ -795,7 +796,7 @@ class MainActivity : Activity() {
                 check(source == null || source.chinese || config.service != TextService.OFF) { "外语字幕需要选择翻译服务" }
                 val duration = maxOf(item.durationMs, source?.track?.bounds?.lastOrNull() ?: 0L)
                 check(duration > 0) { "无法确定视频时长" }
-                val timeline = ScriptTimeline(duration,prepared?.first)
+                val timeline = ScriptTimeline(duration,prepared?.first,config.slotMs(prepared != null))
                 post {
                     script = timeline
                     if (prepared == null) {
@@ -809,7 +810,11 @@ class MainActivity : Activity() {
                         DubbingPipeline(applicationContext,item,cookie,config,{ id != generation },
                             { analysisPosition }, { message -> post { analysisState.text = message } },
                             { lines -> if (prepared == null) originals(lines) },
-                            { minute, lines -> post { timeline.publish(minute,lines) } }).run(prepared?.second ?: source,duration)
+                            { minute, lines -> post { timeline.publish(minute,lines) } },
+                            paused = { playbackState.userPaused || config.waitAll },
+                            speed = { analysisRate }, seek = { seekCount },
+                            audioEnd = { if (enabledVoice && !config.waitAll) voice.preparedUntil else null },
+                            audioCost = { if (enabledVoice) voice.synthesisCost else 0.0 }).run(prepared?.second ?: source,duration)
                     } catch (e: Exception) { report(e) }
                 }
             } catch (e: Exception) { report(e) }
@@ -924,6 +929,7 @@ class MainActivity : Activity() {
         mediaEnded = audio.ended
         saveTime(false)
         analysisPosition = time
+        analysisRate = audio.rate
         val timeline = script
         val available = timeline == null || timeline.ready(time) &&
             (!currentOptions.waitAll || timeline.complete || allowOriginal)
@@ -988,6 +994,7 @@ class MainActivity : Activity() {
                 val held = data.getBoolean("held") && catchUp.holding
                 val running = !data.getBoolean("p")
                 val scriptHold = data.optBoolean("scriptHold")
+                analysisRate = data.getDouble("r")
                 updateScript(shownTime,running,ended,scriptHold)
                 val phase = when {
                     scriptHold -> "等待配音脚本"

@@ -12,7 +12,7 @@ data class BackgroundTick(
 class BackgroundSession {
     var foreground = true
         private set
-    var userPaused = false
+    @Volatile var userPaused = false
         private set
     var keepPausedService = false
         private set

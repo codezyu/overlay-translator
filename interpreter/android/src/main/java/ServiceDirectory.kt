@@ -32,7 +32,8 @@ data class ServiceConfig(
     val model: String = "",
     val endpoint: String = "",
     val workspace: String = "",
-    val singapore: Boolean = false
+    val singapore: Boolean = false,
+    val effort: String = ""
 ) {
     override fun toString() = "ServiceConfig($kind, <redacted>)"
 
@@ -120,11 +121,11 @@ class ServiceDirectory(val entries: List<ServiceConfig>) {
             val item = if (binding != null) go.find { it.id == binding }
                 else translation?.takeIf { service == TextService.GO }
             val taskModel = if (binding == null && item != null) model else item?.model.orEmpty()
-            ServiceProfile(taskModel, item?.key.orEmpty())
+            ServiceProfile(taskModel, item?.key.orEmpty(), item?.effort.orEmpty(), item?.model.orEmpty())
         }
         return options.copy(
             recognition = if (options.recognition == Recognition.CLOUD && speech == null) Recognition.OFF else options.recognition,
-            service = service, model = model, endpoint = translation?.endpoint.orEmpty(),
+            service = service, model = model, goEffort = translation?.effort.orEmpty(), goDefault = translation?.model.orEmpty(), endpoint = translation?.endpoint.orEmpty(),
             split = if (options.split == AnalysisMode.GO && accounts.getValue(PromptTask.SPLIT).key.isBlank())
                 AnalysisMode.OFF else options.split,
             tone = if (options.tone == AnalysisMode.GO && accounts.getValue(PromptTask.TONE).key.isBlank())
@@ -139,7 +140,7 @@ class ServiceDirectory(val entries: List<ServiceConfig>) {
     fun encode(): String = JSONArray().apply {
         for (c in entries) put(JSONObject().put("id",c.id).put("name",c.name).put("kind",c.kind.name)
             .put("key",c.key).put("model",c.model).put("url",c.endpoint)
-            .put("workspace",c.workspace).put("sg",c.singapore))
+            .put("workspace",c.workspace).put("sg",c.singapore).put("effort",c.effort))
     }.toString()
 
     companion object {
@@ -149,7 +150,7 @@ class ServiceDirectory(val entries: List<ServiceConfig>) {
                 val o = a.getJSONObject(index)
                 ServiceConfig(o.getString("id"), o.getString("name"), ServiceKind.valueOf(o.getString("kind")),
                     o.optString("key"), o.optString("model"), o.optString("url"), o.optString("workspace"),
-                    o.optBoolean("sg"))
+                    o.optBoolean("sg"),o.optString("effort"))
             })
         }
 
