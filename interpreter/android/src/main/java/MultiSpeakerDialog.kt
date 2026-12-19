@@ -298,7 +298,7 @@ class MultiSpeakerDialog(
         val s = state ?: return
         val progressText = s.progress?.let { if (s.status.startsWith("正在")) " ${it}%" else "" }.orEmpty()
         statusView.text = s.status + progressText
-        retryButton.visibility = if (s.status.startsWith("多人分析不可用") || s.status.contains("AI 分析失败")) View.VISIBLE else View.GONE
+        retryButton.visibility = if (s.status.startsWith("声纹不可用") || s.status.contains("AI 分析失败")) View.VISIBLE else View.GONE
     }
 
     private fun buildSpeakers(state: MultiSpeakerState) {

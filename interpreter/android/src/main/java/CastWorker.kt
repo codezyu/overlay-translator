@@ -166,7 +166,7 @@ class CastWorker(context: Context, private val changed: () -> Unit) {
                     state = "AI 已分析 ${hints.size} 条"
                 }.onFailure {
                     failed = true
-                    state = "AI 分析失败，" + if (cfg.mode == CastMode.BOTH) "继续用声纹" else "暂用默认声音"
+                    state = "AI 分析失败，暂用已有分配"
                 }
                 changed()
                 schedule()

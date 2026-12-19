@@ -555,7 +555,7 @@ class MultiSpeakerEngine(context: Context) {
                     continue
                 }
                 if (workerFailed != null && workerFailedSession == c.sessionId && workerFailedRetry == c.retryToken) {
-                    report(c.sessionId, "多人分析不可用：$workerFailed", null)
+                    report(c.sessionId, "声纹不可用：$workerFailed", null)
                     waitBriefly(500)
                     continue
                 }
@@ -570,7 +570,7 @@ class MultiSpeakerEngine(context: Context) {
                         workerFailed = message
                         workerFailedSession = c.sessionId
                         workerFailedRetry = c.retryToken
-                        report(c.sessionId, "多人分析不可用：$message", null)
+                        report(c.sessionId, "声纹不可用：$message", null)
                         waitBriefly(500)
                         continue
                     }
@@ -616,7 +616,7 @@ class MultiSpeakerEngine(context: Context) {
                     workerFailed = message
                     workerFailedSession = session
                     workerFailedRetry = c.retryToken
-                    report(session, "多人分析不可用：$message", null)
+                    report(session, "声纹不可用：$message", null)
                     waitBriefly(500)
                     continue
                 }
@@ -706,10 +706,12 @@ class MultiSpeakerEngine(context: Context) {
         val approved = if (feedback != null) t.lines.indices.map { i ->
             feedback?.role(t,i)?.takeIf { it in 0 until config.max }
         } else emptyList()
-        val resolved = playbackRoles(config,local,hints.mapIndexed { i,h ->
+        val evidence = hints.mapIndexed { i,h ->
             approved.getOrNull(i)?.let { CastHint(it,100,speakerLabel(it)) } ?: h
-        })
+        }
+        val resolved = playbackRoles(config,local,evidence)
         approved.forEachIndexed { i,id -> if (id != null) resolved[i] = id }
+        t.fillInterviewTurns(clip?.title.orEmpty(),config,local,evidence,resolved)
         val mapping = mutableMapOf<Int,MutableList<Int>>()
         mappedTurns = resolved.indices.mapNotNull { i ->
             val id = merged[resolved[i]] ?: resolved[i]

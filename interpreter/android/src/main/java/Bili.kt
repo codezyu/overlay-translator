@@ -10,7 +10,7 @@ data class Clip(val id: String, val cid: Long, val title: String, val durationMs
 }
 data class SubtitleInput(val track: Track, val chinese: Boolean, val key: String)
 data class Track(val language: String, val bounds: LongArray, val lines: List<String>, val readings: List<Reading> = emptyList(),
-                 val speech: List<String> = emptyList()) {
+                 val speech: List<String> = emptyList(), val embeddedChinese: Boolean = false) {
     fun spoken(i: Int) = percentReading(medicalReading(speech.getOrNull(i) ?: lines[i]))
 }
 

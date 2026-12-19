@@ -36,4 +36,24 @@ class ChineseSubtitlesTest {
         t.publish(0,listOf(first))
         assertTrue(t.complete)
     }
+
+    @Test fun interviewFallbackRespectsEvidenceAndSingleSpeakerMode() {
+        val t = listOf("欢迎收听首期播客。","首期？","对，首期。","你是第一个。","我是第一个。","你是第一个。")
+            .mapIndexed { i,s -> Cue(i*1000L,i*1000L+1000,s) }.asChineseTrack()
+        val cfg = CastConfig(CastMode.BOTH)
+        val local = IntArray(6) { -1 }
+        val hints = MutableList<CastHint?>(6) { null }
+        val ids = IntArray(6)
+        t.fillInterviewTurns("",cfg.copy(max=1),local,hints,ids)
+        t.fillInterviewTurns("",cfg.copy(mode=CastMode.LOCAL),local,hints,ids)
+        t.copy(embeddedChinese=false).fillInterviewTurns("",cfg,local,hints,ids)
+        assertArrayEquals(IntArray(6),ids)
+        t.fillInterviewTurns("",cfg,local,hints,ids)
+        assertArrayEquals(intArrayOf(0,1,0,0,1,0),ids)
+        hints[1] = CastHint(0,99,"")
+        local[2] = 0
+        ids.fill(0)
+        t.fillInterviewTurns("",cfg,local,hints,ids)
+        assertArrayEquals(intArrayOf(0,0,0,0,1,0),ids)
+    }
 }
