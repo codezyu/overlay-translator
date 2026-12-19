@@ -11,7 +11,7 @@ import org.json.JSONObject
 data class PersonalVoice(val id:String, val name:String, val type:VoiceType?, val source:String,
                          val owner:String, val favorite:Boolean, val seconds:Double, val quality:Double? = null) {
     val section get() = if (favorite) "我的收藏" else if (owner.isEmpty()) "本地导入" else "视频角色"
-    fun pack() = VoicePack(id,"我的音色 · $name",source,VoicePackKind.ZONOS,1,"个人音色",
+    fun pack() = VoicePack(id,"我的音色 · ${VoiceDisplay.title(this)}",source,VoicePackKind.ZONOS,1,"个人音色",
         emptyList(),emptyList(),personalType=type)
 }
 
@@ -140,7 +140,7 @@ object PersonalVoices {
             main.post {
                 pending.remove(owner)
                 val stopped = fromAuto && (!automatic || !available || suppressed(owner) ||
-                    (owner.endsWith(":deep") && (!deep || records.none { it.owner == owner.removeSuffix(":deep") })))
+                    (owner.endsWith(":deep") && (!deep || (previous == null && records.none { it.owner == owner.removeSuffix(":deep") }))))
                 val stale = owner.isNotEmpty() && records.find { it.owner == owner } != previous
                 if (stopped || stale || !accept()) {
                     file(id,"wav").delete()

@@ -398,15 +398,21 @@ class MultiSpeakerDialog(
     private var pickerHint: TextView? = null
     private val previewHint get() = pickerHint ?: auditionHint
 
-    private fun pickVoice(row: SpeakerRow) {
+    private fun pickVoice(row: SpeakerRow, showAll:Boolean=false) {
         stopPreview()
         auditionHint.text = ""
         val options = mutableListOf<Pair<String, RoleVoice?>>("恢复自动分配" to null)
-        for (pack in engine.availablePacks()) {
+        val packs = engine.availablePacks()
+        val ids = packs.map { it.id }.toSet()
+        val groups = VoiceDisplay.groups(PersonalVoices.records.filter { it.id in ids },row.manual?.packId)
+        val visible = groups.map { group -> group.find { it.id==row.manual?.packId } ?: group.first() }
+        for (pack in packs) {
+            if (pack.kind==VoicePackKind.ZONOS && !showAll && visible.none { it.id==pack.id }) continue
             if (pack.voices.isEmpty()) {
                 repeat(pack.speakers) { sid ->
                     val voice = RoleVoice(pack.id, sid)
-                    options.add(voice.label() to voice)
+                    val label = voice.label() + if (voice==row.voice) "  "+VoiceDisplay.ACTIVE else ""
+                    options.add(label to voice)
                 }
             } else {
                 for ((group, voices) in pack.voiceGroups()) {
@@ -422,6 +428,8 @@ class MultiSpeakerDialog(
             }
         }
         val initial = options.indexOfFirst { it.second == row.manual }
+        val expand = if (groups.any { it.size>1 }) options.size else -1
+        if (expand>=0) options.add((if (showAll) "收起其他版本" else "查看其他版本") to null)
         var pending = row.manual
         val hint = TextView(activity).apply {
             setPadding(dp(24), dp(8), dp(24), dp(8))
@@ -432,6 +440,11 @@ class MultiSpeakerDialog(
             .setTitle("说话人 ${row.id + 1} · 选择音色")
             .setSingleChoiceItems(options.map { it.first }.toTypedArray(), initial) { dialog, index ->
                 stopPreview()
+                if (index==expand) {
+                    dialog.dismiss()
+                    activity.window.decorView.post { if (!closed) pickVoice(row,!showAll) }
+                    return@setSingleChoiceItems
+                }
                 pending = options[index].second
                 hint.text = if (pending == null) "确认后由系统自动分配" else "确认后固定使用此音色"
                 val alert = dialog as AlertDialog

@@ -104,6 +104,7 @@ class MainActivity : Activity() {
             else if (value == NotificationGain.REDUCED && !isDestroyed) js("")
         }
     }
+    private val videoHealth = VideoHealth()
     private lateinit var voice: Narrator
     @Volatile private var enabledVoice = true
     private var selectedVoice = VoiceChoice()
@@ -963,11 +964,12 @@ class MainActivity : Activity() {
                 if(v.readyState>=1)restore();else v.addEventListener('loadedmetadata',restore);
             }
             $cmd;
-            return JSON.stringify({t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
+            return JSON.stringify({dropped:v.getVideoPlaybackQuality?.().droppedVideoFrames||0,buffering:!v.paused&&!v.seeking&&v.readyState<3,t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
         })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
     }
     private fun backgroundTick() {
         val audio = backgroundAudio
+        voice.videoUnderLoad = false
         audio.poll()
         if (audio.failed) {
             restoreWebPlayback()
@@ -1048,12 +1050,17 @@ class MainActivity : Activity() {
                 val scriptHold = data.optBoolean("scriptHold")
                 analysisRate = data.getDouble("r")
                 updateScript(shownTime,running,ended,scriptHold)
+                val buffering = data.optBoolean("buffering")
+                val dropping = videoHealth.dropping(SystemClock.elapsedRealtime(),data.optLong("dropped"))
+                voice.videoUnderLoad = buffering || dropping
                 val phase = when {
                     scriptHold -> "等待配音脚本"
                     held -> "等待配音"
                     ended -> "已结束"
                     data.optString("error").isNotEmpty() -> "请点视频画面播放"
+                    buffering -> "B 站缓冲"
                     data.getBoolean("p") -> "暂停"
+                    dropping -> "视频掉帧"
                     else -> "播放"
                 }
                 pauseAction = !ended && (!data.getBoolean("paused") || scriptHold || held)

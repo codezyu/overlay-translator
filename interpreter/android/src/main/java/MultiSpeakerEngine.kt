@@ -846,7 +846,11 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
     private fun owner(id:Int) = clip?.let { pinKey(it,id) }
-    fun personal(id:Int) = PersonalVoices.records.find { it.owner == owner(id) }
+    fun personal(id:Int):PersonalVoice? {
+        val key = owner(id) ?: return null
+        return PersonalVoices.records.find { it.owner == key }
+            ?: PersonalVoices.records.find { it.owner == "$key:deep" }
+    }
 
     fun refreshPersonal() {
         installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
@@ -879,14 +883,14 @@ class MultiSpeakerEngine(context: Context) {
         }
     }
 
-    fun protectedVoice(v:PersonalVoice):Boolean =
-        v.favorite || packId == v.id || manualVoices().values.any { it.packId == v.id } ||
-            locks.assigned.values.any { it.packId == v.id } || selectionUses(v.id,prefs.all)
+    fun inUse(v:PersonalVoice) = packId == v.id || manualVoices().values.any { it.packId == v.id } ||
+        locks.assigned.values.any { it.packId == v.id }
+    fun protectedVoice(v:PersonalVoice) = v.favorite || inUse(v) || selectionUses(v.id,prefs.all)
 
     private fun tryDeep(id:Int,original:PersonalVoice) {
         val local = sampleIds[id] ?: return
         val best = candidates[local] ?: return
-        val key = original.owner
+        val key = original.owner.removeSuffix(":deep")
         val enhanced = "$key:deep"
         if ((compared[local] ?: 0) < 2 || PersonalVoices.suppressed(enhanced) ||
             best.quality <= (checked[key] ?: 0.0) || deepStatus[key] == "正在生成增强版") return
@@ -910,8 +914,7 @@ class MultiSpeakerEngine(context: Context) {
             }) { result ->
             if (!closed && session == sessionId && owner(id)==key) {
                 deepStatus[key] = result.exceptionOrNull()?.message?.take(45) ?: "增强版已生成"
-                if (PersonalVoices.deep && PersonalVoices.automatic && personal(id)?.id == original.id)
-                    tryDeep(id,original)
+                if (PersonalVoices.deep && PersonalVoices.automatic) personal(id)?.let { tryDeep(id,it) }
                 notifyListeners()
             }
         }

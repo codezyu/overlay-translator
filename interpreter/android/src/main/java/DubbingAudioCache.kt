@@ -6,7 +6,7 @@ import java.io.RandomAccessFile
 // Cached files are never passed directly to MediaPlayer. The queue owns only its scratch copy.
 class DubbingAudioCache(cacheDir: File, private val limit: Long = 192L * 1024 * 1024) {
     private val dir = File(cacheDir,"dubbing-audio")
-    private var added = 0
+    private val added = java.util.concurrent.atomic.AtomicInteger()
 
     private fun valid(file: File): Boolean = runCatching {
         RandomAccessFile(file,"r").use {
@@ -32,7 +32,7 @@ class DubbingAudioCache(cacheDir: File, private val limit: Long = 192L * 1024 * 
                 target.copyTo(temp,overwrite=true)
                 if (!temp.renameTo(entry)) return@runCatching
             } finally { temp.delete() }
-            if (added++ % 16 == 0) {
+            if (added.getAndIncrement() % 16 == 0) {
                 val files = dir.listFiles().orEmpty().filter { it.extension == "wav" }
                 var bytes = files.sumOf { it.length() }
                 for (file in files.sortedBy { it.lastModified() }) {

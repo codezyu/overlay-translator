@@ -50,7 +50,7 @@ class PersonalVoiceTest {
         val unstarred = v.copy(favorite=false)
         assertEquals("视频角色",unstarred.section)
         assertEquals("本地导入",unstarred.copy(owner="").section)
-        assertEquals(v.pack(),unstarred.pack())
+        assertEquals(v.pack().id,unstarred.pack().id)
         assertEquals("我的收藏",unstarred.copy(favorite=true).section)
     }
 }

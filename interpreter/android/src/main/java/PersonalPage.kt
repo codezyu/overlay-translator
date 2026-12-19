@@ -83,6 +83,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
             },LinearLayout.LayoutParams(0,page.dp(46),1f))
         })
     }
+    val expanded = mutableSetOf<String>()
     fun draw() {
         val state = downloads.state(model)
         val root = page.content
@@ -137,55 +138,65 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select
         }
         if (lib.records.isNotEmpty()) root.addView(page.text("评分参考时长、有效人声占比和音量变化，不能判断音色相似度或完全排除配乐。",13f))
         if (lib.records.isEmpty()) root.addView(page.text("\n暂无个人音色",16f))
+        val groups = VoiceDisplay.groups(lib.records,current())
         for (section in listOf("我的收藏","视频角色","本地导入")) {
-            val list = lib.records.filter { it.section == section }
+            val list = groups.filter { it.first().section == section }
             if (list.isEmpty()) continue
             root.addView(page.text("\n$section",18f,"#F5F8FF"))
-            for (v in list) {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setBackgroundColor(0xff1c2534.toInt())
-                    setPadding(page.dp(12),page.dp(12),page.dp(12),0)
-                }
-                root.addView(card,LinearLayout.LayoutParams(-1,-2).apply { topMargin = page.dp(12) })
-                card.addView(page.text(v.name+"  ·  "+(v.type?.title ?: "未分类"),16f,"#F5F8FF"))
-                card.addView(page.text("%.1f 秒  ·  %s".format(v.seconds,v.source),13f).apply { maxLines = 2 })
-                val score = v.quality?.let { "样本评分 ${qualityPoints(it)}/100" } ?: "评分中"
-                val state = when {
-                    !v.owner.endsWith(":deep") -> ""
-                    engine.protectedVoice(v) -> "  ·  已锁定"
-                    lib.available && lib.automatic && lib.deep -> "  ·  可自动更新"
-                    else -> "  ·  已暂停更新"
-                }
-                card.addView(page.text(score+state,13f,"#A8BFFF"))
-                fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
-                if (lib.available) row(card,"原声" to { stop(); play(lib.file(v.id,"wav")) },
-                    "中文试听" to { preview(v) },
-                    "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() })
-                else row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) })
-                row(card,(if (v.favorite) "取消收藏" else "收藏") to {
-                    save(v.copy(favorite=!v.favorite))
-                    if (v.favorite) notice("已取消收藏，保留样本和原有选音")
-                })
-                row(card,"改名" to {
-                    val input = EditText(this).apply { setText(v.name); setSingleLine() }
-                    AlertDialog.Builder(this).setTitle("音色名称").setView(input).setNegativeButton("取消",null)
-                        .setPositiveButton("保存") { _,_ ->
-                            val name = input.text.toString().trim().take(32)
-                            if (name.isNotEmpty()) save(v.copy(name=name))
-                        }.show()
-                    Unit
-                },"分类" to {
-                    AlertDialog.Builder(this).setItems(arrayOf("男声","女声","未分类")) { _,i ->
-                        save(v.copy(type=listOf(VoiceType.M,VoiceType.F,null)[i]))
-                    }.show()
-                    Unit
-                },"删除" to {
-                    if (current()==v.id) notice("请先切换默认音色")
-                    else confirm("删除「${v.name}」的样本和声纹？使用它的角色将回退到可用音色。") {
-                        lib.delete(v); engine.refreshPersonal()
+            for (versions in list) {
+                val key = versions.first().owner.removeSuffix(":deep")
+                for (v in if (key in expanded) versions else versions.take(1)) {
+                    val card = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setBackgroundColor(0xff1c2534.toInt())
+                        setPadding(page.dp(12),page.dp(12),page.dp(12),0)
                     }
-                })
+                    root.addView(card,LinearLayout.LayoutParams(-1,-2).apply { topMargin = page.dp(12) })
+                    card.addView(page.text(VoiceDisplay.title(v,v.id==current() || engine.inUse(v))+"  ·  "+(v.type?.title ?: "未分类"),16f,"#F5F8FF"))
+                    card.addView(page.text("%.1f 秒  ·  %s".format(v.seconds,v.source),13f).apply { maxLines = 2 })
+                    val score = v.quality?.let { "样本评分 ${qualityPoints(it)}/100" } ?: "评分中"
+                    val state = when {
+                        !v.owner.endsWith(":deep") -> ""
+                        engine.protectedVoice(v) -> "  ·  已锁定"
+                        lib.available && lib.automatic && lib.deep -> "  ·  可自动更新"
+                        else -> "  ·  已暂停更新"
+                    }
+                    card.addView(page.text(score+state,13f,"#A8BFFF"))
+                    fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
+                    if (lib.available) row(card,"原声" to { stop(); play(lib.file(v.id,"wav")) },
+                        "中文试听" to { preview(v) },
+                        "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() })
+                    else row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) })
+                    val collect = (if (v.favorite) "取消收藏" else "收藏") to {
+                        save(v.copy(favorite=!v.favorite))
+                        if (v.favorite) notice("已取消收藏，保留样本和原有选音")
+                    }
+                    if (v == versions.first() && versions.size>1) {
+                        row(card,collect,(if (key in expanded) "收起版本" else "查看版本 (${versions.size})") to {
+                            if (!expanded.add(key)) expanded.remove(key)
+                            draw()
+                        })
+                    } else row(card,collect)
+                    row(card,"改名" to {
+                        val input = EditText(this).apply { setText(v.name); setSingleLine() }
+                        AlertDialog.Builder(this).setTitle("音色名称").setView(input).setNegativeButton("取消",null)
+                            .setPositiveButton("保存") { _,_ ->
+                                val name = input.text.toString().trim().take(32)
+                                if (name.isNotEmpty()) save(v.copy(name=name))
+                            }.show()
+                        Unit
+                    },"分类" to {
+                        AlertDialog.Builder(this).setItems(arrayOf("男声","女声","未分类")) { _,i ->
+                            save(v.copy(type=listOf(VoiceType.M,VoiceType.F,null)[i]))
+                        }.show()
+                        Unit
+                    },"删除" to {
+                        if (current()==v.id) notice("请先切换默认音色")
+                        else confirm("删除「${v.name}」的样本和声纹？使用它的角色将回退到可用音色。") {
+                            lib.delete(v); engine.refreshPersonal()
+                        }
+                    })
+                }
             }
         }
     }
