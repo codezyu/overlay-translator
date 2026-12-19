@@ -26,8 +26,8 @@ class CastTest {
         val manual = castVoices(ids,packs,baker,mapOf(2 to baker),cfg)
         assertEquals(melo,manual[0])
         assertEquals(baker,manual[2])
-        assertNull(castVoices(ids,packs.filter { it.id != male.packId },null,emptyMap(),cfg)[1])
-        assertEquals(2,castVoices(ids,packs,null,emptyMap(),cfg.copy(types="MMF")).values.count { it == male })
+        assertNull(castVoices(ids,packs.filter { it.voiceType() != VoiceType.M },null,emptyMap(),cfg)[1])
+        assertEquals(2,castVoices(ids,packs,null,emptyMap(),cfg.copy(types="MMF")).values.take(2).distinct().size)
         assertTrue(packs.first { it.id == male.packId }.let { it.vitsFile in it.required && it.recommended })
     }
 

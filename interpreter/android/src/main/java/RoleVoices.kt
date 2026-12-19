@@ -112,19 +112,20 @@ class RoleMemory {
 // Additional paid services participate only through an explicit role assignment.
 fun mixedCastVoices(
     ids: List<Int>, packs: List<VoicePack>, preferred: RoleVoice?,
-    manual: Map<Int,RoleVoice>, config: CastConfig, directory: ServiceDirectory
+    manual: Map<Int,RoleVoice>, config: CastConfig, directory: ServiceDirectory,
+    detected: Map<Int,VoiceType> = emptyMap()
 ): Map<Int,RoleVoice> {
     val pinned = manual.filter { (id,v) -> id in ids && directory.accepts(v) }
     val cloud = preferred?.let { directory.cloud(it.packId) }
     if (cloud == null) {
-        return castVoices(ids.filterNot { it in pinned },packs,preferred,manual,config) + pinned
+        return castVoices(ids.filterNot { it in pinned },packs,preferred,manual,config,detected) + pinned
     }
     val result = manual.filter { (id,v) -> id in ids && packs.any(v::validFor) }.toMutableMap()
     result.putAll(pinned)
     val choices = requireNotNull(cloud.kind.tts).voices.sortedByDescending { it.sid == preferred.sid }
     for (id in ids.sorted()) {
         if (id in result) continue
-        val gender = config.type(id)
+        val gender = config.type(id) ?: detected[id]
         val best = choices.filter { gender == null || it.gender == gender }
             .minByOrNull { voice -> result.values.count { it == cloud.role(voice) } } ?: continue
         result[id] = cloud.role(best)

@@ -264,10 +264,10 @@ class VoicePicker(
                     hint.text = "音色包加载失败：${loaded?.exceptionOrNull()?.message ?: "文件缺失，请重新下载"}"
                     return@post
                 }
-                if (pack.voices.isNotEmpty() && tts.speakers != pack.voices.size) {
+                if (pack.voices.isNotEmpty() && tts.speakers != pack.speakers) {
                     tts.close()
                     voiceButton.text = "音色包版本不匹配"
-                    hint.text = "期望 ${pack.voices.size} 个音色，实际 ${tts.speakers} 个；请重新下载该音色包"
+                    hint.text = "期望 ${pack.speakers} 个音色，实际 ${tts.speakers} 个；请重新下载该音色包"
                     return@post
                 }
                 localTts = tts

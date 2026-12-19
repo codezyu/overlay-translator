@@ -6,9 +6,9 @@ import org.junit.Test
 class RecommendedVoicesTest {
     @Test fun recommendedPacksAreFirstAndOptIn() {
         val packs = VoicePackCatalog.packs
-        val expected = listOf("melo-zh-en","matcha-zh-en","matcha-zh-baker","fanchen-wnj")
+        val expected = listOf("melo-zh-en","matcha-zh-en","matcha-zh-baker","fanchen-wnj","vits-zh-ll")
         assertEquals(expected,packs.filter { it.recommended }.map { it.id })
-        assertEquals(expected,packs.take(4).map { it.id })
+        assertEquals(expected,packs.take(expected.size).map { it.id })
         assertEquals(packs.size,packs.map { it.id }.distinct().size)
         for (pack in packs) assertEquals(pack.recommended,pack.displayTitle.startsWith("推荐 · "))
     }

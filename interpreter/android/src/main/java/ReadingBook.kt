@@ -13,7 +13,7 @@ class ReadingBook(context: Context) {
     private val tried = mutableSetOf<String>()
 
     fun render(text: String, pack: String): String = when (pack) {
-        "matcha-zh-baker","fanchen-wnj","vits-aishell3" -> readEnglish(text) { prefs.getString(it,null) }
+        "matcha-zh-baker","fanchen-wnj","vits-zh-ll","vits-aishell3" -> readEnglish(text) { prefs.getString(it,null) }
         else -> text
     }
 

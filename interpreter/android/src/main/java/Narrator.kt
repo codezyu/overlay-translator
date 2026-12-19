@@ -231,9 +231,9 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                     connect(VoiceChoice())
                     return@post
                 }
-                if (pack.voices.isNotEmpty() && tts.speakers != pack.voices.size) {
+                if (pack.voices.isNotEmpty() && tts.speakers != pack.speakers) {
                     tts.close()
-                    status("本地音色包版本不匹配：期望 ${pack.voices.size} 个音色，实际 ${tts.speakers} 个，已切回系统语音")
+                    status("本地音色包版本不匹配：期望 ${pack.speakers} 个音色，实际 ${tts.speakers} 个，已切回系统语音")
                     connect(VoiceChoice())
                     return@post
                 }

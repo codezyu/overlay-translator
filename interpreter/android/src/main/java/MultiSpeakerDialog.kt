@@ -279,7 +279,7 @@ class MultiSpeakerDialog(
             !state.canUse -> "先在「服务配置」添加云端语音服务，或下载本地音色包。"
             local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
             state.lineCount == 0 -> "打开视频后自动分析说话人。"
-            else -> "说话人分错时，点字幕旁的「错了」即可纠正。"
+            else -> "声纹模式下按原声匹配男声或女声。手选后固定，点「自动」恢复匹配。"
         }
         val sig = buildString {
             append(state.canUse).append('|').append(state.modelsInstalled).append('|').append(state.defaultSid)
@@ -323,7 +323,8 @@ class MultiSpeakerDialog(
             }
             info.addView(label(engine.speakerLabel(row.id),17f,"#F3F6FC").apply { setTypeface(null,Typeface.BOLD) })
             val mode = if (row.manual == row.voice && row.manual != null) "手动选音" else "自动选音"
-            info.addView(label(listOfNotNull("${row.lineCount} 句",engine.config.type(row.id)?.title,mode).joinToString(" · "),12f,"#A7B6CD",4))
+            val type = if (row.manual == row.voice && row.manual != null) null else engine.roleType(row.id)?.title
+            info.addView(label(listOfNotNull("${row.lineCount} 句",type,mode).joinToString(" · "),12f,"#A7B6CD",4))
             top.addView(info,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             val others = state.speakers.filter { it.id != row.id }
             if (others.isNotEmpty() && engine.config.types.isEmpty()) {
@@ -348,6 +349,19 @@ class MultiSpeakerDialog(
                 contentDescription = "选择模型与音色，$text"
             }
             box.addView(pick,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(12) })
+            val match = LinearLayout(activity)
+            for ((title,type) in listOf("自动" to null,"男声" to VoiceType.M,"女声" to VoiceType.F)) {
+                val btn = actionButton(title).apply {
+                    setOnClickListener {
+                        stopPreview()
+                        if (type == null) engine.assignVoice(row.id,null)
+                        else if (!engine.chooseType(row.id,type))
+                            android.widget.Toast.makeText(activity,"当前没有可用的${type.title}，请先下载或选择音色",android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+                match.addView(btn,LinearLayout.LayoutParams(0,dp(44),1f))
+            }
+            box.addView(match)
             if (row.warning.isNotEmpty() || row.manual != null && row.manual != row.voice)
                 box.addView(label(row.warning.ifEmpty { "原音色不可用，暂用自动分配" },12f,"#FFCA96",6))
             val buttons = LinearLayout(activity)

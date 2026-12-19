@@ -37,23 +37,23 @@ data class CastConfig(
 }
 
 fun VoicePack.voiceType() = when (id) {
-    "fanchen-wnj" -> VoiceType.M
+    "fanchen-wnj","vits-zh-ll" -> VoiceType.M
     "matcha-zh-baker","melo-zh-en" -> VoiceType.F
     else -> null
 }
 
 fun castVoices(ids: List<Int>, packs: List<VoicePack>, preferred: RoleVoice?,
-               manual: Map<Int,RoleVoice>, config: CastConfig): Map<Int,RoleVoice> {
-    if (config.types.isEmpty()) return allocateRoles(ids,packs,preferred,manual)
+               manual: Map<Int,RoleVoice>, config: CastConfig, detected: Map<Int,VoiceType> = emptyMap()): Map<Int,RoleVoice> {
+    if (config.types.isEmpty() && detected.isEmpty()) return allocateRoles(ids,packs,preferred,manual)
     val result = manual.filter { (i,v) -> i in ids && packs.any(v::validFor) }.toMutableMap()
-    val choices = packs.filter { it.recommended }.sortedByDescending { it.id == preferred?.packId }
     for (i in ids.sorted()) {
         if (i in result) continue
-        val matches = choices.filter { it.voiceType() == config.type(i) && it.voiceType() != null }
-        val pick = matches.minByOrNull { p -> result.values.count { it.packId == p.id } } ?: continue
-        result[i] = RoleVoice(pick.id,pick.defaultSid())
+        val type = config.type(i) ?: detected[i] ?: continue
+        val matches = matchingVoices(packs,preferred,type)
+        result[i] = matches.minByOrNull { v -> result.values.count { it == v } } ?: continue
     }
-    return result
+    val unknown = ids.filter { config.type(it) == null && it !in detected }
+    return if (unknown.isEmpty()) result else allocateRoles(unknown + result.keys,packs,preferred,result)
 }
 
 data class CastHint(val id: Int, val confidence: Int, val name: String)

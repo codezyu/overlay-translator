@@ -110,6 +110,18 @@ object VoicePackCatalog {
             required = listOf("vits-zh-hf-fanchen-wnj.onnx","lexicon.txt","tokens.txt","date.fst","number.fst"),
         ),
         VoicePack(
+            id = "vits-zh-ll",
+            title = "双男声 · 中文访谈",
+            summary = "低沉、清亮两种普通话男声，共用一个离线模型，16 kHz",
+            kind = VoicePackKind.VITS, speakers = 5, recommended = true,
+            license = "模型来源及许可见 sherpa-onnx 发布页",
+            files = listOf(VoicePackFile("sherpa-onnx-vits-zh-ll.tar.bz2",
+                "$RELEASES/tts-models/sherpa-onnx-vits-zh-ll.tar.bz2",118810709L,true)),
+            required = listOf("model.onnx","lexicon.txt","tokens.txt","date.fst","number.fst"),
+            voices = listOf(PackVoice(1,"低沉男声","zh",VoiceGender.MALE),
+                PackVoice(4,"清亮男声","zh",VoiceGender.MALE)),
+        ),
+        VoicePack(
             id = "vits-aishell3",
             title = "多说话人 · VITS AISHELL-3",
             summary = "174 个中文说话人，体积小、合成最快，适合分角色配音",

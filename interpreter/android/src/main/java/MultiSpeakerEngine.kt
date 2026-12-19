@@ -68,7 +68,7 @@ class MultiSpeakerEngine(context: Context) {
         var committed = false
     }
 
-    private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>)
+    private class WindowResult(val pcm: PcmWindow, val speakers: List<WindowSpeaker>, val registers: Map<Int,VoiceType>)
 
     @Volatile private var control = Control(0, false, false, null, null, null, false, 0, 0L, 0L, false, 0)
     @Volatile private var cancelGeneration = 0
@@ -149,8 +149,31 @@ class MultiSpeakerEngine(context: Context) {
     private val pinned = mutableMapOf<Int,RoleVoice>()
     private fun pinKey(item: Clip, id: Int) = "cast-voice-${item.id}-${item.cid}-${config.types}-$id"
     private fun manualVoices() = if (config.types.isEmpty()) roles.manual() else pinned.toMap()
-    private fun effectiveVoices(ids: List<Int>) = mixedCastVoices(ids, installed,
-        packId?.let { RoleVoice(it,defaultSid) },manualVoices(),config,services)
+    private var locks = VoiceLocks()
+    private val registers = mutableMapOf<Int,VoiceType>()
+    fun roleType(id: Int) = config.type(id) ?: locks.types[id]
+    private fun effectiveVoices(ids: List<Int>): Map<Int,RoleVoice> {
+        val preferred = packId?.let { RoleVoice(it,defaultSid) }
+        val manual = manualVoices()
+        val stable = locks.assigned.filterValues { v ->
+            if (services.cloud(packId) != null) v.packId == packId && services.accepts(v)
+            else installed.any(v::validFor)
+        }
+        val result = mixedCastVoices(ids,installed,preferred,stable + manual,config,services,locks.types)
+        for ((id,voice) in result) if (id !in manual) locks.assigned[id] = voice
+        return result
+    }
+
+    fun chooseType(id: Int, type: VoiceType): Boolean {
+        val preferred = packId?.let { RoleVoice(it,defaultSid) }
+        val cloud = services.cloud(packId)
+        val voices = if (cloud == null) matchingVoices(installed,preferred,type)
+            else cloud.kind.tts!!.voices.filter { it.gender == type }.map { cloud.role(it) }
+        val others = effectiveVoices(ids()).filterKeys { it != id }.values
+        val chosen = voices.minByOrNull { v -> others.count { it == v } } ?: return false
+        assignVoice(id,chosen)
+        return true
+    }
     private val samples = HashMap<Int, FloatArray>()
     private var statusText = "等待载入视频"
     private var progress: Int? = null
@@ -218,7 +241,7 @@ class MultiSpeakerEngine(context: Context) {
         val manual = manualVoices()
         val rows = rolesHere.map { id ->
             val voice = effective[id]
-            val type = config.type(id)?.title
+            val type = roleType(id)?.title
             val label = listOfNotNull("说话人 ${id+1}",config.names[id] ?: ai.names[id],type).joinToString(" · ")
             val warning = when {
                 type == null || manual[id] == voice && voice != null -> ""
@@ -268,6 +291,8 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
+        locks = VoiceLocks()
+        registers.clear()
         roles = RoleMemory.decode(prefs.getString(roleKey(clip),"[]") ?: "[]")
         speakerIds = IntArray(track.lines.size) { -1 }
         atEnd = false
@@ -307,6 +332,8 @@ class MultiSpeakerEngine(context: Context) {
         turns.clear()
         analyzed.clear()
         samples.clear()
+        locks = VoiceLocks()
+        registers.clear()
         roles = RoleMemory()
         speakerIds = null
         atEnd = false
@@ -328,6 +355,7 @@ class MultiSpeakerEngine(context: Context) {
         val cloud = services.cloud(choice.engine)
         val newId = cloud?.engine ?: pack?.id
         val newSpeakers = cloud?.kind?.tts?.voices?.size ?: pack?.speakers ?: 1
+        if (newId != packId || defaultSid != (choice.name?.toIntOrNull() ?: 0)) locks.assigned.clear()
         packId = newId
         packTitle = cloud?.name ?: pack?.title
         packSpeakers = newSpeakers
@@ -428,6 +456,7 @@ class MultiSpeakerEngine(context: Context) {
         val current = clip ?: return
         if (speakerId !in ids()) return
         if (voice != null && !services.accepts(voice) && installed.none(voice::validFor)) return
+        locks.assigned.remove(speakerId)
         if (config.types.isEmpty()) {
             roles.choose(speakerId,voice,mappedTurns)
             prefs.edit().putString(roleKey(current),roles.encode()).apply()
@@ -613,7 +642,14 @@ class MultiSpeakerEngine(context: Context) {
                         next.retainedEndMs,
                         cancelled,
                     ) { p -> report(session, "正在识别说话人", p) }
-                    WindowResult(pcm, speakers)
+                    val detected = speakers.mapNotNull { speaker ->
+                        if (cancelled()) throw TaskCancelled()
+                        val range = speaker.sampleRange ?: return@mapNotNull null
+                        val sample = slicePcm(pcm,range[0],range[1]) ?: return@mapNotNull null
+                        val type = voiceRegister(sample,pcm.sampleRate) ?: return@mapNotNull null
+                        speaker.localId to type
+                    }.toMap()
+                    WindowResult(pcm,speakers,detected)
                 }
                 val failure = result.exceptionOrNull()
                 if (failure != null) {
@@ -671,6 +707,7 @@ class MultiSpeakerEngine(context: Context) {
         for (ws in result.speakers) {
             val global = mapping[ws.localId] ?: -1
             if (global < 0) continue
+            result.registers[ws.localId]?.let { registers.putIfAbsent(global,it) }
             for (seg in ws.segments) {
                 val start = maxOf(seg.startMs, window.retainedStartMs)
                 val end = minOf(seg.endMs, window.retainedEndMs)
@@ -732,6 +769,7 @@ class MultiSpeakerEngine(context: Context) {
             if (local[i] >= 0) mapping.getOrPut(id) { mutableListOf() }.add(local[i])
             Turn(t.bounds[i*2],t.bounds[i*2+1],id)
         }
+        if (config.types.isEmpty()) locks.observe(mapping,registers)
         sampleIds = mapping.mapValues { (_,votes) -> votes.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key }
         speakerIds = resolved
         roles.restore(mappedTurns)
