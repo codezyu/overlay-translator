@@ -65,7 +65,7 @@ class VoiceLocks {
 }
 
 fun matchingVoices(packs: List<VoicePack>, preferred: RoleVoice?, type: VoiceType): List<RoleVoice> =
-    packs.filter { it.recommended && it.voiceType() == type }
+    packs.filter { (it.recommended || it.personalType != null) && it.voiceType() == type }
         .flatMap { pack ->
             if (pack.voices.isEmpty()) listOf(RoleVoice(pack.id,pack.defaultSid()))
             else pack.voices.map { RoleVoice(pack.id,it.sid) }

@@ -77,7 +77,7 @@ class VoicePicker(
         }
         dialog.show()
         engineButton.setOnClickListener {
-            val localPacks = VoicePackCatalog.packs.filter { store.installedDir(it) != null }
+            val localPacks = PersonalVoices.favorites + VoicePackCatalog.packs.filter { store.installedDir(it) != null }
             val ids: List<String?> = services.voices.map { it.engine } + listOf(null) + engines.keys.sortedBy { engines[it] } + localPacks.map { localEngine(it.id) }
             val labels = ids.map { id ->
                 when {

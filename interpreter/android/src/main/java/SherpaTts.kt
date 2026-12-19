@@ -10,11 +10,16 @@ import java.io.File
 
 // 本地 ONNX 语音：直接用 sherpa-onnx OfflineTts。同一实例每句传不同 sid 即可换说话人。
 // 合成是同步阻塞的，只允许在 Narrator 的单线程 worker 上调用；close 也排在同一队列里。
-class SherpaTts(pack: VoicePack, dir: File) {
-    private val tts: OfflineTts
+class SherpaTts(private val pack: VoicePack, dir: File) {
+    private val tts: OfflineTts?
     val speakers: Int
 
     init {
+        tts = if (pack.kind == VoicePackKind.ZONOS) null else open(dir)
+        speakers = tts?.numSpeakers() ?: 1
+    }
+
+    private fun open(dir: File): OfflineTts {
         val rules = listOf(
             "phone.fst", "date.fst", "number.fst", "new_heteronym.fst",
             "phone-zh.fst", "date-zh.fst", "number-zh.fst",
@@ -23,6 +28,7 @@ class SherpaTts(pack: VoicePack, dir: File) {
             .filter { it.isFile }
             .joinToString(",") { it.absolutePath }
         val model = when (pack.kind) {
+            VoicePackKind.ZONOS -> error("非 ONNX 引擎")
             VoicePackKind.MATCHA -> OfflineTtsModelConfig(
                 matcha = OfflineTtsMatchaModelConfig(
                     acousticModel = File(dir, "model-steps-3.onnx").absolutePath,
@@ -70,12 +76,15 @@ class SherpaTts(pack: VoicePack, dir: File) {
             // 报 "failed to create native OfflineTts"。取最小值以减少句尾静音。
             silenceScale = 0.01f,
         )
-        tts = OfflineTts(null, config)
-        speakers = tts.numSpeakers()
+        return OfflineTts(null, config)
     }
 
     // 生成一行配音并写成 WAV（MediaPlayer 直接可播）。语速由 Narrator 播放端统一调整。
     fun synthesize(text: String, sid: Int, out: File): Boolean {
+        if (tts == null) {
+            PersonalVoices.render(pack.id,text,out)
+            return true
+        }
         val audio = tts.generate(text, sid, 1.0f)
         if (audio.samples.isEmpty()) return false
         audio.save(out.absolutePath)
@@ -83,6 +92,6 @@ class SherpaTts(pack: VoicePack, dir: File) {
     }
 
     fun close() {
-        runCatching { tts.release() }
+        runCatching { tts?.release() }
     }
 }

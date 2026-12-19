@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><script type=module>
+import {engine,localFetch,extract} from './client.js'
+const base=location.origin+'/models/'
+function encode(bytes){
+ let out=''
+ for(let i=0;i<bytes.length;i+=16384)out+=String.fromCharCode(...bytes.subarray(i,i+16384))
+ return btoa(out)
+}
+function npy(v){
+ const h="{'descr': '<f4', 'fortran_order': False, 'shape': (192,), }".padEnd(117)+'\n'
+ const bytes=new Uint8Array(128+v.byteLength);bytes.set(Array.from('\x93NUMPY\x01\x00\x76\x00'+h,c=>c.charCodeAt(0)));bytes.set(new Uint8Array(v.buffer,v.byteOffset,v.byteLength),128);return encode(bytes)
+}
+window.processVoice=async(id,text)=>{
+ try{
+  if(!navigator.gpu)throw Error('请升级 Android System WebView，当前版本不支持 WebGPU')
+  const input=Uint8Array.from(atob(Voice.input(id)),c=>c.charCodeAt(0))
+  let result
+  if(text===null){
+   const ctx=new OfflineAudioContext(1,44100,44100)
+   const audio=await ctx.decodeAudioData(input.buffer)
+   const v=await extract(audio.getChannelData(0),base)
+   if(v.length!==192||!v.every(Number.isFinite)||Math.hypot(...v)<0.001)throw Error('声纹无效')
+   result=npy(v)
+  }else{
+   await engine.init(()=>{},{base,cache:false})
+   const r=await localFetch('/v1/audio/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'zonos3-mini',input:text,language:'cmn',speaker_mode:'embedding',speaker_embedding_base64:encode(input),response_format:'wav'})})
+   if(!r.ok)throw Error((await r.text()).slice(0,160))
+   result=encode(new Uint8Array(await r.arrayBuffer()))
+  }
+  for(let n=0;n<result.length;n+=65536)Voice.chunk(id,result.slice(n,n+65536))
+  Voice.finish(id,'')
+ }catch(e){Voice.finish(id,String(e.message))}
+}
+Voice.ready()
+</script>

@@ -36,7 +36,7 @@ data class CastConfig(
     }
 }
 
-fun VoicePack.voiceType() = when (id) {
+fun VoicePack.voiceType() = personalType ?: when (id) {
     "fanchen-wnj","vits-zh-ll" -> VoiceType.M
     "matcha-zh-baker","melo-zh-en" -> VoiceType.F
     else -> null

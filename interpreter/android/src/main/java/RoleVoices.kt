@@ -115,10 +115,13 @@ fun mixedCastVoices(
     manual: Map<Int,RoleVoice>, config: CastConfig, directory: ServiceDirectory,
     detected: Map<Int,VoiceType> = emptyMap()
 ): Map<Int,RoleVoice> {
-    val pinned = manual.filter { (id,v) -> id in ids && directory.accepts(v) }
+    // Personal samples are opt-in, even when an ordinary pack matches the same register.
+    val pool = packs.filter { it.kind != VoicePackKind.ZONOS || it.id == preferred?.packId }
+    val pinned = manual.filter { (id,v) -> id in ids && (directory.accepts(v) ||
+        packs.any { it.kind == VoicePackKind.ZONOS && v.validFor(it) }) }
     val cloud = preferred?.let { directory.cloud(it.packId) }
     if (cloud == null) {
-        return castVoices(ids.filterNot { it in pinned },packs,preferred,manual,config,detected) + pinned
+        return castVoices(ids.filterNot { it in pinned },pool,preferred,manual,config,detected) + pinned
     }
     val result = manual.filter { (id,v) -> id in ids && packs.any(v::validFor) }.toMutableMap()
     result.putAll(pinned)

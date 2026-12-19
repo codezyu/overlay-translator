@@ -40,6 +40,7 @@
             </LinearLayout>
             <LinearLayout style="@style/Section">
                 <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="音色与试听"/>
+                <Button android:id="@+id/personal_library" style="@style/Action.Row" android:text="个人音色库 · 原声提取"/>
                 <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="#A8B5C7" android:textSize="13sp"/>
                 <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_marginTop="8dp" android:textColor="#EFF4FF" android:text="视频原声"/>
                 <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="6dp">

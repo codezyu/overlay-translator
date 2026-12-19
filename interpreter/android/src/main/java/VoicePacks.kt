@@ -11,7 +11,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-enum class VoicePackKind { MATCHA, VITS, KOKORO }
+enum class VoicePackKind { MATCHA, VITS, KOKORO, ZONOS }
 
 data class VoicePackFile(val name: String, val url: String, val bytes: Long, val archive: Boolean)
 
@@ -29,6 +29,7 @@ data class VoicePack(
     val vitsFile: String = "model.onnx",
     val vocoder: String? = null,
     val phonemeData: String? = null,
+    val personalType: VoiceType? = null,
 ) {
     val displayTitle: String get() = if (recommended) "推荐 · $title" else title
     val bytes: Long get() = files.sumOf { it.bytes }
@@ -179,7 +180,7 @@ object VoicePackCatalog {
         ),
     )
 
-    fun byId(id: String): VoicePack? = packs.firstOrNull { it.id == id }
+    fun byId(id: String): VoicePack? = packs.firstOrNull { it.id == id } ?: PersonalVoices.records.find { it.id==id }?.pack()
 }
 
 class VoicePackCancelled : Exception("已取消")
@@ -192,6 +193,8 @@ class VoicePackStore(context: Context) {
     private val partsDir = File(app.cacheDir, "voice-packs")
 
     fun installedDir(pack: VoicePack): File? {
+        if (pack.id.startsWith("personal-")) return if (PersonalVoices.available &&
+            PersonalVoices.records.any { it.id == pack.id }) app.filesDir else null
         val dir = File(voicesDir, pack.id)
         val marker = File(dir, ".ready")
         if (!marker.isFile) return null

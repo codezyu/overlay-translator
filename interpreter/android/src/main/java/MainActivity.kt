@@ -403,6 +403,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        PersonalVoices.init(this)
         System.loadLibrary("timeline")
         setContentView(R.layout.player)
         options = runCatching { settingsStore.read() }.getOrElse {
@@ -603,6 +604,12 @@ class MainActivity : Activity() {
         multiSpeaker.setVoice(selectedVoice)
         updateVoiceMode()
         if (enabledVoice) voice.restoreVoice()
+        action(R.id.personal_library) {
+            personalPage(multiSpeaker,{ localPackId(selectedVoice.engine) }) {
+                setVoiceEnabled(true)
+                voice.useLocal(it,0)
+            }
+        }
         action(R.id.voice_options) { chooseVoice() }
         multiButton.setOnClickListener {
             if (multiDialog == null) {
@@ -638,6 +645,13 @@ class MainActivity : Activity() {
             voice.disableVoice()
             if (catchUp.holding) resumeHeldVideo()
             cancelHold()
+        }
+    }
+
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == IMPORT_VOICE && resultCode == RESULT_OK) data?.data?.let { uri ->
+            importVoice(uri) { if (!isDestroyed) multiSpeaker.refreshPersonal() }
         }
     }
 

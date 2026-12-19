@@ -128,7 +128,7 @@ class MultiSpeakerEngine(context: Context) {
     private val downloads = VoicePackDownloads.get(app)
     private var installed = emptyList<VoicePack>()
     private var services = app.servicesOrEmpty()
-    private fun hasVoices() = installed.isNotEmpty() || services.voices.isNotEmpty()
+    private fun hasVoices() = (PersonalVoices.available && PersonalVoices.automatic) || installed.isNotEmpty() || services.voices.isNotEmpty()
     fun refreshServices(directory: ServiceDirectory) {
         services = directory
         setVoice(app.savedVoice())
@@ -139,8 +139,9 @@ class MultiSpeakerEngine(context: Context) {
     fun voiceLabel(v: RoleVoice) = v.cloudLabel(services) ?: v.label()
     private val packsChanged: () -> Unit = {
         if (!closed && !downloads.isBusy()) {
-            installed = VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
+            installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
             statusText = statusForIdle()
+            tryPersonal()
             publishControl()
             notifyListeners()
         }
@@ -161,13 +162,16 @@ class MultiSpeakerEngine(context: Context) {
         }
         val result = mixedCastVoices(ids,installed,preferred,stable + manual,config,services,locks.types)
         for ((id,voice) in result) if (id !in manual) locks.assigned[id] = voice
-        return result
+        if (!PersonalVoices.available || !PersonalVoices.automatic) return result
+        return result + ids.filterNot { it in manual }.mapNotNull { id ->
+            personal(id)?.let { id to RoleVoice(it.id,0) }
+        }.toMap()
     }
 
     fun chooseType(id: Int, type: VoiceType): Boolean {
         val preferred = packId?.let { RoleVoice(it,defaultSid) }
         val cloud = services.cloud(packId)
-        val voices = if (cloud == null) matchingVoices(installed,preferred,type)
+        val voices = if (cloud == null) matchingVoices(installed.filter { it.kind != VoicePackKind.ZONOS || it.id == preferred?.packId },preferred,type)
             else cloud.kind.tts!!.voices.filter { it.gender == type }.map { cloud.role(it) }
         val others = effectiveVoices(ids()).filterKeys { it != id }.values
         val chosen = voices.minByOrNull { v -> others.count { it == v } } ?: return false
@@ -773,5 +777,46 @@ class MultiSpeakerEngine(context: Context) {
         sampleIds = mapping.mapValues { (_,votes) -> votes.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key }
         speakerIds = resolved
         roles.restore(mappedTurns)
+        tryPersonal()
+    }
+
+    private val attempted = mutableMapOf<String,Int>()
+    private fun owner(id:Int) = clip?.let { pinKey(it,id) }
+    private fun personal(id:Int) = PersonalVoices.records.find { it.owner == owner(id) }
+
+    fun refreshPersonal() {
+        installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
+        tryPersonal()
+        publishControl()
+        notifyListeners()
+    }
+
+    private fun tryPersonal() {
+        if (closed || !PersonalVoices.available || !PersonalVoices.automatic || !analysisActive() || !localEnabled()) return
+        val manual = manualVoices()
+        for ((id,local) in sampleIds) {
+            if (id in manual || sampleIds.values.count { it == local } != 1 || personal(id) != null) continue
+            val key = owner(id) ?: continue
+            val pcm = sample(id) ?: continue
+            if (PersonalVoices.suppressed(key) || pcm.size < 48000 || pcm.size <= (attempted[key] ?: 0)) continue
+            attempted[key] = pcm.size
+            extractPersonal(id,false) {}
+        }
+    }
+
+    fun extractPersonal(id:Int, favorite:Boolean, done:(String)->Unit) {
+        val key = owner(id) ?: return
+        val pcm = sample(id) ?: return
+        fun applyVoice(v:PersonalVoice) {
+            if (favorite) PersonalVoices.save(v.copy(favorite=true))
+            if (closed) return
+            refreshPersonal()
+            if (favorite && owner(id)==key) assignVoice(id,RoleVoice(v.id,0))
+            done("已保存到个人音色库")
+        }
+        personal(id)?.let { applyVoice(it); return }
+        PersonalVoices.create(key,speakerLabel(id),clip?.title.orEmpty(),favorite,{ pcm }) { result ->
+            result.fold(::applyVoice) { if (!closed) done(it.message ?: "提取失败") }
+        }
     }
 }

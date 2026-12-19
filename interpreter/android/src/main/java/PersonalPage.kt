@@ -1,0 +1,171 @@
+package app.interpreter.bili
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.media.MediaPlayer
+import android.net.Uri
+import android.widget.*
+import java.io.File
+
+const val IMPORT_VOICE = 8312
+private fun Activity.notice(message:String) = Toast.makeText(this,message,Toast.LENGTH_LONG).show()
+
+fun Activity.importVoice(uri:Uri, changed:()->Unit) {
+    notice("正在提取个人音色…")
+    PersonalVoices.create("","导入音色","本地音频",true,{
+        val tmp = File.createTempFile("sample-", ".audio",cacheDir)
+        try {
+            requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                tmp.outputStream().use { out ->
+                    val buf = ByteArray(65536)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        require(total <= 50*1024*1024) { "请选择 50 MB 以内的音频" }
+                        out.write(buf,0,n)
+                    }
+                }
+            }
+            AudioSource(this,"voice-import").decode(tmp,0L,10000L){false}.samples
+        } finally { tmp.delete() }
+    }) { result ->
+        notice(result.exceptionOrNull()?.message ?: "已收藏，可在个人音色库改名")
+        changed()
+    }
+}
+
+fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?, select:(VoicePack)->Unit) {
+    val page = PlayerPage(this,"个人音色库")
+    val lib = PersonalVoices
+    val downloads = VoicePackDownloads.get(this)
+    val model = lib.model
+    var audio:MediaPlayer? = null
+    var ticket = 0
+    fun stop() { ticket++; audio?.release(); audio = null }
+    fun play(file:File) {
+        runCatching {
+            audio = MediaPlayer().apply {
+                setDataSource(file.path)
+                prepare()
+                setOnCompletionListener { stop() }
+                start()
+            }
+        }.onFailure { notice("无法播放这段音频") }
+    }
+    fun preview(v:PersonalVoice) {
+        stop()
+        val seq = ticket
+        notice("正在本机合成，首次加载需要一点时间")
+        Thread {
+            val result = runCatching {
+                val tmp = File.createTempFile("personal-", ".wav",cacheDir)
+                try { lib.render(v.id,"你好，今天我们来聊聊，为什么有些声音一听就能认出来。",tmp) }
+                catch (e:Throwable) { tmp.delete(); throw e }
+                tmp
+            }
+            runOnUiThread {
+                if (seq == ticket) result.fold(::play) { notice(it.message ?: "合成失败") }
+                result.getOrNull()?.delete()
+            }
+        }.start()
+    }
+    fun confirm(message:String,yes:()->Unit) {
+        AlertDialog.Builder(this).setMessage(message).setNegativeButton("取消",null)
+            .setPositiveButton("删除") { _,_ -> stop(); yes() }.show()
+    }
+    fun row(parent:LinearLayout,vararg actions:Pair<String,()->Unit>) {
+        parent.addView(LinearLayout(this).apply {
+            for ((label,click) in actions) addView(page.action(label).apply {
+                setOnClickListener { click() }
+            },LinearLayout.LayoutParams(0,page.dp(46),1f))
+        })
+    }
+    fun draw() {
+        val state = downloads.state(model)
+        val root = page.content
+        root.removeAllViews()
+        root.addView(page.text("ZONOS3-Mini  ·  本机合成",18f,"#F5F8FF"))
+        root.addView(page.text("仅使用已获授权的声音。样本和声纹保存在本机，需要支持 WebGPU 的系统 WebView。",14f))
+        when {
+            state.downloading -> row(root,"已下载 ${state.done*100/state.total} % · 取消" to { downloads.cancel(model) })
+            !lib.available -> {
+                state.notice?.let { root.addView(page.text(it,13f)) }
+                row(root,"下载引擎 · ${model.bytes/1048576} MiB" to {
+                    if (downloads.isBusy()) notice("请等待其他下载完成") else downloads.start(model)
+                })
+            }
+            else -> {
+                root.addView(Switch(this).apply {
+                    text = "自动提取视频角色原声"
+                    isChecked = lib.automatic
+                    setPadding(0,page.dp(16),0,page.dp(12))
+                    setOnCheckedChangeListener { _,on -> lib.automatic = on; engine.refreshPersonal() }
+                })
+                root.addView(page.text("开启多人配音和本地声纹分析后生效。提取期间沿用原配音，手动指定优先。收藏后可跨视频选用。",14f))
+                row(root,"导入单人音频" to {
+                    stop()
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        type = "audio/*"; addCategory(Intent.CATEGORY_OPENABLE)
+                    },IMPORT_VOICE)
+                },"删除引擎" to {
+                    if (current()?.startsWith("personal-")==true) notice("请先切换默认音色")
+                    else if (downloads.isBusy()) notice("请等待其他下载完成")
+                    else confirm("删除引擎并关闭自动提取？保留音色，重新下载后可用。") {
+                        lib.automatic = false
+                        downloads.delete(model)
+                    }
+                })
+                root.addView(page.text("建议 5 至 10 秒清晰独白。只取前 10 秒，文件上限 50 MB。",13f))
+            }
+        }
+        if (lib.records.isEmpty()) root.addView(page.text("\n暂无个人音色",16f))
+        for (favorite in listOf(true,false)) {
+            val list = lib.records.filter { it.favorite == favorite }
+            if (list.isEmpty()) continue
+            root.addView(page.text(if (favorite) "\n我的收藏" else "\n视频角色",18f,"#F5F8FF"))
+            for (v in list) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(0xff1c2534.toInt())
+                    setPadding(page.dp(12),page.dp(12),page.dp(12),0)
+                }
+                root.addView(card,LinearLayout.LayoutParams(-1,-2).apply { topMargin = page.dp(12) })
+                card.addView(page.text(v.name+"  ·  "+(v.type?.title ?: "未分类"),16f,"#F5F8FF"))
+                card.addView(page.text("%.1f 秒  ·  %s".format(v.seconds,v.source),13f).apply { maxLines = 2 })
+                fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
+                if (lib.available) row(card,"原声" to { stop(); play(lib.file(v.id,"wav")) },
+                    "中文试听" to { preview(v) },
+                    if (favorite) "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() }
+                    else "收藏" to { save(v.copy(favorite=true)) })
+                else row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) })
+                row(card,"改名" to {
+                    val input = EditText(this).apply { setText(v.name); setSingleLine() }
+                    AlertDialog.Builder(this).setTitle("音色名称").setView(input).setNegativeButton("取消",null)
+                        .setPositiveButton("保存") { _,_ ->
+                            val name = input.text.toString().trim().take(32)
+                            if (name.isNotEmpty()) save(v.copy(name=name))
+                        }.show()
+                    Unit
+                },"分类" to {
+                    AlertDialog.Builder(this).setItems(arrayOf("男声","女声","未分类")) { _,i ->
+                        save(v.copy(type=listOf(VoiceType.M,VoiceType.F,null)[i]))
+                    }.show()
+                    Unit
+                },"删除" to {
+                    if (current()==v.id) notice("请先切换默认音色")
+                    else confirm("删除「${v.name}」的样本和声纹？使用它的角色将回退到可用音色。") {
+                        lib.delete(v); engine.refreshPersonal()
+                    }
+                })
+            }
+        }
+    }
+    val update:()->Unit = { draw() }
+    lib.listeners.add(update)
+    downloads.addListener(update)
+    page.dialog.setOnDismissListener { stop(); lib.listeners.remove(update); downloads.removeListener(update) }
+    page.show()
+}
