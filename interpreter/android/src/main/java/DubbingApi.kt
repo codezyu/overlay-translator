@@ -24,6 +24,7 @@ fun interface TextProvider { fun render(lines: List<String>, chinese: Boolean): 
 class DubbingApi(private val options: DubbingOptions,
                  private val session: String = UUID.randomUUID().toString(),
                  private val cancelled: () -> Boolean) : TextProvider {
+    internal var onUsage: ((ModelUsage) -> Unit)? = null
 
     private companion object {
         val monitor = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
@@ -58,15 +59,27 @@ class DubbingApi(private val options: DubbingOptions,
             c.setFixedLengthStreamingMode(body.size)
             c.outputStream.use { it.write(body) }
             when (val code = c.responseCode) {
-                401, 403 -> error("认证失败，请检查密钥和模型权限")
+                401, 403 -> {
+                    val detail = if (go && code == 403) runCatching {
+                        c.errorStream?.bufferedReader()?.use { reader ->
+                            val data = CharArray(4096)
+                            val read = reader.read(data)
+                            if (read > 0) String(data,0,read) else ""
+                        }
+                    }.getOrNull() else null
+                    error(modelAccessError(code,detail,payload.optString("model")))
+                }
                 408, 504 -> throw java.net.SocketTimeoutException()
                 413 -> throw InvalidTranslation(IllegalArgumentException(),"请求内容过长")
                 429 -> error("服务限流或额度不足，请稍后重试")
                 !in 200..299 -> error("模型服务返回 HTTP $code")
             }
             val response = c.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-            if (go && waiting != null) android.util.Log.d("GoScript",
-                requestCounters(response,android.os.SystemClock.elapsedRealtime()-started))
+            if (go && waiting != null) {
+                val usage = modelUsage(response)
+                onUsage?.invoke(usage)
+                android.util.Log.d("GoScript",usage.counters(android.os.SystemClock.elapsedRealtime()-started))
+            }
             return response.getJSONArray("choices").getJSONObject(0)
                 .getJSONObject("message").getString("content").trim()
         } finally { watch.cancel(false); c.disconnect() }

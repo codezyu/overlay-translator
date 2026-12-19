@@ -40,6 +40,7 @@ object PersonalVoices {
     private lateinit var root:File
     private lateinit var runtime:ZonosRuntime
     private val admission = VoiceAdmission()
+    internal fun engineLoad() = admission.snapshot()
     private val warming = java.util.concurrent.atomic.AtomicBoolean()
     internal fun preparePlayback() {
         if (!available || !warming.compareAndSet(false,true)) return

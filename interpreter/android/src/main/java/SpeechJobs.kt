@@ -19,6 +19,7 @@ internal class SpeechJobs {
     fun active(job: SpeechJob) = jobs[job.index] === job
     fun byFile(name: String) = jobs.values.firstOrNull { it.file.name == name }
     val size get() = jobs.size
+    fun longestMs(now: Long) = jobs.values.minOfOrNull { it.started }?.let { (now-it).coerceAtLeast(0L) }
 
     fun start(job: SpeechJob) {
         check(jobs.size < ResourceScheduler.MAX_JOBS && job.index !in jobs)

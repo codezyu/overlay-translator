@@ -3,6 +3,7 @@ package app.interpreter.bili
 enum class VoicePriority { CURRENT, NEXT, PREVIEW, AUTOMATIC }
 
 internal class VoiceDeferred : Exception("等待播放缓冲充足")
+internal data class EngineLoad(val active: VoicePriority?, val queued: Int)
 
 // Call only from existing background workers. Only one caller can enter WebGPU.
 // Unlike a synchronized model method this picks the next waiter by playback
@@ -14,7 +15,9 @@ internal class VoiceAdmission {
     // FIFO within each priority and also reorders tickets on pause/resume.
     private val queue = mutableListOf<Ticket>()
     private var playing = false
-    private var occupied = false
+    private var owner: VoicePriority? = null
+    private val occupied get() = owner != null
+    fun snapshot() = synchronized(lock) { EngineLoad(owner,queue.size) }
 
     internal val waiting: Int get() = synchronized(lock) { queue.size }
 
@@ -35,7 +38,7 @@ internal class VoiceAdmission {
             queue.add(ticket)
             try {
                 while (occupied || first() !== ticket) lock.wait()
-                occupied = true
+                owner = priority
             } finally {
                 queue.remove(ticket)
                 if (!occupied) lock.notifyAll()
@@ -46,7 +49,7 @@ internal class VoiceAdmission {
             return action()
         } finally {
             synchronized(lock) {
-                occupied = false
+                owner = null
                 lock.notifyAll()
             }
         }

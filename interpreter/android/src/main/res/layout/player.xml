@@ -6,6 +6,7 @@
         <LinearLayout style="@style/Line" android:gravity="center_vertical">
             <ImageView android:layout_width="36dp" android:layout_height="36dp" android:src="@drawable/wave" android:importantForAccessibility="no"/>
             <TextView style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="12dp" android:text="同传" android:textSize="24sp" android:textColor="#FFFFFF" android:textStyle="bold"/>
+            <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status"/>
             <Button android:id="@+id/history" style="@style/Action.Link" android:text="历史记录"/>
             <Button android:id="@+id/login" style="@style/Action.Link" android:text="登录 B 站"/>
         </LinearLayout>

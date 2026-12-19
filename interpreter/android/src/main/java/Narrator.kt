@@ -22,6 +22,15 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
     private val ends = mutableMapOf<Int,Int>()
     private val failedVoice = mutableMapOf<Int, RoleVoice>()
     private val jobs = SpeechJobs()
+    private var completedJobs = 0
+    private var fallbackJobs = 0
+    private var lastJobMs: Long? = null
+
+    // Queried on the playback thread only when the status page is visible.
+    internal fun loadSnapshot(time: Long) = SpeechLoad(
+        jobs.size, if (budget.canSynthesize(1,playing,videoUnderLoad)) ResourceScheduler.MAX_JOBS else 1,
+        jobs.longestMs(time),lastJobMs,budget.readyMs(now),playing,fallbackJobs,completedJobs
+    )
     private fun updateReserve(t: Track, cursor: Int) {
         val end = continuousAudioEnd(t.bounds,cursor,ready.keys,ends)
         budget.playback(android.os.SystemClock.elapsedRealtime(),now,end,rate,playing,videoUnderLoad)
@@ -341,7 +350,11 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
                 val end = ends[job.index] ?: job.index
                 planner.measured(t,job.index,end,job.durationMs)
                 val ms = t.bounds[end*2+1] - t.bounds[job.index*2]
-                budget.measuredSpeech(android.os.SystemClock.elapsedRealtime()-job.started,ms)
+                val elapsed = android.os.SystemClock.elapsedRealtime()-job.started
+                lastJobMs = elapsed
+                completedJobs++
+                if (job.rendered != job.voice) fallbackJobs++
+                budget.measuredSpeech(elapsed,ms)
             }
         } else if (current != job.voice) {
             scheduler.discard(job.file)
@@ -371,6 +384,9 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
     // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
     fun reset() {
         playing = false
+        completedJobs = 0
+        fallbackJobs = 0
+        lastJobMs = null
         budget.reset()
         playback.clear()
         output.publish(null)

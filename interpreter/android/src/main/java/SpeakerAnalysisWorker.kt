@@ -28,6 +28,7 @@ internal class SpeakerAnalysisWorker(
     private val commit:(Int,Int,AnalysisWindow,WindowResult,(Boolean)->Unit)->Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
+    val timing = TaskMeter { SystemClock.elapsedRealtime() }
     private val lock = java.lang.Object()
     private class Ack {
         var done = false
@@ -49,7 +50,7 @@ internal class SpeakerAnalysisWorker(
     private val worker = Thread(Runnable { workerLoop() }, "multi-speaker-analysis").apply { isDaemon = true }
 
     fun start() = worker.start()
-    fun cancel() { cancelGeneration++ }
+    fun cancel() { cancelGeneration++; timing.clear() }
     fun close() {
         closed = true
         cancel()
@@ -164,6 +165,7 @@ internal class SpeakerAnalysisWorker(
                 val session = c.sessionId
                 val jump = c.jumpGen
                 report(session, "正在识别说话人…", 0)
+                val attempt = timing.start(next.index+1,mediaMs=next.endMs-next.startMs)
                 val result = runCatching {
                     val pcm = audio.read(next.startMs,next.endMs,
                         { text, pct -> report(session,text,pct) },cancelled)
@@ -179,6 +181,7 @@ internal class SpeakerAnalysisWorker(
                         PersonalVoices.deep,cancelled)
                 }
                 val failure = result.exceptionOrNull()
+                timing.finish(attempt,failure != null,failure is TaskCancelled || cancelled())
                 if (failure != null) {
                     if (failure is TaskCancelled || cancelled()) {
                         waitBriefly(30)

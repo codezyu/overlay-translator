@@ -114,6 +114,9 @@ class MainActivity : Activity() {
     private var foreground = false
     private val session = PlaybackSession()
     private val budget = ResourceScheduler()
+    private var runMetrics = RunMetrics { SystemClock.elapsedRealtime() }
+    private var runtimePage: RuntimePage? = null
+    private var playerPhase = ""
     private val playbackState get() = session.state
     private val backgroundAudio by lazy { BackgroundAudio(applicationContext,worker) }
     private var videoMs = 0L
@@ -169,6 +172,7 @@ class MainActivity : Activity() {
 
     private fun resetSession() {
         saveTime()
+        playerPhase = ""
         resumePoint = ResumePoint(0)
         mediaEnded = false
         backgroundAudio.close()
@@ -336,6 +340,10 @@ class MainActivity : Activity() {
             }
         }
         action(R.id.history) { showHistory() }
+        action(R.id.runtime_status) {
+            runtimePage?.dismiss()
+            runtimePage = RuntimePage(this,::runtimeSnapshot) { runtimePage = null }.also { it.show() }
+        }
         action(R.id.packs) { showVoicePacks() }
         action(R.id.login) {
             resetSession()
@@ -458,6 +466,28 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun runtimeSnapshot(now: Long): RuntimeSnapshot {
+        val timeline = script
+        val voiceLoad = voice.loadSnapshot(now)
+        val config = if (clip == null && !opening) options else currentOptions
+        val state = when {
+            opening -> "解析链接"
+            clip == null && failedLink.isNotEmpty() -> "打开失败"
+            clip == null -> "尚未载入视频"
+            playerRetry -> "播放器未载入"
+            playerPhase.isEmpty() -> "加载 B 站播放器"
+            scriptWaiting && runMetrics.translation.active != null -> "等待翻译"
+            scriptWaiting && runMetrics.recognition.active != null -> "等待语音识别"
+            scriptWaiting -> "等待中文脚本"
+            else -> playerPhase
+        }
+        return RuntimeSnapshot(state,clip != null,videoMs,clip?.durationMs ?: 0L,enabledVoice,voiceLoad,
+            timeline?.completedSlots ?: 0,timeline?.count ?: 0,
+            runMetrics,config.runtimeRoute(runMetrics.embeddedChinese),multiSpeaker.windowTiming,multiSpeaker.windowProgress,
+            PersonalVoices.engineLoad(),budget.memoryLimited,budget.spare,voice.videoUnderLoad,
+            analysisState.text.toString().takeIf { allowOriginal || failedLink.isNotEmpty() },videoRate)
+    }
+
     private fun updateVoiceMode() {
         multiSpeaker.setAutoVoice(enabledVoice)
         findViewById<TextView>(R.id.voice_state).visibility = if (enabledVoice) View.VISIBLE else View.GONE
@@ -547,6 +577,9 @@ class MainActivity : Activity() {
             return
         }
         val id=++generation
+        val metrics = RunMetrics { SystemClock.elapsedRealtime() }
+        runMetrics = metrics
+        val resolving = metrics.link.start()
         val config = options
         currentOptions = config
         voicePicker?.dismiss()
@@ -572,6 +605,7 @@ class MainActivity : Activity() {
         val store = ResolvedVideo(applicationContext)
         timer.postDelayed({
             if (generation == id && opening) {
+                metrics.link.finish(resolving,failed=true)
                 generation++
                 opening = false
                 failedLink = text
@@ -582,6 +616,7 @@ class MainActivity : Activity() {
         worker.execute resolve@{
             if (id != generation) return@resolve
             val result=runCatching { store.resolve(text,refresh) { id == generation } }
+            metrics.link.finish(resolving,failed=result.isFailure)
             runOnUiThread {
                 if(id!=generation)return@runOnUiThread
                 opening = false
@@ -631,7 +666,8 @@ class MainActivity : Activity() {
                 }
             }
             try {
-                val source = store.subtitles(item,cookie,refresh) { id == generation }
+                val source = metrics.subtitles.measure { store.subtitles(item,cookie,refresh) { id == generation } }
+                metrics.embeddedChinese = source?.chinese == true
                 if (id != generation) return@resolve
                 check(source != null || config.recognition != Recognition.OFF) { "无字幕，请在「字幕与翻译选项」中开启语音识别" }
                 val shared = AnalysisAudio(applicationContext,item,cookie,source == null) { id != generation }
@@ -682,7 +718,8 @@ class MainActivity : Activity() {
                                 { minute, lines -> deliver(minute,lines,true) },
                                 paused = { playbackState.userPaused || config.waitAll },
                                 speed = { analysisRate }, seek = { seekCount },
-                                resources = budget, voiceEnabled = { enabledVoice }).run(prepared?.second ?: source,duration)
+                                resources = budget, voiceEnabled = { enabledVoice },metrics = metrics)
+                                .run(prepared?.second ?: source,duration)
                         } catch (e: Exception) { report(e) { analyze(true) } }
                     }
                 }
@@ -876,6 +913,7 @@ class MainActivity : Activity() {
                     dropping -> "视频掉帧"
                     else -> "播放"
                 }
+                playerPhase = phase
                 pauseAction = !ended && (!data.getBoolean("paused") || scriptHold || held)
                 val label = if (ended) "重播" else if (pauseAction) "暂停" else if (shownTime > 0) "继续播放" else "播放"
                 findViewById<Button>(R.id.play).apply {
@@ -949,6 +987,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        runtimePage?.resume()
         wakeClock()
         restoreWebPlayback()
         playbackState.enterForeground()
@@ -965,6 +1004,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        runtimePage?.pause()
         saveTime()
         foreground=false
         playbackState.leaveForeground(SystemClock.elapsedRealtime())
@@ -1008,6 +1048,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy(){
+        runtimePage?.dismiss()
         saveTime()
         if (PlaybackBridge.toggle === onPlaybackToggle) PlaybackBridge.toggle = null
         subtitles.close()

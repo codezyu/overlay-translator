@@ -1,4 +1,4 @@
-# 同传 0.23.3 的播放与线程架构
+# 同传 0.23.4 的播放与线程架构
 
 ![从触控、字幕或音频到中文配音的线程分工](architecture.svg)
 
@@ -26,6 +26,19 @@
 | [语音任务](android/src/main/java/SpeechWorkers.kt) | 本地、个人、云端、系统音频各自按需排队 | [播放协调器](android/src/main/java/Narrator.kt)通过[任务表](android/src/main/java/SpeechJobs.kt)跟踪至多两句，可乱序完成，按时间轴播放。规划、临时文件创建和回收复用系统音频队列。旧任务晚到只清理自己的文件。 |
 | [个人音色](android/src/main/java/VoiceAdmission.kt) | 现有后台任务共用一个 ZONOS 引擎 | 播放中先当前句、再临近句。暂停时手动试听优先。不同句可并行准备文件与后处理，共用一个 GPU 推理入口。进入引擎前复查有效性，从实际获得执行权开始计算超时。 |
 
+## 同一视频的翻译请求怎样调度
+
+- 每个视频分 P 复用一个 [Go 会话](android/src/main/java/GoSession.kt)。请求显式传递相邻原文、已有译文和角色提示。翻译、断句和语气使用同一份 Go 服务与模型时可以合并。单独指定模型的任务会保留各自的请求路径。
+- [调度策略](android/src/main/java/ResourceScheduler.kt)根据可播余量、倍速和近期耗时选择合批或并发。先处理 30 秒，余量充足时放大批量。需要追赶时，按近期单批耗时除以该段播放时间的 75% 向上取整，逐步放开到最多 4 路。首批很慢时，每经过一次该时间预算，检查是否能多发一个相邻窗口。暂停、等待全片、视频缓冲或内存紧张时不再并发预取。
+- [请求队列](android/src/main/java/GoScriptQueue.kt)复用相同的会话 ID，提前处理的窗口只读取已就绪的相邻原文。上句明显残缺、待复核或原文没准备好时，按顺序衔接。完成较早的后文也占用队列位置。只有脚本线程按序取回结果、校验行数并更新缓存与时间轴。跳转和切视频会让旧任务失效。
+- 并发上限只约束当前视频的翻译请求。独立的语气、角色、复核等任务仍按各自配置运行。配音另有两句的限制，个人音色只用一个 GPU 引擎。
+
+## 运行状态
+
+[任务记录](android/src/main/java/RunMetrics.kt)只在工作开始、结束或取消时更新。翻译速度按最近最多四批通过校验的请求计算，用覆盖的媒体时长除以最早开始至最晚结束的时间，再按当前倍速折算。重叠时间只计算一次。1× 表示这一阶段能跟上播放，后续语气、配音与视频缓冲仍可能造成等待。
+
+[状态页](android/src/main/java/RuntimePage.kt)打开后，[采样器](android/src/main/java/ProcessSampler.kt)复用后台线程，每 2 秒读取一次主进程 CPU 累计时间和驻留页数。关闭或切后台后取消刷新。CPU 指平均占用核心数，RSS 包含共享内存。个人音色展示引擎当前任务和排队数量。采样数据只在内存中使用。
+
 ## 怎样控制开销
 
 **可播余量**只算到第一处缺口，再按播放倍速折算。比如第二句没准备好，后面的十句即使都已生成也不能用来推迟第二句。[资源调度模块](android/src/main/java/ResourceScheduler.kt)读取播放进度、连续可播边界、近期合成与提取耗时、视频缓冲及内存压力。它只计算策略，不启动线程或持有模型。
@@ -40,6 +53,7 @@
 
 ## 回归检查
 
+- [请求队列](android/src/test/java/GoScriptQueueTest.kt)与[运行状态](android/src/test/java/RunMetricsTest.kt)覆盖乱序完成、跨句边界、跳转撤销、限流、并发时间折算及关闭页面后的采样停止。
 - [资源调度](android/src/test/java/ResourceSchedulerTest.kt)、[任务表](android/src/test/java/SpeechJobsTest.kt)与[分批重试](android/src/test/java/TranslationBatchTest.kt)检查并发上限、过期回调、限流、上下文和大批恢复。
 - [重试](android/src/test/java/ScriptRetryTest.kt)与[续播](android/src/test/java/ResumePointTest.kt)覆盖重复点击、切换视频、手动回到起点和初始化回零。
 - [播放与链接](android/src/test/java/PlaybackSessionTest.kt)检查过期查询、前后台交接、字幕边界和粘贴替换。

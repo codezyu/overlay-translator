@@ -8,6 +8,10 @@ fun DubbingOptions.slotMs(embeddedChinese: Boolean) =
 // Costs are wall milliseconds per millisecond of source media.
 internal class BatchPacer {
     private var translation = 0.0
+    private var singleSlot = 0.0
+    private var laneLimit = 1
+    private var backoff = 0
+    val canExpand get() = backoff == 0
     private var retryLimit = MAX_BATCH
     @Volatile private var recognition = 0.0
     private fun average(old: Double, sample: Double) =
@@ -23,9 +27,30 @@ internal class BatchPacer {
     // request shifted by one slot. Grow again only after a successful batch.
     fun completed(requested: Long, delivered: Long, elapsed: Long, retried: Boolean) {
         measure(delivered,elapsed)
+        if (retried) {
+            laneLimit = 1
+            backoff = 2
+        } else {
+            if (backoff > 0) backoff--
+            if (delivered == FAST_SLOT) {
+                singleSlot = average(singleSlot,elapsed.toDouble())
+                if (backoff == 0) laneLimit = (laneLimit+1).coerceAtMost(ResourceScheduler.MAX_GO_REQUESTS)
+            }
+        }
         if (retried) retryLimit = minOf(retryLimit, SIZES.firstOrNull { it <= requested/2 } ?: FAST_SLOT)
         else if (delivered >= retryLimit)
             retryLimit = SIZES.lastOrNull { it > retryLimit } ?: MAX_BATCH
+    }
+
+    // A single request's wall latency matters for the next gap. Pool workers
+    // can overlap it, but they do not turn it into a cheaper individual call.
+    fun parallelism(scriptReserve: Long, speed: Double): Int {
+        if (singleSlot <= 0 || backoff > 0) return 1
+        val rate = speed.coerceIn(0.25,4.0)
+        if (scriptReserve/rate >= singleSlot*1.5) return 1
+        // Keep one quarter of each window for variability, ASR and speech.
+        val required = kotlin.math.ceil(singleSlot*rate/(FAST_SLOT*0.75)).toInt()
+        return required.coerceIn(1,laneLimit)
     }
 
     fun target(buffer: Long, paused: Boolean, speed: Double, ttsCost: Double,

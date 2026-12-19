@@ -173,6 +173,8 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     }
 
     private val worker = SpeakerAnalysisWorker(store,::report,::handleResult)
+    internal val windowTiming get() = worker.timing
+    internal val windowProgress get() = progress
 
     init {
         downloads.addListener(packsChanged)

@@ -1,12 +1,16 @@
 package app.interpreter.bili
 
-internal data class ScriptBudget(val mediaMs: Long, val reserve: Long, val usesAudio: Boolean)
+internal data class ScriptBudget(val mediaMs: Long, val reserve: Long, val usesAudio: Boolean,
+                                 val requests: Int = 1)
 
 // Policy only: no worker threads, model instances, files or UI dependencies.
 // Playback publishes measurements. Script and speaker workers read snapshots.
 class ResourceScheduler {
     companion object {
         const val MAX_JOBS = 2
+        // Four short requests are at most two minutes of speculative text.
+        // Their memory and network budget is independent from voice synthesis.
+        const val MAX_GO_REQUESTS = 4
         // There is one system synthesizer and one billable network slot.
         // Personal voices can overlap cache work while sharing GPU admission.
         fun accepts(voice: RoleVoice, running: Collection<RoleVoice>): Boolean = when {
@@ -37,6 +41,9 @@ class ResourceScheduler {
 
     fun shouldWarm(packId: String?) = !constrained && packId?.startsWith("personal-") == true
 
+    internal val memoryLimited get() = constrained
+    internal fun readyMs(position: Long): Long? = preparedUntil?.let { (it-position).coerceAtLeast(0L) }
+
     // Let a second sentence overlap while filling the buffer. Once the next
     // several sentences are safe, one job suffices to maintain the reserve.
     fun canSynthesize(inFlight: Int, playing: Boolean, videoBusy: Boolean): Boolean =
@@ -45,14 +52,31 @@ class ResourceScheduler {
 
     internal fun scriptBudget(pacer: BatchPacer, now: Long, scriptEnd: Long, paused: Boolean,
                               speed: Double, voice: Boolean, waitAll: Boolean): ScriptBudget {
-        val sound = preparedUntil.takeIf { voice && !waitAll && !paused }
+        // Once there is both a healthy audio cushion and a longer contiguous
+        // script, don't cap text batches at the much smaller WAV prefetch depth.
+        val sound = preparedUntil.takeIf { voice && !waitAll && !paused }?.takeUnless {
+            val rate = speed.coerceIn(0.25,4.0)
+            (it-now)/rate >= FAST_SLOT/2 && (scriptEnd-now)/rate >= FAST_SLOT*3
+        }
         val reserve = (minOf(scriptEnd,sound ?: scriptEnd)-now).coerceAtLeast(0)
         val duration = if (constrained || buffering && !waitAll) FAST_SLOT
             else pacer.target(reserve,paused,speed,if (voice) synthesisCost else 0.0,waitAll)
-        return ScriptBudget(duration,reserve,sound != null)
+        val requests = if (duration > FAST_SLOT || waitAll || !allowMoreText(scriptEnd-now,speed,paused,voice)) 1
+            else pacer.parallelism((scriptEnd-now).coerceAtLeast(0),speed)
+        return ScriptBudget(duration,reserve,sound != null,requests)
     }
 
     fun recognitionAhead(windows: Int) = if (constrained || buffering) 1 else (windows*2).coerceIn(1,10)
+
+    internal fun allowMoreText(reserve: Long, speed: Double, paused: Boolean, voice: Boolean) =
+        !constrained && !buffering && !paused && voice && reserve/speed.coerceIn(0.25,4.0) < FAST_SLOT*2
+
+    // Even the first slow response may warrant another independent window.
+    // Use the same 25% headroom as the sustained throughput calculation.
+    internal fun expansionDelay(lanes: Int, elapsed: Long, speed: Double): Long? {
+        if (lanes !in 1 until MAX_GO_REQUESTS || constrained || buffering) return null
+        return (lanes*FAST_SLOT*0.75/speed.coerceIn(0.25,4.0)).toLong().minus(elapsed).coerceAtLeast(1)
+    }
 
     fun playback(now: Long, position: Long, end: Long?, speed: Double, playing: Boolean, videoBusy: Boolean) {
         preparedUntil = end

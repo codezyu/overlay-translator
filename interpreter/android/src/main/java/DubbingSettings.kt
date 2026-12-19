@@ -110,6 +110,9 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val text = select(listOf("不翻译") + texts.names(),texts.index(old.routes.translation))
     val translationModel = field("模型 ID · 留空使用配置默认值",old.routes.translationModel)
     val translationPicker = picker.button(group,translationModel)
+    val followTranslation = page.action("断句和语气跟随翻译模型").apply {
+        group.addView(this,MATCH_PARENT,WRAP_CONTENT)
+    }
     val polish = CheckBox(this).apply {
         this.text = "也为中文字幕补标点"
         isChecked = old.polish
@@ -252,6 +255,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         castGo.updateGoChoices(useGo,optional = true)
         visible(config != null,translationModel,polish)
         visible(useGo,translationPicker)
+        visible(useGo && (currentSplit() == AnalysisMode.GO || tone.selectedItemPosition == 1),followTranslation)
         translationModel.hint = "默认模型 · " + config?.model.orEmpty()
         val mode = ReviewMode.entries[review.selectedItemPosition]
         val correction = mode == ReviewMode.GO || mode == ReviewMode.AUTO && useGo
@@ -272,6 +276,17 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         }
     }
     listOf(text,review,split,tone).forEach { it.onItemSelectedListener = listener }
+    followTranslation.setOnClickListener {
+        if (currentSplit() == AnalysisMode.GO) {
+            splitGo.setSelection(0)
+            sentenceField.text.clear()
+        }
+        if (tone.selectedItemPosition == 1) {
+            toneGo.setSelection(0)
+            toneField.text.clear()
+        }
+        message("已清除断句和语气的独立 Go 选择，保存后生效")
+    }
     update()
     fun chooseAccount(title: String, items: List<ServiceConfig>, apply: (ServiceConfig?) -> Unit) {
         if (items.size <= 1) return apply(items.singleOrNull())

@@ -66,3 +66,19 @@ internal class TranslationBatch(
         cues.getOrNull(n+1)?.let { it.start-cues[n].end } ?: 0L
     }
 }
+
+// Adjacent requests may run together only at a plausible turn boundary.
+// Otherwise retain the normal sequential path so the unfinished lines can
+// be retranslated with the next window once their boundaries are known.
+internal fun parallelBoundary(left: Cue?, right: Cue?): Boolean {
+    if (left == null || right == null || left.reading.openEnd || left.reading.join) return false
+    if (right.start-left.end > 1_200L) return true
+    val sentence = left.text.trimEnd().trimEnd('"','\'','”','’','」','』',')','）').trimEnd()
+    if (sentence.isEmpty() || sentence.endsWith("...")) return false
+    return sentence.last() in "。！？.?!"
+}
+
+// Earlier translations remain available to the peer, followed by the
+// not-yet-translated original dialogue immediately preceding its slot.
+internal fun parallelContext(previous: List<String>, pending: List<List<Cue>>): List<String> =
+    (previous + pending.flatten().map { it.text }).takeLast(24)
