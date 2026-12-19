@@ -68,8 +68,6 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private val app = context.applicationContext
     private var services = app.servicesOrEmpty()
     private var cloudDefault: RoleVoice? = null
-    private var cloudJob: CloudSpeech? = null
-    private val blocked = mutableMapOf<String,String>()
     private var speech: ChineseSpeech? = null
     private var local: SherpaTts? = null
     private var localPack: VoicePack? = null
@@ -77,6 +75,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     private var localToken = 0
 
     private val synthesis = SpeechSynthesis(app)
+    private val cloud = CloudSpeechQueue(synthesis)
     private val localWork get() = synthesis.localWork
     private var systemBackup:ChineseSpeech? = null
     private val installed get() = VoicePackCatalog.packs.filter { VoicePackStore(app).installedDir(it)!=null }
@@ -124,7 +123,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         val old = services
         services = directory
         if (old.voices == directory.voices) return
-        blocked.clear()
+        cloud.clearFailures()
         if (cloudDefault != null || speakerVoices.values.any { CloudProvider.from(it.packId) != null }) reset()
         if (cloudDefault != null) useCloud(app.savedVoice())
     }
@@ -305,7 +304,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
                 File(cache, id).delete()
                 return@post
             }
-            if (!ok) finishJob(job,false) else localWork.execute {
+            if (!ok) finishJob(job,false) else synthesis.workers.systemAudio.execute {
                 val playable = runCatching { SpeechOutput.prepare(job.file) { job.durationMs=it } }.getOrDefault(false)
                 main.post { finishJob(job,playable) }
             }
@@ -323,7 +322,6 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
             return
         }
         pending = null
-        cloudJob = null
         val current = if (track != null) resolvedVoice(job.index) else job.voice
         if (ok && job.file.length() > 0 && current == job.voice) {
             if (ready.isEmpty()) status("中文语音已生成，等待字幕时间点")
@@ -347,8 +345,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     }
 
     private fun cancelPending() {
-        cloudJob?.cancel()
-        cloudJob = null
+        cloud.cancel()
         pending?.file?.delete()
         pending = null
     }
@@ -362,7 +359,7 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
         localWork.execute { synthesis.releaseSpare() }
         if (engineReady) speech?.engine?.stop()
         cancelPending()
-        blocked.clear()
+        cloud.clearFailures()
         ready.values.forEach { it.delete() }
         ready.clear()
         ends.clear()
@@ -423,32 +420,9 @@ class Narrator(context: Context, private val onChoice: (VoiceChoice) -> Unit,
     }
 
     private fun synthesizeCloud(job: Job, line: String, target: RoleVoice) {
-        val config = services.cloud(target.packId)
-        val provider = config?.kind?.tts
-        val selected = provider?.voice(target.sid)
-        if (config == null || selected == null || !speakable(line)) {
-            finishJob(job,false,"云端音色不可用，请检查服务配置")
-            return
-        }
-        val call = CloudSpeech()
-        cloudJob = call
-        val identity = "cloud-1|${config.engine}|${provider.model}|${selected.wireId}|${config.singapore}|${config.workspace}|$line"
-        val suspended = blocked[target.packId]
-        localWork.execute {
-            val result = runCatching {
-                synthesis.cached(identity,job.file,{ job.durationMs=it }) {
-                    if (suspended != null) throw CloudSpeechError(suspended,true)
-                    call.render(config,target.sid,line,job.file)
-                }
-            }
-            main.post {
-                val error = result.exceptionOrNull() as? CloudSpeechError
-                if (pending === job && error?.suspendService == true) {
-                    blocked[target.packId] = error.message.orEmpty()
-                }
-                finishJob(job,result.getOrDefault(false),
-                    config.name + " · " + (error?.message ?: "语音生成失败，请重试"))
-            }
+        cloud.submit(services.cloud(target.packId),target,line,job.file,{ pending === job }) { ok,ms,detail ->
+            job.durationMs = ms
+            finishJob(job,ok,detail)
         }
     }
 

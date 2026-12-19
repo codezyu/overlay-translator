@@ -3,7 +3,6 @@ package app.interpreter.bili
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.*
 import java.io.File
@@ -43,39 +42,10 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
     val lib = PersonalVoices
     val downloads = VoicePackDownloads.get(this)
     val model = lib.model
-    var audio:MediaPlayer? = null
-    var ticket = 0
-    fun stop() { ticket++; audio?.release(); audio = null }
-    fun play(file:File) {
-        runCatching {
-            audio = MediaPlayer().apply {
-                setDataSource(file.path)
-                prepare()
-                setOnCompletionListener { stop() }
-                start()
-            }
-        }.onFailure { notice("无法播放这段音频") }
-    }
-    fun preview(v:PersonalVoice) {
-        stop()
-        val seq = ticket
-        notice("正在本机合成，首次加载需要一点时间")
-        Thread {
-            val result = runCatching {
-                val tmp = File.createTempFile("personal-", ".wav",cacheDir)
-                try { lib.render(v.id,"你好，今天我们来聊聊，为什么有些声音一听就能认出来。",tmp) }
-                catch (e:Throwable) { tmp.delete(); throw e }
-                tmp
-            }
-            runOnUiThread {
-                if (seq == ticket) result.fold(::play) { notice(it.message ?: "合成失败") }
-                result.getOrNull()?.delete()
-            }
-        }.start()
-    }
+    val player = PersonalPreview(cacheDir) { notice(it) }
     fun confirm(message:String,yes:()->Unit) {
         AlertDialog.Builder(this).setMessage(message).setNegativeButton("取消",null)
-            .setPositiveButton("删除") { _,_ -> stop(); yes() }.show()
+            .setPositiveButton("删除") { _,_ -> player.stop(); yes() }.show()
     }
     fun row(parent:LinearLayout,vararg actions:Pair<String,()->Unit>) {
         parent.addView(LinearLayout(this).apply {
@@ -122,7 +92,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                     },13f))
                 }
                 row(root,"导入单人音频" to {
-                    stop()
+                    player.stop()
                     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         type = "audio/*"; addCategory(Intent.CATEGORY_OPENABLE)
                     },IMPORT_VOICE)
@@ -166,7 +136,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                     fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
                     val isDefault = current()==v.id || localPackId(savedVoice().engine)==v.id
                     val defaultAction:Pair<String,()->Unit> = if (isDefault) "取消默认" to {
-                        stop()
+                        player.stop()
                         val store = VoicePackStore(this)
                         val installed = VoicePackCatalog.packs.filter { store.installedDir(it)!=null }
                         val next = backupVoice(RoleVoice(v.id,0),setOf(v.id),v.type,installed,false)
@@ -175,11 +145,11 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                             notice("默认音色已切换到$label，原音色已保留")
                             if (page.dialog.isShowing) draw()
                         }
-                    } else "设为默认" to { stop(); select(v.pack()); page.dialog.dismiss() }
-                    if (lib.available) row(card,"原声" to { stop(); play(lib.file(v.id,"wav")) },
-                        "中文试听" to { preview(v) },defaultAction)
-                    else if (isDefault) row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) },defaultAction)
-                    else row(card,"试听原声" to { stop(); play(lib.file(v.id,"wav")) })
+                    } else "设为默认" to { player.stop(); select(v.pack()); page.dialog.dismiss() }
+                    if (lib.available) row(card,"原声" to { player.play(lib.file(v.id,"wav")) },
+                        "中文试听" to { player.preview(v) },defaultAction)
+                    else if (isDefault) row(card,"试听原声" to { player.play(lib.file(v.id,"wav")) },defaultAction)
+                    else row(card,"试听原声" to { player.play(lib.file(v.id,"wav")) })
                     val collect = (if (v.favorite) "取消收藏" else "收藏") to {
                         save(v.copy(favorite=!v.favorite))
                         if (v.favorite) notice("已取消收藏，保留样本和原有选音")
@@ -216,6 +186,6 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
     val update:()->Unit = { draw() }
     lib.listeners.add(update)
     downloads.addListener(update)
-    page.dialog.setOnDismissListener { stop(); lib.listeners.remove(update); downloads.removeListener(update) }
+    page.dialog.setOnDismissListener { player.stop(); lib.listeners.remove(update); downloads.removeListener(update) }
     page.show()
 }
