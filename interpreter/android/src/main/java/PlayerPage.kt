@@ -144,7 +144,9 @@ fun Activity.historyPage(history: VideoHistory, open: (HistoryEntry) -> Unit) {
                 addView(page.text(title,15f,"#F3F6FC").apply {
                     maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                 })
-                addView(page.text(part + if (item.time > 0) clock.format(instant) else item.bvid,12f).apply {
+                val saved = history.position(item.bvid,item.cid)
+                val detail = if (saved > 0) "上次看到 " + mediaTime(saved) else if (item.time > 0) clock.format(instant) else item.bvid
+                addView(page.text(part + detail,12f).apply {
                     setPadding(0,dp(5),0,0)
                 })
             }

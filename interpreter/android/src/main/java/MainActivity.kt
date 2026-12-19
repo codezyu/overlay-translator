@@ -123,6 +123,13 @@ class MainActivity : Activity() {
     private var commandVersion = 0
     private val serviceIntent by lazy { Intent(this,PlaybackService::class.java) }
     private val history by lazy { VideoHistory(this) }
+    private var resumePoint = ResumePoint(0)
+    private var mediaEnded = false
+    private fun saveTime(force: Boolean = true, seeked: Boolean = false) {
+        val item = clip ?: return
+        resumePoint.update(videoMs,mediaEnded,force,seeked)?.let { history.save(item,it) }
+    }
+
     private val onPlaybackToggle: (Boolean) -> Unit = { resume ->
         if (!isFinishing && !isDestroyed) {
             cancelHold()
@@ -133,6 +140,8 @@ class MainActivity : Activity() {
                 scriptWaiting = false
                 playbackState.notificationPaused()
                 backgroundAudio.play(false)
+                if (backgroundAudio.ready) videoMs = backgroundAudio.position
+                saveTime()
                 voice.pause()
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             }
@@ -171,6 +180,9 @@ class MainActivity : Activity() {
     }
 
     private fun resetSession() {
+        saveTime()
+        resumePoint = ResumePoint(0)
+        mediaEnded = false
         backgroundAudio.close()
         videoMs = 0L
         videoRate = 1.0
@@ -486,6 +498,7 @@ class MainActivity : Activity() {
             if (pauseAction) {
                 scriptWaiting = false
                 playbackState.userPausedInApp()
+                saveTime()
                 voice.pause()
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             } else {
@@ -655,6 +668,8 @@ class MainActivity : Activity() {
                     reloadNeeded = options != config
                     updateOpenButton()
                     history.record(text, it)
+                    resumePoint = ResumePoint(history.position(it.id,it.cid))
+                    analysisPosition = resumePoint.pending
                     mediaVisible(true)
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
                     web.loadUrl("https://player.bilibili.com/player.html?${it.params}&autoplay=0&danmaku=0")
@@ -783,6 +798,7 @@ class MainActivity : Activity() {
         }
         val id=generation
         val version=commandVersion
+        val resumeSeconds = resumePoint.pending / 1000.0
         web.evaluateJavascript("""(()=>{
             if(!window.__interpVisible){window.__interpVisible=1;
                 try{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false})}catch(e){}
@@ -803,6 +819,16 @@ class MainActivity : Activity() {
             v.addEventListener('volumechange',syncVol);
             for(const event of ['seeking','ended'])v.addEventListener(event,()=>{delete v.dataset.scriptHold;delete v.dataset.hold});
             v.addEventListener('seeked',()=>{v.dataset.jumps=String(+v.dataset.jumps+1);syncVol()})}
+            if ($resumeSeconds > 0 && !v.dataset.resumeBound) {
+                v.dataset.resumeBound='1';
+                const restore=()=>{
+                    if(v.readyState<1)return;
+                    v.removeEventListener('loadedmetadata',restore);
+                    if(v.currentTime<0.5 && (!Number.isFinite(v.duration)||$resumeSeconds<v.duration))
+                        v.currentTime=$resumeSeconds;
+                };
+                if(v.readyState>=1)restore();else v.addEventListener('loadedmetadata',restore);
+            }
             $cmd;
             return JSON.stringify({t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
         })()"""){ if(id==generation && version==commandVersion && it!="null")callback?.invoke(it) }
@@ -817,6 +843,8 @@ class MainActivity : Activity() {
         if (!audio.ready || playbackState.userPaused) return
         val time = audio.position
         videoMs = time
+        mediaEnded = audio.ended
+        saveTime(false)
         analysisPosition = time
         val timeline = script
         val available = timeline == null || timeline.ready(time) &&
@@ -870,12 +898,16 @@ class MainActivity : Activity() {
                 val time=(data.getDouble("t")*1000).toLong()
                 videoMs = time
                 videoRate = data.getDouble("r")
+                val previousSeek = seekCount
                 seekCount=data.getInt("n")
                 val ended = data.getBoolean("ended")
+                mediaEnded = ended
+                saveTime(data.getBoolean("paused"),seekCount != previousSeek)
+                val shownTime = resumePoint.pending.takeIf { it > 0 } ?: time
                 val held = data.getBoolean("held") && catchUp.holding
                 val running = !data.getBoolean("p")
                 val scriptHold = data.optBoolean("scriptHold")
-                updateScript(time,running,ended,scriptHold)
+                updateScript(shownTime,running,ended,scriptHold)
                 val phase = when {
                     scriptHold -> "等待配音脚本"
                     held -> "等待配音"
@@ -885,7 +917,7 @@ class MainActivity : Activity() {
                     else -> "播放"
                 }
                 pauseAction = !ended && (!data.getBoolean("paused") || scriptHold || held)
-                val label = if (ended) "重播" else if (pauseAction) "暂停" else "播放"
+                val label = if (ended) "重播" else if (pauseAction) "暂停" else if (shownTime > 0) "继续播放" else "播放"
                 findViewById<Button>(R.id.play).apply {
                     isEnabled = true
                     if (text != label) text = label
@@ -894,7 +926,7 @@ class MainActivity : Activity() {
                     if (scriptHold && !allowOriginal) View.VISIBLE else View.GONE
                 val rawDuration = data.optDouble("d", 0.0)
                 val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
-                val clock = mediaTime(time) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
+                val clock = mediaTime(shownTime) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
                 val status = if (phase == "暂停" || phase == "播放") clock else "$phase  ·  $clock"
                 if (playback.text != status) playback.text = status
                 if (script?.ready(time) == false || scriptHold || (script?.complete == false && currentOptions.waitAll && !allowOriginal)) voice.pause()
@@ -973,6 +1005,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        saveTime()
         foreground=false
         playbackState.leaveForeground()
         CookieManager.getInstance().flush()
@@ -993,6 +1026,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy(){
+        saveTime()
         if (PlaybackBridge.toggle === onPlaybackToggle) PlaybackBridge.toggle = null
         subtitleScroll.viewTreeObserver.removeOnPreDrawListener(subtitlePreDraw)
         clearSubtitles()

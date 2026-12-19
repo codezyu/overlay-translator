@@ -19,3 +19,27 @@ fun mediaTime(ms: Long): String {
     val minutes = (sec / 60 % 60).toString().padStart(2,'0')
     return (if (hours > 0) "$hours:" else "") + minutes + ":" + (sec % 60).toString().padStart(2,'0')
 }
+
+// A page initially reports zero while metadata is loading. Do not overwrite a
+// saved position until the video has actually reached it or the user seeks.
+class ResumePoint(saved: Long) {
+    var pending = saved.coerceAtLeast(0)
+        private set
+    private var savedMs = pending
+    private var finished = false
+
+    fun update(ms: Long, ended: Boolean, force: Boolean, seeked: Boolean = false): Long? {
+        if (ended) {
+            finished = true
+            pending = 0
+        } else if (ms > 0 || seeked) {
+            finished = false
+            pending = 0
+        }
+        if (pending > 0 || (!ended && ms <= 0 && !seeked)) return null
+        val next = if (finished) 0L else ms.coerceAtLeast(0)
+        if (next == savedMs || (!force && !ended && !seeked && kotlin.math.abs(next-savedMs) < 5000)) return null
+        savedMs = next
+        return next
+    }
+}

@@ -17,6 +17,15 @@ data class HistoryEntry(
 class VideoHistory(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("history", Context.MODE_PRIVATE)
 
+    private fun key(bvid: String, cid: Long) = "resume-$bvid-$cid"
+    fun position(bvid: String, cid: Long) = prefs.getLong(key(bvid,cid),0L)
+    fun save(clip: Clip, ms: Long) {
+        val key = key(clip.id,clip.cid)
+        val edit = prefs.edit()
+        if (ms > 0) edit.putLong(key,ms) else edit.remove(key)
+        edit.apply()
+    }
+
     fun list(): List<HistoryEntry> {
         val raw = prefs.getString(KEY, null) ?: return emptyList()
         return runCatching {
@@ -47,6 +56,7 @@ class VideoHistory(context: Context) {
     }
 
     fun remove(entry: HistoryEntry) {
+        prefs.edit().remove(key(entry.bvid,entry.cid)).apply()
         write(list().filterNot { it.bvid == entry.bvid && it.cid == entry.cid })
     }
 
@@ -67,7 +77,7 @@ class VideoHistory(context: Context) {
     }
 
     fun clear() {
-        prefs.edit().remove(KEY).apply()
+        prefs.edit().clear().apply()
     }
 
     companion object {
