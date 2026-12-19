@@ -824,7 +824,11 @@ class MainActivity : Activity() {
                 const restore=()=>{
                     if(v.readyState<1)return;
                     v.removeEventListener('loadedmetadata',restore);
-                    if(v.currentTime<0.5 && (!Number.isFinite(v.duration)||$resumeSeconds<v.duration))
+                    if(Number.isFinite(v.duration) && v.duration>0 && $resumeSeconds>=v.duration){
+                        v.dataset.jumps=String(+v.dataset.jumps+1);
+                        return;
+                    }
+                    if(v.currentTime<0.5)
                         v.currentTime=$resumeSeconds;
                 };
                 if(v.readyState>=1)restore();else v.addEventListener('loadedmetadata',restore);

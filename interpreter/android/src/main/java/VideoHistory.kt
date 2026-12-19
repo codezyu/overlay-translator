@@ -73,7 +73,10 @@ class VideoHistory(context: Context) {
                     .put("cover", item.cover)
             )
         }
-        prefs.edit().putString(KEY, array.toString()).apply()
+        val keep = updated.map { key(it.bvid,it.cid) }.toSet()
+        val edit = prefs.edit().putString(KEY, array.toString())
+        prefs.all.keys.filter { it.startsWith("resume-") && it !in keep }.forEach { edit.remove(it) }
+        edit.apply()
     }
 
     fun clear() {
