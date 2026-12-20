@@ -190,6 +190,11 @@ internal class QuestionHistory(private val app: Context) :
 
     fun append(clip: Clip, id: String, turn: QuestionTurn) = transaction { append(it,clip.questionKey,id,turn) }
 
+    fun markExtracted(clip: Clip, id: String) {
+        writableDatabase.execSQL("UPDATE chats SET touched=(SELECT MAX(touched)+1 FROM chats) WHERE video=? AND session=?",
+            arrayOf(clip.questionKey,id))
+    }
+
     fun removeChat(clip: Clip, id: String) = transaction { delete(it,clip.questionKey,id) }
 
     fun forget(clip: Clip) = transaction { db ->
@@ -201,12 +206,13 @@ internal class QuestionHistory(private val app: Context) :
         db.delete("chats","video=?",arrayOf(video))
     }
 
-    fun prune(limit: Int, protectedVideos: () -> Set<String>): List<String> = transaction { db ->
+    fun prune(limit: Int, protectedVideos: () -> Set<String>, stale: () -> Boolean = { false }): List<String> = transaction { db ->
         val videos = db.rawQuery("SELECT video FROM chats GROUP BY video ORDER BY MAX(touched) DESC",null).use { c ->
             buildList { while (c.moveToNext()) add(c.getString(0)) }
         }
         buildList {
             for (video in expiredVideos(videos,limit,protectedVideos())) {
+                if (stale()) break
                 if (video in protectedVideos()) continue
                 db.rawQuery("SELECT session FROM chats WHERE video=?",arrayOf(video)).use { c ->
                     while (c.moveToNext()) add(c.getString(0))

@@ -75,6 +75,7 @@ internal class QuestionFlow(private val app: Context) {
         private set
     @Volatile private var protectedVideos = emptySet<String>()
     @Volatile private var pruneVersion = 0L
+    @Volatile private var resolving = false
     init { prune() }
     fun observe(listener: () -> Unit) { observer = listener }
     fun detach(listener: () -> Unit) {
@@ -92,6 +93,7 @@ internal class QuestionFlow(private val app: Context) {
         val epochs = QuestionEpoch()
         val extractor = VideoTextExtractor(app,budget)
         var target: String? = null
+        var inputToken = Any()
         val active get() = s.extracting || jobs.active > 0 || s.changingChat
         fun update(next: QuestionState = s) {
             s = jobs.project(next)
@@ -110,7 +112,10 @@ internal class QuestionFlow(private val app: Context) {
         val keep = if (settings.recentLimit == 0) 3 else 0
         videos.filter { it !== selected && !it.active }.dropLast(keep).forEach { it.cancel(); videos.remove(it) }
         val next = videos.filter { it === selected || it.active }.mapNotNull { it.resolved?.questionKey }.toSet()
-        if (next != protectedVideos) {
+        // Until the link has a CID, even an older record may own this job.
+        val pending = videos.any { it.active && it.s.clip == null }
+        if (next != protectedVideos || pending != resolving) {
+            resolving = pending
             protectedVideos = next
             prune()
         }
@@ -126,11 +131,11 @@ internal class QuestionFlow(private val app: Context) {
     private fun prune() {
         val version = ++pruneVersion
         val limit = settings.recentLimit
-        if (limit == 0) return
+        if (limit == 0 || resolving) return
         storage.execute {
             if (version != pruneVersion) return@execute
             runCatching {
-                val ids = history.prune(limit) { protectedVideos }
+                val ids = history.prune(limit,{ protectedVideos },{ resolving || version != pruneVersion })
                 ids.forEach { notifications.clear(it); settings.expand(it,false) }
                 if (ids.isNotEmpty()) {
                     main.post { revision++; if (selected == null) observer?.invoke() }
@@ -146,14 +151,33 @@ internal class QuestionFlow(private val app: Context) {
         val s = v.s
         val title = s.clip?.title ?: s.link
         buildList {
-            if (s.extracting || s.inputInterrupted) add(QuestionTaskRow(s.link,s.clip,null,title,s.sourceLine))
+            if (s.extracting || s.inputInterrupted) add(QuestionTaskRow(s.link,s.clip,null,title,s.sourceLine,v.inputToken))
             for (job in v.jobs.all) {
                 val phase = when {
                     job.error.isNotEmpty() -> "待重试"
                     job.waiting -> "等待原文"
                     else -> "回答中"
                 }
-                add(QuestionTaskRow(s.link,s.clip,job.chat.id,title,"$phase · ${job.question}"))
+                add(QuestionTaskRow(s.link,s.clip,job.chat.id,title,"$phase · ${job.question}",job.token))
+            }
+        }
+    }
+
+    fun cancelTask(task: QuestionTaskRow) {
+        val id = task.session
+        if (id != null) {
+            val v = videos.find { it.jobs[id]?.token === task.token } ?: return
+            v.jobs.cancel(id)
+            v.update()
+        } else {
+            val v = videos.find { it.inputToken === task.token } ?: return
+            v.epochs.nextInput()
+            v.jobs.cancelWaiting()
+            v.update(v.s.copy(extracting=false,inputInterrupted=false,status="已取消提取"))
+            if (!v.active && v !== selected && v.s.text == null) {
+                videos.remove(v)
+                v.cancel()
+                changed()
             }
         }
     }
@@ -192,6 +216,8 @@ internal class QuestionFlow(private val app: Context) {
     }
 
     private fun start(v: Video, known: Clip?, refresh: Boolean, notify: Boolean) {
+        v.inputToken = Any()
+        v.update()
         val link = v.s.link
         val options = settings.options()
         val cookie = CookieManager.getInstance().getCookie(Bili.api+"/x/player/wbi/v2")
@@ -203,39 +229,52 @@ internal class QuestionFlow(private val app: Context) {
             v.update(v.s.copy(extracting=false,status=analysisFailure(e),inputInterrupted=true))
             v.jobs.all.filter { it.waiting }.forEach { fail(v,it,"内容提取中断，请重试") }
         }
-        fun extract(clip: Clip, subtitles: SubtitleInput?) {
+        fun deliver(clip: Clip, content: VideoTranscript, announce: Boolean) = post {
+            if (announce && content.complete) {
+                // Enqueue the recency update before releasing protection and pruning.
+                val id = v.s.conversation.id
+                storage.execute {
+                    runCatching { history.markExtracted(clip,id) }
+                    main.post { revision++; if (selected == null) observer?.invoke() }
+                }
+            }
+            v.update(v.s.copy(text=content,extracting=!content.complete,status=content.scope()))
+            if (announce && notify && content.complete) notifications.result(v.s.conversation.id,
+                if (v.s.ready) "视频提取完成" else "未识别到人声",clip.title)
+            v.jobs.all.filter { it.waiting }.forEach { job ->
+                if (v.s.ready) send(v,job)
+                else if (content.complete) fail(v,job,"还没有可用于回答的人声文字")
+            }
+        }
+        fun extract(clip: Clip) {
             if (stale()) return
             try {
                 var previous = ""
                 var stamp = 0L
-                v.extractor.extract(clip,subtitles,cookie,options,stale,{ message ->
+                v.extractor.extract(clip,null,cookie,options,stale,{ message ->
                     val now = SystemClock.elapsedRealtime()
                     if (previous != message && (previous.isEmpty() || now-stamp >= 250L)) {
                         stamp = now
                         previous = message
                         post { v.update(v.s.copy(status=message)) }
                     }
-                }) { content ->
-                    post {
-                        v.update(v.s.copy(text=content,extracting=!content.complete,status=content.scope()))
-                        if (notify && content.complete) notifications.result(v.s.conversation.id,
-                            if (v.s.ready) "视频提取完成" else "未识别到人声",clip.title)
-                        v.jobs.all.filter { it.waiting }.forEach { job ->
-                            if (v.s.ready) send(v,job)
-                            else if (content.complete) fail(v,job,"还没有可用于回答的人声文字")
-                        }
-                    }
-                }
+                }) { content -> deliver(clip,content,true) }
             } catch (e: Exception) { failed(e) }
         }
         fun read(clip: Clip) = input.execute {
             if (stale()) return@execute
             try {
-                val subs = store.subtitles(clip,cookie,refresh) { !stale() }
+                var cached = false
+                val subs = store.subtitles(clip,cookie,refresh,{ cached = true }) { !stale() }
                 if (subs == null) {
+                    val saved = cachedSpeech(app.filesDir,clip,options.recognition,stale)
+                    if (saved != null) {
+                        deliver(clip,saved,false)
+                        return@execute
+                    }
                     post { v.update(v.s.copy(status="等待识别原声…")) }
-                    audio.execute { extract(clip,null) }
-                } else extract(clip,subs)
+                    audio.execute { extract(clip) }
+                } else deliver(clip,subtitleTranscript(subs.track,clip.durationMs),!cached)
             } catch (e: Exception) { failed(e) }
         }
         fun resolved(clip: Clip) {
@@ -247,6 +286,7 @@ internal class QuestionFlow(private val app: Context) {
                 return
             }
             v.resolved = clip
+            changed(v)
             if (v.s.clip != null) { read(clip); return }
             storage.execute {
                 if (stale()) return@execute

@@ -4,6 +4,7 @@ package app.interpreter.bili
 // own request. A replacement in the same session must never revive an old job.
 internal class QuestionJob(val chat: Conversation, val question: String, val options: QuestionOptions,
                           var started: Long, var waiting: Boolean, val expanded: Boolean = false) {
+    val token = Any()
     @Volatile var cancelled = false
     var error = ""
 }
@@ -19,6 +20,7 @@ internal class QuestionJobs {
         jobs[job.chat.id] = job
     }
     fun cancel(id: String) { jobs.remove(id)?.cancelled = true }
+    fun cancelWaiting() { all.filter { it.waiting }.forEach { cancel(it.chat.id) } }
     fun cancelAll() { jobs.keys.toList().forEach(::cancel) }
     fun current(job: QuestionJob) = jobs[job.chat.id] === job && !job.cancelled
     fun project(state: QuestionState): QuestionState {
@@ -30,7 +32,7 @@ internal class QuestionJobs {
 }
 
 internal data class QuestionTaskRow(val link: String, val clip: Clip?, val session: String?,
-                                   val title: String, val detail: String)
+                                   val title: String, val detail: String, val token: Any)
 
 internal fun answerPosition(turn: Int, count: Int): Int? =
     if (turn in 1..count) turn*2-1 else null

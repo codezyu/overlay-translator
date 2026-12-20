@@ -121,3 +121,26 @@ internal class VideoTextExtractor(context: Context, private val resources: Resou
         }
     }
 }
+
+// Complete cache hits must never wait behind a different video's ASR.
+internal fun completeTranscript(duration: Long, cancelled: () -> Boolean,
+                                cached: (Int) -> List<Cue>?): VideoTranscript? {
+    if (duration <= 0) return null
+    val buffer = TranscriptBuffer(duration,"原声识别")
+    for (index in 0 until buffer.count) {
+        if (cancelled()) throw TaskCancelled()
+        buffer.put(index,cached(index) ?: return null)
+    }
+    return buffer.snapshot()
+}
+
+internal fun cachedSpeech(files: java.io.File, clip: Clip, mode: Recognition,
+                          cancelled: () -> Boolean): VideoTranscript? {
+    if (mode == Recognition.OFF) return null
+    val dir = java.io.File(scriptFolder(files,clip,clip.durationMs,asrIdentity(mode)),"source")
+    if (!dir.isDirectory) return null
+    val raw = ScriptStore(dir)
+    return completeTranscript(clip.durationMs,cancelled) { i ->
+        sourceWindow(i,FAST_SLOT,clip.durationMs) { raw.read(it) }
+    }
+}

@@ -63,4 +63,26 @@ class QuestionJobsTest {
         assertNull(answerPosition(1,0))
         assertNull(answerPosition(4,3))
     }
+
+    @Test fun cancellingExtractionOnlyCancelsQuestionsStillWaitingForText() {
+        val jobs = QuestionJobs()
+        val waiting = job(waiting=true)
+        val running = job(Conversation("other"))
+        jobs.start(waiting)
+        jobs.start(running)
+        jobs.cancelWaiting()
+        assertTrue(waiting.cancelled)
+        assertTrue(jobs.current(running))
+        assertEquals(1,jobs.active)
+    }
+
+    @Test fun fullSpeechCacheIncludesSilenceAndRejectsGaps() {
+        val length = FAST_SLOT*2+1
+        val hit = completeTranscript(length,{ false }) { if (it == 0) listOf(Cue(0,100,"hi")) else emptyList() }
+        assertTrue(hit!!.complete)
+        assertEquals(length,hit.covered)
+        assertEquals("hi",hit.rows.single().text)
+        assertNull(completeTranscript(length,{ false }) { if (it == 1) null else emptyList() })
+        assertThrows(TaskCancelled::class.java) { completeTranscript(length,{ true }) { emptyList() } }
+    }
 }

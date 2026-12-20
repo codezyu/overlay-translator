@@ -46,12 +46,12 @@ class ResolvedVideo(context: Context) {
         return clip
     }
     private companion object { val tracks = Array(32) { Any() } }
-    fun subtitles(clip: Clip, cookie: String?, refresh: Boolean, current: () -> Boolean): SubtitleInput? =
+    fun subtitles(clip: Clip, cookie: String?, refresh: Boolean, onCached: () -> Unit = {}, current: () -> Boolean): SubtitleInput? =
         synchronized(tracks[clip.cid.hashCode() and tracks.lastIndex]) {
         if (!current()) throw TaskCancelled()
         val file = AtomicFile(File(root,"${clip.id}-${clip.cid}.json"))
         if (!refresh) runCatching { decodeSnapshot(JSONObject(file.readFully().decodeToString())) }
-            .onSuccess { return it }
+            .onSuccess { onCached(); return it }
         val source = Bili.subtitles(clip,cookie)
         if (current()) runCatching {
             root.mkdirs()

@@ -198,7 +198,7 @@ internal class QuestionPage(
                     }
                     if (limit == 0 || previous > 0 && limit > previous) applyLimit()
                     else AlertDialog.Builder(host).setTitle("仅保留最近 $limit 个视频？")
-                        .setMessage("更早视频的全部问答将从本机永久删除，正在运行的任务会等结束后处理。不会删除同传历史、字幕和音色。")
+                        .setMessage("更早视频的全部问答将从本机永久删除，排队和运行中的视频会保留，任务结束后再清理。不会删除同传历史、字幕和音色。")
                         .setPositiveButton("确认并清理") { _, _ -> applyLimit() }
                         .setNegativeButton("取消",null).show()
                 }
@@ -428,11 +428,20 @@ internal class QuestionPage(
         list.addView(ui.label("后台任务 · ${tasks.size}",16,"#8DECD8"))
         for (task in tasks) {
             val row = LinearLayout(host).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
                 background = ui.card("#1B2D38")
-                setPadding(ui.dp(14),ui.dp(11),ui.dp(14),ui.dp(11))
-                addView(ui.label(task.title,15).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
-                addView(ui.label(task.detail,13,"#8DECD8").apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+                setPadding(ui.dp(14),ui.dp(8),ui.dp(6),ui.dp(8))
+                addView(LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(ui.label(task.title,15).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
+                    addView(ui.label(task.detail,13,"#8DECD8").apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+                },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+                addView(ui.label("取消",14,"#FFBDAD").apply {
+                    gravity = android.view.Gravity.CENTER
+                    contentDescription = "取消" + (if (task.session == null) "提取" else "回答") + " · " + task.title
+                    setOnClickListener { flow.cancelTask(task) }
+                },LinearLayout.LayoutParams(ui.dp(60),ui.dp(48)))
                 setOnClickListener { open(task.link,task.clip,task.session) }
             }
             list.addView(row,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin=ui.dp(8) })
