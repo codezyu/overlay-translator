@@ -27,7 +27,7 @@ internal data class QuestionState(
     val link: String = "", val clip: Clip? = null, val text: VideoTranscript? = null,
     val extracting: Boolean = false, val status: String = "", val inputInterrupted: Boolean = false,
     val conversation: Conversation = Conversation(), val asking: String = "",
-    val waiting: Boolean = false, val error: String = "", val started: Long = 0L,
+    val waiting: Boolean = false, val waitForComplete: Boolean = false, val error: String = "", val started: Long = 0L,
     val deep: Boolean = false, val changingChat: Boolean = false, val records: List<QuestionRecord> = emptyList()
 ) {
     val busy get() = asking.isNotEmpty() && error.isEmpty()
@@ -168,6 +168,7 @@ internal class QuestionFlow(private val app: Context) {
             for (job in v.jobs.all) {
                 val phase = when {
                     job.error.isNotEmpty() -> "待重试"
+                    job.waiting && job.waitForComplete -> "等提取完自动总结"
                     job.waiting -> "等待原文"
                     else -> "回答中"
                 }
@@ -258,7 +259,7 @@ internal class QuestionFlow(private val app: Context) {
             if (settings.completionAlerts && announce && notify && content.complete) notifications.result(v.s.conversation.id,
                 if (v.s.ready) "视频提取完成" else "未识别到人声",clip.title)
             v.jobs.all.filter { it.waiting }.forEach { job ->
-                if (v.s.ready) send(v,job)
+                if (job.accepts(content)) send(v,job)
                 else if (content.complete) fail(v,job,"还没有可用于回答的人声文字")
             }
         }
@@ -338,11 +339,13 @@ internal class QuestionFlow(private val app: Context) {
         v.jobs.all.filter { it.waiting }.forEach { fail(v,it,"提取已暂停，可继续提取后重试") }
     }
 
-    fun ask(question: String, expanded: Boolean) {
+    fun ask(question: String, expanded: Boolean, waitForComplete: Boolean = false) {
         val v = selected ?: return
         val q = question.trim()
         if (q.isEmpty() || !v.s.canAsk) return
-        val job = QuestionJob(v.s.conversation,q,settings.options(),SystemClock.elapsedRealtime(),!v.s.ready,expanded)
+        if (waitForComplete && !v.s.extracting && v.s.text?.complete != true) retryInput()
+        val waiting = !v.s.ready || waitForComplete && (v.s.extracting || v.s.text?.complete != true)
+        val job = QuestionJob(v.s.conversation,q,settings.options(),SystemClock.elapsedRealtime(),waiting,expanded,waitForComplete)
         v.jobs.start(job)
         if (job.waiting) v.update() else send(v,job)
     }

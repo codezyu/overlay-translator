@@ -3,10 +3,13 @@ package app.interpreter.bili
 // Main thread owns the book. Workers see only the cancellation bit of their
 // own request. A replacement in the same session must never revive an old job.
 internal class QuestionJob(val chat: Conversation, val question: String, val options: QuestionOptions,
-                          var started: Long, var waiting: Boolean, val expanded: Boolean = false) {
+                          var started: Long, var waiting: Boolean, val expanded: Boolean = false,
+                          val waitForComplete: Boolean = false) {
     val token = Any()
     @Volatile var cancelled = false
     var error = ""
+    fun accepts(text: VideoTranscript) = waiting && !cancelled && error.isEmpty() &&
+        text.rows.isNotEmpty() && (!waitForComplete || text.complete)
 }
 
 internal class QuestionJobs {
@@ -26,7 +29,7 @@ internal class QuestionJobs {
     fun project(state: QuestionState): QuestionState {
         val job = jobs[state.conversation.id]
         return state.copy(asking=job?.question.orEmpty(),waiting=job?.waiting == true,
-            started=job?.started ?: 0L,error=job?.error.orEmpty(),
+            waitForComplete=job?.waitForComplete == true,started=job?.started ?: 0L,error=job?.error.orEmpty(),
             deep=job?.options?.effort in setOf("high","max","xhigh"))
     }
 }

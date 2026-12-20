@@ -18,6 +18,7 @@
     <string name="question_menu">更多</string>
     <string name="question_hint">输入关于视频的问题</string>
     <string name="question_send">发送</string>
+    <string name="question_auto_summary">提取完自动总结</string>
     <string name="question_summarize">总结要点</string>
     <string name="question_chapters">按时间梳理</string>
     <string name="question_examples">举了哪些例子？</string>

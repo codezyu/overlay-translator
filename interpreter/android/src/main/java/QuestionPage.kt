@@ -60,6 +60,7 @@ internal class QuestionPage(
             if (!visible || !resumed || !s.busy) return
             val elapsed = (SystemClock.elapsedRealtime()-s.started)/1000
             label(R.id.question_thinking).text = when {
+                s.waiting && s.waitForComplete -> "提取完成后自动发送总结要点"
                 s.waiting -> "等待第一段文字，提取后自动发送"
                 s.deep -> "正在深度思考 · $elapsed 秒"
                 else -> "正在回答 · $elapsed 秒"
@@ -124,10 +125,12 @@ internal class QuestionPage(
                 if (draft.text.isBlank()) draft.setText(s.asking)
             } else {
                 if (!s.ready && !s.extracting) flow.retryInput()
-                send(s.asking)
+                send(s.asking,s.waitForComplete)
             }
         }
-        on(R.id.question_summary) { send("请总结视频的主要观点，按重要程度列出要点。") }
+        val summary = "请总结视频的主要观点，按重要程度列出要点。"
+        on(R.id.question_summary) { send(summary) }
+        on(R.id.question_auto_summary) { send(summary,waitForComplete=true) }
         on(R.id.question_chapters) { send("请按时间顺序梳理这一段视频讲了什么，列出关键转折和对应时间。") }
         on(R.id.question_examples) { send("视频举了哪些具体例子？分别说明了什么？") }
         draft.addTextChangedListener(object : TextWatcher {
@@ -343,7 +346,7 @@ internal class QuestionPage(
         }
     }
 
-    private fun send(value: String) {
+    private fun send(value: String, waitForComplete: Boolean = false) {
         val question = value.trim()
         if (!flow.state.canAsk || question.isEmpty()) return
         val options = flow.settings.options()
@@ -355,12 +358,15 @@ internal class QuestionPage(
         }
         hideKeyboard()
         draft.text.clear()
-        flow.ask(question,flow.settings.expanded(flow.state.conversation.id))
+        flow.ask(question,flow.settings.expanded(flow.state.conversation.id),waitForComplete)
     }
 
     private fun updateSend(s: QuestionState) {
         button(R.id.question_send).isEnabled = s.canAsk && draft.text.isNotBlank()
-        view(R.id.question_suggestions).show(s.canAsk && draft.text.isBlank() && s.conversation.turns.isEmpty() && s.asking.isEmpty())
+        val extracting = s.extracting || s.text?.complete != true
+        view(R.id.question_auto_summary).show(extracting)
+        view(R.id.question_suggestions).show(s.canAsk && draft.text.isBlank() &&
+            (s.conversation.turns.isEmpty() || extracting) && s.asking.isEmpty())
     }
 
     private fun render(s: QuestionState) {

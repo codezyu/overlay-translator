@@ -85,4 +85,26 @@ class QuestionJobsTest {
         assertNull(completeTranscript(length,{ false }) { if (it == 1) null else emptyList() })
         assertThrows(TaskCancelled::class.java) { completeTranscript(length,{ true }) { emptyList() } }
     }
+
+    @Test fun wholeVideoSummaryWaitsForCompletionAndFiresOnlyOnce() {
+        val pending = QuestionJob(chat,"总结要点",options,0,true,waitForComplete=true)
+        val section = VideoTranscript(listOf(Cue(0,100,"内容")),"原声",100,200,false,listOf(0L..99L))
+        val full = section.copy(covered=200,complete=true,ranges=listOf(0L..199L))
+        assertTrue(job(waiting=true).accepts(section))
+        assertFalse(pending.accepts(section))
+        assertFalse(pending.accepts(full.copy(rows=emptyList())))
+        assertTrue(pending.accepts(full))
+        pending.waiting = false
+        assertFalse(pending.accepts(full))
+    }
+
+    @Test fun queuedSummaryKeepsItsModeWhenSwitchingChatsAndCanBeCancelled() {
+        val pending = QuestionJob(chat,"总结要点",options,0,true,waitForComplete=true)
+        val jobs = QuestionJobs()
+        jobs.start(pending)
+        assertFalse(jobs.project(QuestionState()).waitForComplete)
+        assertTrue(jobs.project(QuestionState(conversation=chat)).waitForComplete)
+        jobs.cancel(chat.id)
+        assertFalse(pending.accepts(VideoTranscript(listOf(Cue(0,100,"ok")),"字幕",100,100,true,listOf(0L..99L))))
+    }
 }
