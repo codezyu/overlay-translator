@@ -7,10 +7,14 @@
             android:importantForAccessibility="no"/>
         <RadioGroup android:id="@+id/workspace" android:orientation="horizontal"
             android:layout_width="0dp" android:layout_weight="1" android:layout_height="54dp"
-            android:layout_marginStart="14dp" android:padding="3dp" android:background="@drawable/panel">
+            android:layout_marginStart="8dp" android:padding="3dp" android:background="@drawable/panel">
             <RadioButton android:id="@+id/tab_interpret" style="@style/WorkspaceTab" android:text="@string/tab_interpret"/>
             <RadioButton android:id="@+id/tab_questions" style="@style/WorkspaceTab" android:text="@string/tab_questions"/>
         </RadioGroup>
+        <Button android:id="@+id/release_link" style="@style/Action.Link"
+            android:layout_width="48dp" android:layout_height="48dp" android:layout_marginStart="4dp"
+            android:paddingHorizontal="0dp" android:text="@string/release_link" android:textColor="#8DECD8"
+            android:contentDescription="@string/release_description"/>
     </LinearLayout>
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <include layout="@layout/player"/>

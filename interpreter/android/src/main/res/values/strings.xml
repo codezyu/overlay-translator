@@ -33,4 +33,6 @@
     <string name="jump_range">请填写早于 %1$s 的时间</string>
     <string name="video_link_hint">B 站链接或 BV 号</string>
     <string name="clear_video_link">清空视频链接</string>
+    <string name="release_link">更新</string>
+    <string name="release_description">在 GitHub 查看同传最新版本</string>
 </resources>

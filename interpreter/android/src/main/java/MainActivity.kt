@@ -247,6 +247,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         PersonalVoices.init(this)
         setContentView(R.layout.home)
+        bindReleaseLink()
         options = runCatching { settingsStore.read() }.getOrElse {
             Toast.makeText(this,"无法读取原配置，已停用云端，请重新设置",Toast.LENGTH_LONG).show()
             DubbingOptions()
