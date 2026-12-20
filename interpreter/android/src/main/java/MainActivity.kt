@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private var login = false
     private var opening = false
     private var openedLink = ""
+    private val favorites by lazy { VideoFavorites(this) }
     private var failedLink = ""
     private var reloadNeeded = false
     private var pauseAction = false
@@ -326,6 +327,7 @@ class MainActivity : Activity() {
                 load(refresh=true)
             }
         }
+        action(R.id.video_favorites) { favorites.show { input.setText(it); load() } }
         action(R.id.history) { showHistory() }
         action(R.id.runtime_status) {
             runtimePage?.dismiss()
@@ -337,6 +339,7 @@ class MainActivity : Activity() {
             generation++
             track = null
             clip = null
+            favorites.bind(findViewById(R.id.video_star),null,"")
             showLogin(true)
             titleView.text = "请在 B 站页面登录，完成后返回播放器"
             web.loadUrl("https://passport.bilibili.com/login")
@@ -442,7 +445,7 @@ class MainActivity : Activity() {
         }
         PlaybackBridge.toggle = onPlaybackToggle
         tabs = ToolTabs(this,{ view ->
-            QuestionPage(this,view,budget,
+            QuestionPage(this,view,budget,favorites,
                 { clip?.let { openedLink to it } },
                 { findViewById<Button>(R.id.service_settings).performClick() },
                 { picked ->
@@ -586,6 +589,7 @@ class MainActivity : Activity() {
         if (enabledVoice) voice.videoRequested()
         showLogin(false)
         clip=null;track=null;seekCount=0
+        favorites.bind(findViewById(R.id.video_star),null,"")
         opening = true
         reloadNeeded = false
         updateOpenButton()
@@ -631,6 +635,7 @@ class MainActivity : Activity() {
                     resumePoint = ResumePoint(history.position(it.id,it.cid))
                     analysisPosition = resumePoint.pending
                     mediaVisible(true)
+                    favorites.bind(findViewById(R.id.video_star),it,text)
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
                     tabs.refresh()
                     openPlayer(it,true)

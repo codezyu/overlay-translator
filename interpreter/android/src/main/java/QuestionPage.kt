@@ -22,6 +22,7 @@ import android.widget.Toast
 /** This view has no player, narration, translation or audio-focus controls. */
 internal class QuestionPage(
     private val host: Activity, private val root: View, resources: ResourceScheduler,
+    private val favorites: VideoFavorites,
     private val currentVideo: () -> Pair<String,Clip>?, private val manage: () -> Unit,
     private val pickHistory: ((String) -> Unit) -> Unit, loginChanged: () -> Unit
 ) {
@@ -100,6 +101,7 @@ internal class QuestionPage(
         on(R.id.question_new) { newChat() }
         on(R.id.question_switch) { chats() }
         on(R.id.question_login) { sources.login() }
+        on(R.id.question_favorites) { favorites.show { open(it) } }
         on(R.id.question_history) { pickHistory { open(it) } }
         on(R.id.question_use_clip) { currentVideo()?.let { open(it.first,it.second) } }
         on(R.id.question_change) { change() }
@@ -380,6 +382,7 @@ internal class QuestionPage(
             return
         }
         scopeButton(s)
+        favorites.bind(button(R.id.question_star),s.clip,s.link)
         label(R.id.question_title).text = s.clip?.title ?: if (s.extracting) "正在打开视频…" else "暂未打开视频"
         label(R.id.question_status).apply {
             text = s.sourceLine
