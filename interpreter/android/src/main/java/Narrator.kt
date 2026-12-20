@@ -329,7 +329,7 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
                 return@post
             }
             if (!ok) finishJob(job,false) else synthesis.workers.systemAudio.execute {
-                val playable = runCatching { SpeechOutput.prepare(job.file) { job.durationMs=it } }.getOrDefault(false)
+                val playable = runCatching { SpeechOutput.prepare(job.file,job.particleLimitMs) { job.durationMs=it } }.getOrDefault(false)
                 main.post { finishJob(job,playable) }
             }
         }
@@ -458,7 +458,7 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
     }
 
     private fun synthesizeCloud(job: SpeechJob, line: String, target: RoleVoice) {
-        cloud.submit(services.cloud(target.packId),target,line,job.file,{ jobs.active(job) }) { ok,ms,detail ->
+        cloud.submit(services.cloud(target.packId),target,line,job.file,job.particleLimitMs,{ jobs.active(job) }) { ok,ms,detail ->
             job.durationMs = ms
             finishJob(job,ok,detail)
         }
@@ -543,7 +543,7 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
             return
         }
         val primary = local.takeIf { pack.id == localPack?.id }
-        synthesis.local(pack,primary,target,line,job.file,queue?.next==job.index,
+        synthesis.local(pack,primary,target,line,job.file,queue?.next==job.index,job.particleLimitMs,
             active = { jobs.active(job) }) { ok,slow,ms ->
             job.durationMs = ms
             if (!ok && !closed && jobs.active(job)) recover(job,line,target,slow)
@@ -571,7 +571,8 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
                 return@submit
             }
             ends[i] = plan.end
-            val job = SpeechJob(i,file,plan.voice,android.os.SystemClock.elapsedRealtime())
+            val limit = interjectionLimit(plan.line,t.bounds[2*plan.end+1]-t.bounds[2*i])
+            val job = SpeechJob(i,file,plan.voice,android.os.SystemClock.elapsedRealtime(),particleLimitMs=limit)
             jobs.start(job)
             android.util.Log.d("VoiceRoute","queued=$i jobs=${jobs.size} aheadMs=${(t.bounds[i*2]-now).coerceAtLeast(0L)}")
             if (i == cursor) status("正在合成第 ${i+1} 条中文语音")

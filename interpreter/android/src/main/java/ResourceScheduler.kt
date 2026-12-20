@@ -68,6 +68,8 @@ class ResourceScheduler {
 
     fun recognitionAhead(windows: Int) = if (constrained || buffering) 1 else (windows*2).coerceIn(1,10)
 
+    internal fun yieldQuestionAudio() = buffering || constrained
+
     internal fun allowMoreText(reserve: Long, speed: Double, paused: Boolean, voice: Boolean) =
         !constrained && !buffering && !paused && voice && reserve/speed.coerceIn(0.25,4.0) < FAST_SLOT*2
 

@@ -1,5 +1,35 @@
 <resources>
+    <item name="seek_input" type="id"/>
+    <string name="tab_interpret">同声传译</string>
+    <string name="tab_questions">视频问答</string>
+    <string name="question_settings">问答设置</string>
+    <string name="question_extract">提取内容</string>
+    <string name="question_intro">想了解哪段视频？</string>
+    <string name="question_help">优先读字幕，没有字幕时识别原声。提取出第一段就能开始问。</string>
+    <string name="question_history">播放历史</string>
+    <string name="question_recent">最近的视频</string>
+    <string name="question_all">全部记录</string>
+    <string name="question_new">＋ 新对话</string>
+    <string name="question_mode">%1$s   ›</string>
+    <string name="question_reference_ready">%1$s – %2$s  ·  点画面播放原声</string>
+    <string name="question_change">换视频</string>
+    <string name="question_source">查看原文</string>
+    <string name="question_menu">更多</string>
+    <string name="question_hint">输入关于视频的问题</string>
+    <string name="question_send">发送</string>
+    <string name="question_summarize">总结要点</string>
+    <string name="question_chapters">按时间梳理</string>
+    <string name="question_examples">举了哪些例子？</string>
+    <string name="question_start">关于这段视频，你想了解什么？</string>
+    <string name="question_detail">可以直接提问，或点下方的常用问题。</string>
     <string name="runtime_status">运行状态</string>
+    <string name="video_seek">拖动或点按调整视频进度</string>
+    <string name="jump_time">跳转</string>
+    <string name="jump_preview">松开跳到  %1$s</string>
+    <string name="jump_label">输入时间跳转，%1$s</string>
+    <string name="jump_length">当前 %1$s　总长 %2$s</string>
+    <string name="jump_target">跳到 %1$s</string>
+    <string name="jump_range">请填写早于 %1$s 的时间</string>
     <string name="video_link_hint">B 站链接或 BV 号</string>
     <string name="clear_video_link">清空视频链接</string>
 </resources>

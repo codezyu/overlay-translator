@@ -2,6 +2,21 @@ package app.interpreter.bili
 
 // Player DOM access stays on the allowlisted Bilibili page.
 object PlayerScript {
+    // Preserve the video's actual state, including a temporary wait for
+    // narration. A user pause must survive an explicit seek.
+    fun seek(ms: Long, canResume: Boolean): String {
+        require(ms >= 0)
+        return """
+            const wasHeld=!!(v.dataset.scriptHold||v.dataset.hold);
+            const resume=$canResume && (!v.paused || wasHeld) && !v.ended;
+            delete v.dataset.scriptHold;delete v.dataset.hold;delete v.dataset.playError;
+            v.dataset.manualSeek='1';
+            if(!resume)v.pause();
+            v.currentTime=${ms/1000.0};
+            if(resume && v.paused)v.play().catch(e=>v.dataset.playError=e.name)
+        """.trimIndent()
+    }
+
     fun build(cmd:String,targetVolume:Double,resumeSeconds:Double):String = """(()=>{
             if(!window.__interpVisible){window.__interpVisible=1;
                 for(const event of ['pointerdown','keydown']) document.addEventListener(event,e=>{

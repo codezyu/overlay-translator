@@ -1,0 +1,20 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/home" android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:focusableInTouchMode="true">
+    <LinearLayout android:id="@+id/app_tabs" style="@style/Line" android:gravity="center_vertical"
+        android:paddingHorizontal="16dp" android:paddingTop="10dp" android:paddingBottom="6dp">
+        <ImageView android:layout_width="38dp" android:layout_height="38dp" android:src="@drawable/wave"
+            android:importantForAccessibility="no"/>
+        <RadioGroup android:id="@+id/workspace" android:orientation="horizontal"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="54dp"
+            android:layout_marginStart="14dp" android:padding="3dp" android:background="@drawable/panel">
+            <RadioButton android:id="@+id/tab_interpret" style="@style/WorkspaceTab" android:text="@string/tab_interpret"/>
+            <RadioButton android:id="@+id/tab_questions" style="@style/WorkspaceTab" android:text="@string/tab_questions"/>
+        </RadioGroup>
+    </LinearLayout>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <include layout="@layout/player"/>
+        <ViewStub android:id="@+id/question_stub" android:layout="@layout/question_page"
+            android:layout_width="match_parent" android:layout_height="match_parent"/>
+    </FrameLayout>
+</LinearLayout>

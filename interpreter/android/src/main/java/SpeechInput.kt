@@ -22,7 +22,7 @@ data class Cue(val start: Long, val end: Long, val text: String, val reading: Re
 
 fun interface AsrProvider { fun recognize(samples: FloatArray): String }
 
-class SpeechInput(context: Context, private val mode: Recognition, api: DubbingApi) : Closeable {
+class SpeechInput(context: Context, private val mode: Recognition, cloud: AsrProvider) : Closeable {
     private val store = SpeakerModelStore(context)
     private fun installed(model: SpeakerModel): File =
         store.installedDir(model) ?: error("请先下载 ${model.title}")
@@ -43,7 +43,7 @@ class SpeechInput(context: Context, private val mode: Recognition, api: DubbingA
         Recognition.OFF -> error("当前没有字幕，请先开启语音识别")
     }?.let { OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = it)) }
 
-    private val provider = if (local == null) AsrProvider(api::recognize) else AsrProvider { samples ->
+    private val provider = if (local == null) cloud else AsrProvider { samples ->
         val stream = local.createStream()
         try {
             stream.acceptWaveform(samples, 16000)

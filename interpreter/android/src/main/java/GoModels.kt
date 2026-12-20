@@ -30,7 +30,8 @@ internal fun DubbingOptions.requestEffort(task: PromptTask, id: String) =
     if (quickFor(task,id)) "none" else account(task).effortFor(id)
 enum class AnalysisMode(val label: String) { OFF("关闭"), RULE("按标点和时间断句"), GO("OpenCode Go") }
 
-data class GoModel(val id: String, val name: String, val efforts: List<String> = emptyList())
+data class GoModel(val id: String, val name: String, val efforts: List<String> = emptyList(),
+                   val context: Int = 0, val input: Int = 0)
 
 fun goCatalog(body: String): List<GoModel> {
     val data = JSONObject(body).getJSONArray("data")
@@ -48,7 +49,9 @@ fun goCatalog(body: String): List<GoModel> {
                     if (level in effortNames && level.isNotBlank()) add(level)
                 }
             }
-            GoModel(id,m.optString("name").ifBlank { id },choices.distinct())
+            val limits = m.optJSONObject("limit")
+            GoModel(id,m.optString("name").ifBlank { id },choices.distinct(),
+                limits?.optInt("context",0) ?: 0,limits?.optInt("input",0) ?: 0)
         }
     }.distinctBy { it.id }.sortedBy { it.name.lowercase() }
 }
@@ -62,6 +65,7 @@ fun JSONObject.withEffort(level: String) = apply {
 
 class GoPicker(private val page: PlayerPage) {
     private var models: List<GoModel> = emptyList()
+    internal fun details(id: String) = models.find { it.id == id }
     private var loading = false
     fun button(parent: LinearLayout, target: EditText) =
         catalogButton(parent,"从 Go 模型列表选择") { show(target) }

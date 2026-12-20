@@ -71,9 +71,14 @@ class AnalysisAudio(
             if (current == null || current.length() != size || current.lastModified() != modified) {
                 trim()
                 // A re-open can race the previous activity while it is dropping its .part file.
-                current = preparation.withLock {
-                    if (stale()) throw TaskCancelled()
-                    source.cleanup(clip.cid)
+                current = preparation.run(clip.cid,stale) {
+                    // The two tabs can be decoding different videos. Retain
+                    // active readers while sweeping stale download directories.
+                    synchronized(readers) {
+                        readers[this] = clip.cid
+                        val keep = readers.keys.filterNot { it.obsolete() }.map { it.clip.cid }.toSet()
+                        source.cleanup(keep + clip.cid)
+                    }
                     source.prepare(clip,cookie,status,stale)
                 }
                 if (stale()) throw TaskCancelled()
@@ -88,6 +93,7 @@ class AnalysisAudio(
     }
 
     private companion object {
-        val preparation = ReentrantLock(true)
+        val preparation = MediaWorkLocks<Long>()
+        val readers = java.util.WeakHashMap<AnalysisAudio,Long>()
     }
 }

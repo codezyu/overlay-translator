@@ -14,7 +14,11 @@ fun Track.sentenceEnd(start: Int, speakers: IntArray?): Int {
         val reading = readings.getOrNull(last) ?: break
         val next = readings.getOrNull(last+1)
         val gap = bounds[2*last+2] - bounds[2*last+1]
-        val sameTurn = reading.internalBreak || (speakers != null && gap in 0L..350L &&
+        val backchannel = gap in 0L..450L && reading.pause <= 350 &&
+            (speakers != null || reading.join || next?.continues == true) &&
+            (interjection(lines[last]) != null || interjection(lines[last+1]) != null &&
+                lines[last].trimEnd().lastOrNull() !in listOf('？','！','?','!'))
+        val sameTurn = reading.internalBreak || backchannel || (speakers != null && gap in 0L..350L &&
             reading.pause == 0 && reading.tone == "neutral" && next?.tone == "neutral" &&
             lines[last].trimEnd().lastOrNull() in listOf('。','！','？','!','?') &&
             (size <= 12 || lines[last+1].length <= 12))

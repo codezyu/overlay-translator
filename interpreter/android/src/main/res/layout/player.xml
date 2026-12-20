@@ -2,11 +2,10 @@
     android:id="@+id/screen" android:layout_width="match_parent" android:layout_height="match_parent"
     android:fillViewport="true" android:scrollbars="none">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:padding="16dp">
+        android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingBottom="16dp">
         <LinearLayout style="@style/Line" android:gravity="center_vertical">
-            <ImageView android:layout_width="36dp" android:layout_height="36dp" android:src="@drawable/wave" android:importantForAccessibility="no"/>
-            <TextView style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="12dp" android:text="同传" android:textSize="24sp" android:textColor="#FFFFFF" android:textStyle="bold"/>
-            <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status"/>
+            <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status" android:textColor="#6DE3C5"/>
+            <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
             <Button android:id="@+id/history" style="@style/Action.Link" android:text="历史记录"/>
             <Button android:id="@+id/login" style="@style/Action.Link" android:text="登录 B 站"/>
         </LinearLayout>
@@ -35,9 +34,24 @@
         <Button android:id="@+id/back_to_player" style="@style/Action.Primary" android:layout_width="match_parent" android:layout_weight="0" android:layout_marginTop="10dp" android:text="登录完成，返回播放器" android:visibility="gone"/>
         <LinearLayout android:id="@+id/controls" style="@style/Line" android:orientation="vertical">
             <LinearLayout android:id="@+id/media_controls" style="@style/Line" android:orientation="vertical" android:visibility="gone">
-                <LinearLayout style="@style/Line" android:layout_marginTop="8dp" android:gravity="center_vertical">
+                <app.interpreter.bili.VideoSeekBar android:id="@+id/video_seek"
+                    android:layout_width="match_parent" android:layout_height="56dp"
+                    android:contentDescription="@string/video_seek" android:saveEnabled="false"
+                    android:progressDrawable="@drawable/timeline_bar" android:thumb="@drawable/timeline_thumb"
+                    android:progressTint="@null" android:progressBackgroundTint="@null" android:thumbTint="@null"
+                    android:minHeight="10dp" android:maxHeight="10dp" android:paddingHorizontal="13dp"
+                    android:enabled="false" android:splitTrack="false"/>
+                <LinearLayout style="@style/Line" android:gravity="center_vertical">
                     <Button android:id="@+id/play" style="@style/Action" android:layout_width="92dp" android:layout_weight="0" android:text="播放"/>
-                    <TextView android:id="@+id/playback" style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:gravity="end" android:textSize="13sp"/>
+                    <LinearLayout android:id="@+id/jump_time" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center_vertical"
+                        android:layout_marginStart="8dp" android:background="?android:attr/selectableItemBackground"
+                        android:focusable="true" android:clickable="true">
+                        <TextView android:id="@+id/playback" style="@style/Line" android:layout_width="0dp"
+                            android:layout_weight="1" android:gravity="end" android:textColor="#E2EBF7" android:textSize="14sp"/>
+                        <TextView android:id="@+id/jump_hint" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:paddingHorizontal="10dp" android:text="@string/jump_time" android:textColor="#6DE3C5" android:textStyle="bold"/>
+                    </LinearLayout>
                 </LinearLayout>
                 <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="4dp">
                     <TextView android:id="@+id/analysis_state" style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:textColor="#9FACBF" android:textSize="13sp"/>

@@ -16,6 +16,18 @@ internal fun DubbingOptions.pairAnalysis(): Boolean {
 
 internal data class SentenceResult(val lines: List<Cue>, val toned: List<Cue>? = null,
                                    val valid: Boolean = true, val known: Map<Int,Reading> = emptyMap()) {
+    // Overlapping analysis may finish before an earlier pronunciation is
+    // committed. Keep its punctuation, timing and tone.
+    fun withSpeech(rows: List<RenderedCue>): SentenceResult {
+        require(rows.size == lines.size)
+        fun replace(source: List<Cue>) = source.mapIndexed { i,c ->
+            val row = rows[i]
+            require(c.text.startsWith(row.text))
+            c.copy(spoken=row.spoken + c.text.removePrefix(row.text))
+        }
+        return copy(lines=replace(lines),toned=toned?.let(::replace))
+    }
+
     fun missing() = lines.indices.filter { !lines[it].reading.join && it !in known }
     fun withAvailableTones() = if (known.isEmpty()) lines else
         applyTones(lines,JSONObject(),known + missing().associateWith { Reading() })
@@ -85,8 +97,7 @@ internal fun decodeSentences(lines: List<Cue>, result: JSONObject, open: Boolean
 }
 
 internal fun translatedLines(source: List<Cue>, rows: List<RenderedCue>): List<Cue> {
-    check(source.size == rows.size)
-    return source.mapIndexed { n,c -> c.copy(text=rows[n].text,spoken=rows[n].spoken) }
+    return alignedOriginal(source,rows).mapIndexed { n,c -> c.copy(text=rows[n].text,spoken=rows[n].spoken) }
 }
 
 internal class SentenceRequests(private val options: DubbingOptions, private val session: String,

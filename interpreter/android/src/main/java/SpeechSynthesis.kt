@@ -37,11 +37,11 @@ class SpeechSynthesis(private val app:Context) {
         return requireNotNull(spare)
     }
 
-    fun cached(identity:String,out:File,measured:(Int)->Unit,generate:()->Boolean) =
-        cache.render(identity,out,generate) && SpeechOutput.prepare(out,measured)
+    fun cached(identity:String,out:File,measured:(Int)->Unit,particleLimitMs:Int=0,generate:()->Boolean) =
+        cache.render(identity,out,generate) && SpeechOutput.prepare(out,particleLimitMs,measured)
 
     fun local(pack:VoicePack,primary:SherpaTts?,target:RoleVoice,line:String,out:File,
-              urgent:Boolean,active:()->Boolean,done:(Boolean,Boolean,Int)->Unit) {
+              urgent:Boolean,particleLimitMs:Int,active:()->Boolean,done:(Boolean,Boolean,Int)->Unit) {
         val personal = pack.kind==VoicePackKind.ZONOS
         val executor = when {
             personal -> workers.personal
@@ -54,7 +54,7 @@ class SpeechSynthesis(private val app:Context) {
             val result = runCatching {
                 val text = book.render(line,pack.id)
                 val identity = "sherpa-1.13.8|${pack.id}|${pack.files}|${target.sid}|$text"
-                cached(identity,out,{ duration=it }) {
+                cached(identity,out,{ duration=it },particleLimitMs) {
                     if (personal) {
                         PersonalVoices.render(pack.id,text,out,
                             if (urgent) VoicePriority.CURRENT else VoicePriority.NEXT,active)

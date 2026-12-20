@@ -45,7 +45,10 @@ class ResolvedVideo(context: Context) {
             .put("title",clip.title).put("duration",clip.durationMs).put("cover",clip.cover).toString()).apply()
         return clip
     }
-    fun subtitles(clip: Clip, cookie: String?, refresh: Boolean, current: () -> Boolean): SubtitleInput? {
+    private companion object { val tracks = Array(32) { Any() } }
+    fun subtitles(clip: Clip, cookie: String?, refresh: Boolean, current: () -> Boolean): SubtitleInput? =
+        synchronized(tracks[clip.cid.hashCode() and tracks.lastIndex]) {
+        if (!current()) throw TaskCancelled()
         val file = AtomicFile(File(root,"${clip.id}-${clip.cid}.json"))
         if (!refresh) runCatching { decodeSnapshot(JSONObject(file.readFully().decodeToString())) }
             .onSuccess { return it }
@@ -57,6 +60,6 @@ class ResolvedVideo(context: Context) {
             try { out.write(bytes); file.finishWrite(out) }
             catch (e: Exception) { file.failWrite(out); throw e }
         }
-        return source
+        source
     }
 }

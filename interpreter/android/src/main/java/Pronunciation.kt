@@ -9,17 +9,18 @@ fun String.normalizedTerm() = lowercase().replace('’','\'').replace('‘','\''
 // Also applied at playback so older scripts do not need another translation.
 fun medicalReading(text: String) = alzheimerDisease.replace(text,"阿尔茨海默病")
 
-fun pronunciation(text: String, reads: JSONObject?): String {
-    val normalized = medicalReading(text)
-    if (reads == null) return normalized
-    val words = mutableMapOf<String,String>()
-    for (key in reads.keys()) {
-        val value = reads.optString(key).trim()
-        if (value.length in 1..60 && value.all { it in '一'..'鿿' || it == ' ' })
-            words[key.normalizedTerm()] = value
+fun pronunciation(text: String, reads: JSONObject?) = pronounceTerms(text,termReadings(text,reads))
+
+internal fun pronounceTerms(text: String, words: Map<String,String>): String {
+    val normalized = compactInitials(medicalReading(text))
+    if (words.isEmpty()) return initialReading(normalized)
+    // An approved full name wins over a shorter acronym inside that name.
+    // A standalone AI always keeps the user's connected pronunciation.
+    val whole = phrase.replace(normalized) {
+        val key = it.value.normalizedTerm()
+        if (key == "ai") it.value else words[key] ?: it.value
     }
-    val whole = phrase.replace(normalized) { words[it.value.normalizedTerm()] ?: it.value }
-    return englishTerm.replace(whole) { match ->
+    return englishTerm.replace(initialReading(whole)) { match ->
         val term = match.value.normalizedTerm()
         words[term] ?: words[term.removeSuffix("'s")] ?: Regex("[A-Za-z]+").replace(match.value) {
             words[it.value.lowercase()] ?: it.value
@@ -65,8 +66,13 @@ private val commonTerms = mapOf("iphone" to "苹果手机","ai" to "诶艾","ope
     "chatgpt" to "恰特吉皮提","san francisco" to "旧金山","san francisco public library" to "旧金山公共图书馆",
     "berkeley public library" to "伯克利公共图书馆","google" to "谷歌","steve jobs" to "史蒂夫乔布斯")
 
+internal fun knownInitialPhrase(text: String): String = phrase.replace(text) {
+    val name = it.value.normalizedTerm()
+    if (name.endsWith(" ai")) commonTerms[name] ?: it.value else it.value
+}
+
 fun englishPhrases(text: String) = phrase.findAll(text).map { it.value }
-fun readEnglish(text: String, lookup: (String) -> String?): String = phrase.replace(text) { m ->
+fun readEnglish(text: String, lookup: (String) -> String?): String = phrase.replace(initialReading(text)) { m ->
     val term = m.value.normalizedTerm()
     lookup(term) ?: commonTerms[term] ?: englishTerm.replace(m.value) { w ->
         val key = w.value.normalizedTerm()
@@ -81,7 +87,7 @@ fun mixedReading(text:String,lookup:(String)->String?):String {
         val key = term.normalizedTerm().removeSuffix("'s")
         return lookup(key)?.takeIf { it.isNotBlank() } ?: commonTerms[key]
     }
-    return phrase.replace(text) { span ->
+    return phrase.replace(initialReading(text)) { span ->
         known(span.value) ?: englishTerm.replace(span.value) { word -> known(word.value) ?: word.value }
     }
 }

@@ -92,3 +92,13 @@ internal fun contiguousEnd(done: BooleanArray, held: Map<Int,Long>, slot: Long, 
     val gap = firstGap(done,(now / slot).toInt().coerceIn(done.indices))
     return minOf(gap * slot,held[gap-1] ?: duration,duration).coerceAtLeast(now)
 }
+
+// Once the script reaches the end, remaining jobs can be behind the
+// playhead. Their slot numbers do not describe the state of playback.
+internal fun scriptActivity(index: Int, slot: Long, position: Long, detail: String): String =
+    if (index >= 0 && (index+1L)*slot <= position)
+        "补齐前段 ${mediaTime(index*slot)} · $detail"
+    else detail
+
+internal fun ScriptBudget.reserveLabel() =
+    (if (usesAudio) "配音可播 " else "后续脚本 ") + mediaTime(reserve)

@@ -510,8 +510,9 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     fun correct(t: Track, i: Int, end: Int, expected: Int, replacement: Int?) {
         if (t !== track || expected < 0 || (i..end).any { speakerAt(it) != expected }) return
         if (replacement != null && replacement !in 0 until config.max) return
-        for (n in i..end) feedback?.set(t,n,replacement,replacement?.let(::speakerLabel).orEmpty())
-        ai.refreshProfiles()
+        feedback?.set(t,i..end,replacement,replacement?.let(::speakerLabel).orEmpty())
+        // The next normal cast request reads these corrections directly.
+        // A correction alone need not trigger another model call.
         recomputeSpeakers()
         notifyListeners()
     }

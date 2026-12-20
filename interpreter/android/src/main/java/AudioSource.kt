@@ -22,11 +22,10 @@ class AudioSource(context: Context, private val folder: String = "multi-speaker"
     private val cache = context.applicationContext.cacheDir
     private val root = File(cache, folder)
 
-    // 只保留指定分 P 的缓存；传 null 清空。
-    fun cleanup(keepCid: Long?) {
+    fun cleanup(active: Set<Long>) {
         val dirs = root.listFiles().orEmpty()
         for (dir in dirs) {
-            if (keepCid != null && dir.name == keepCid.toString()) continue
+            if (dir.name.toLongOrNull() in active) continue
             runCatching { dir.deleteRecursively() }
         }
     }

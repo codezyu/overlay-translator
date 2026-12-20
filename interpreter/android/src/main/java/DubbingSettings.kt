@@ -50,15 +50,7 @@ data class DubbingOptions(
     val sentenceId get() = splitModel.ifBlank { account(PromptTask.SPLIT).model }
     val toneId get() = toneModel.ifBlank { account(PromptTask.TONE).model }
     override fun toString() = "DubbingOptions($recognition, $service, <redacted>)"
-    fun textUrl(): String = when (service) {
-        TextService.GO -> "$GO_ROOT/openai/v1/chat/completions"
-        TextService.LOCAL -> "http://127.0.0.1:8080/v1/chat/completions"
-        TextService.CUSTOM -> endpoint.also {
-            val uri = java.net.URI(it)
-            require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.query == null)
-        }
-        TextService.OFF -> error("请在「字幕与翻译选项」中选择翻译服务")
-    }
+    fun textUrl(): String = textEndpoint(service,endpoint)
 }
 
 fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit) {

@@ -1,7 +1,5 @@
 package app.interpreter.bili
 
-import org.json.JSONObject
-
 // Preserve the exact prompts chosen in settings. Share one output contract
 // across translation, segmentation, tone and (when enabled) speaker selection.
 internal fun DubbingOptions.jointScriptPrompt(cast: CastConfig?): String = buildString {
@@ -22,16 +20,6 @@ internal fun DubbingOptions.jointScriptPrompt(cast: CastConfig?): String = build
     if (cast != null) append(""","cast":[[1,95,"采访者"]]""")
     append("}}")
 }
-
-// Only aggregate timings/counters; no text, account ids, keys or model reasoning.
-internal fun modelUsage(response: JSONObject): ModelUsage {
-    val usage = response.optJSONObject("usage")
-    val reasoning = usage?.optJSONObject("completion_tokens_details")?.optInt("reasoning_tokens",-1) ?: -1
-    return ModelUsage(usage?.optInt("prompt_tokens",-1) ?: -1,usage?.optInt("completion_tokens",-1) ?: -1,reasoning)
-}
-
-internal fun requestCounters(response: JSONObject, elapsed: Long) = modelUsage(response).counters(elapsed)
-internal fun ModelUsage.counters(elapsed: Long) = "ms=$elapsed input=$input output=$output reasoning=$reasoning"
 
 // Never echo error bodies. Some contain a private workspace link or account details.
 internal fun modelAccessError(code: Int, body: String?, model: String): String {

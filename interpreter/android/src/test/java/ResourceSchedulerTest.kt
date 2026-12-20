@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ResourceSchedulerTest {
+    @Test fun fillingAnEarlierGapDoesNotImplyReplayingOrSynthesizingTheRestOfTheVideo() {
+        val resume = 3_469_699L
+        val done = BooleanArray(152) { it < 62 || it >= 104 }
+        val end = contiguousEnd(done,emptyMap(),FAST_SLOT,resume,4_541_000L)
+        assertEquals(4_541_000L,end)
+        val r = ResourceScheduler()
+        val budget = r.scriptBudget(BatchPacer(),resume,end,true,1.0,true,false)
+        assertEquals("后续脚本 17:51",budget.reserveLabel())
+        assertEquals("补齐前段 31:00 · 正在翻译",scriptActivity(62,FAST_SLOT,resume,"正在翻译"))
+        assertEquals("正在翻译",scriptActivity(115,FAST_SLOT,resume,"正在翻译"))
+        r.playback(1L,resume,resume+4300,1.0,true,false)
+        assertEquals("配音可播 00:04",r.scriptBudget(BatchPacer(),resume,end,false,1.0,true,false).reserveLabel())
+    }
+
     @Test fun urgentWorkCanOverlapButHealthyBuffersDoNotNeedExtraJobs() {
         val r = ResourceScheduler()
         r.playback(0,20_000,23_000,1.0,true,false)

@@ -110,7 +110,7 @@ internal data class GoReply(val rows: List<RenderedCue>, val started: Long, val 
 internal class GoScriptRequests(
     private val options: DubbingOptions, private val session: String, private val chinese: Boolean,
     private val metrics: RunMetrics, private val total: Int, private val cancelled: () -> Boolean,
-    private val position: () -> Long, private val speed: () -> Double, private val status: (String) -> Unit,
+    private val position: () -> Long, private val speed: () -> Double, private val status: (Int,String) -> Unit,
     private val clock: () -> Long
 ) {
     @Volatile var current = -1
@@ -123,9 +123,9 @@ internal class GoScriptRequests(
         val api = DubbingApi(options,session,stale)
         val group = request.cues
         var message = label
-        fun progress(text: String) { if (index == current && !stale()) status(text) }
-        val response = requestBatch(group.size,stale,
-            { retry -> message = retry.label(); progress(message) },firstWindow) { start,end ->
+        fun progress(text: String) { if (index == current && !stale()) status(index,text) }
+        val response = requestBatch<RenderedCue>(group.size,stale,
+            { retry -> message = retry.label(); progress(message) },firstWindow,{ it.coverage() }) { start,end ->
             val part = group.subList(start,end)
             val timeout = batchTimeout(end-start > firstWindow,scriptEnd-position(),speed())
             val coverage = when {
@@ -138,7 +138,7 @@ internal class GoScriptRequests(
             api.onUsage = { usage = it }
             metrics.translation.measure(index+1,total,coverage,part.size,{ usage }) {
                 api.translate(part.map { it.text },chinese,request.left(start),request.right(end),
-                    request.gaps(start,end),cast,timeout) { seconds ->
+                    request.gaps(start,end),cast,timeout,if (chinese) null else request.boundaries(start,end)) { seconds ->
                     progress("$action · 已等 $seconds 秒")
                 }.also { if (stale()) throw TaskCancelled() }
             }

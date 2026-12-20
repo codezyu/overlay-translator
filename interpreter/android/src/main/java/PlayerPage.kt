@@ -61,6 +61,10 @@ class PlayerPage(val host: Activity, name: String) {
             LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         dialog.setContentView(root)
     }
+    fun replaceBody(view: View) {
+        root.removeViewAt(1)
+        root.addView(view,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
+    }
     fun show() {
         dialog.show()
         dialog.window?.apply {

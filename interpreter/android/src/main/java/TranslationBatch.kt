@@ -27,7 +27,8 @@ internal data class BatchResult<T>(val rows: List<T>, val retried: Boolean)
 // Only split failures that smaller requests can resolve. In particular, don't
 // multiply requests on authentication, quota or cancellation errors.
 internal fun <T> requestBatch(count: Int, cancelled: () -> Boolean, retry: (BatchRetry) -> Unit,
-                              firstWindow: Int = count, send: (Int,Int) -> List<T>): BatchResult<T> {
+                              firstWindow: Int = count, covered: (List<T>) -> Int = { it.size },
+                              send: (Int,Int) -> List<T>): BatchResult<T> {
     require(firstWindow in 1..count || (firstWindow == 0 && count == 0))
     var retried = false
     fun part(start: Int, end: Int, depth: Int): List<T> {
@@ -35,7 +36,7 @@ internal fun <T> requestBatch(count: Int, cancelled: () -> Boolean, retry: (Batc
         try {
             val rows = send(start,end)
             if (cancelled()) throw TaskCancelled()
-            if (rows.size != end-start) throw InvalidTranslation(IllegalArgumentException())
+            if (covered(rows) != end-start) throw InvalidTranslation(IllegalArgumentException())
             return rows
         } catch (e: Exception) {
             if (cancelled()) throw TaskCancelled()
@@ -58,8 +59,10 @@ internal fun <T> requestBatch(count: Int, cancelled: () -> Boolean, retry: (Batc
 
 // Preserve the neighbouring dialogue even on a short recovery request.
 internal class TranslationBatch(
-    val cues: List<Cue>, private val before: List<String>, private val after: List<String>
+    val cues: List<Cue>, private val before: List<String>, private val after: List<String>,
+    private val cuts: Set<Int> = emptySet()
 ) {
+    fun boundaries(start: Int, end: Int) = cuts.asSequence().filter { it > start && it < end }.map { it-start }.toSet()
     fun left(start: Int) = (before + cues.subList(maxOf(0,start-24),start).map { it.text }).takeLast(24)
     fun right(end: Int) = (cues.subList(end,minOf(cues.size,end+24)).map { it.text } + after).take(24)
     fun gaps(start: Int, end: Int) = (start until end).map { n ->
@@ -73,7 +76,11 @@ internal class TranslationBatch(
 internal fun parallelBoundary(left: Cue?, right: Cue?): Boolean {
     if (left == null || right == null || left.reading.openEnd || left.reading.join) return false
     if (right.start-left.end > 1_200L) return true
-    val sentence = left.text.trimEnd().trimEnd('"','\'','”','’','」','』',')','）').trimEnd()
+    return left.endsStatement()
+}
+
+internal fun Cue.endsStatement(): Boolean {
+    val sentence = text.trimEnd().trimEnd('"','\'','”','’','」','』',')','）').trimEnd()
     if (sentence.isEmpty() || sentence.endsWith("...")) return false
     return sentence.last() in "。！？.?!"
 }

@@ -4,9 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.view.inputmethod.EditorInfo
-import android.text.TextWatcher
-import android.text.Editable
 import android.os.*
 import android.view.*
 import android.webkit.*
@@ -16,10 +13,12 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    private lateinit var tabs: ToolTabs
     private lateinit var web: WebView
     private lateinit var input: EditText
     private lateinit var titleView: TextView
     private lateinit var playback: TextView
+    private lateinit var seekControls: SeekControls
     private lateinit var caption: TextView
     private val worker = Executors.newFixedThreadPool(2)
     private val timer = Handler(Looper.getMainLooper())
@@ -170,8 +169,24 @@ class MainActivity : Activity() {
 
     private fun cancelHold() = session.cancelHold()
 
+    private fun seekVideo(ms: Long) {
+        if (!foreground || clip == null || login || playerRetry || backgroundAudio.active || !isPlayerPage(web.url)) return
+        cancelHold()
+        scriptWaiting = false
+        voice.pause()
+        mediaEnded = false
+        videoMs = ms
+        analysisPosition = ms
+        // Clear the automatic resume target before sending an explicit rewind,
+        // including a seek all the way back to zero.
+        saveTime(seeked=true)
+        js(PlayerScript.seek(ms,!playbackState.userPaused))
+        wakeClock()
+    }
+
     private fun resetSession() {
         saveTime()
+        seekControls.reset()
         playerPhase = ""
         resumePoint = ResumePoint(0)
         mediaEnded = false
@@ -231,20 +246,26 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         PersonalVoices.init(this)
-        setContentView(R.layout.player)
+        setContentView(R.layout.home)
         options = runCatching { settingsStore.read() }.getOrElse {
             Toast.makeText(this,"无法读取原配置，已停用云端，请重新设置",Toast.LENGTH_LONG).show()
             DubbingOptions()
         }
-        val screen = findViewById<ScrollView>(R.id.screen)
+        val screen = findViewById<View>(R.id.home)
         screen.setOnApplyWindowInsetsListener { v,i ->
-            @Suppress("DEPRECATION")
-            v.setPadding(0,i.systemWindowInsetTop,0,i.systemWindowInsetBottom)
+            if (Build.VERSION.SDK_INT >= 30) {
+                val safe = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
+                v.setPadding(safe.left,safe.top,safe.right,safe.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(0,i.systemWindowInsetTop,0,i.systemWindowInsetBottom)
+            }
             i
         }
         input = findViewById(R.id.link)
         titleView = findViewById(R.id.video_title)
         playback = findViewById(R.id.playback)
+        seekControls = SeekControls(this,::seekVideo)
         caption = findViewById(R.id.caption)
         multiButton = findViewById(R.id.multi_speaker)
         multiState = findViewById(R.id.multi_state)
@@ -255,43 +276,7 @@ class MainActivity : Activity() {
             }
         }
         updateSummary()
-        val clearLink = findViewById<View>(R.id.clear_link)
-        val linkPadding = input.paddingEnd
-        clearLink.setOnClickListener {
-            input.text.clear()
-            input.requestFocus()
-            getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(
-                input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-        }
-        input.addTextChangedListener(object : TextWatcher {
-            private var pasted: String? = null
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                pasted = s?.let { replacementLink(it,start,count) }
-            }
-            override fun afterTextChanged(s: Editable?) {
-                val link = pasted
-                if (link != null && s != null) {
-                    pasted = null
-                    s.replace(0,s.length,link)
-                    input.setSelection(s.length)
-                    return
-                }
-                val empty = s.isNullOrEmpty()
-                clearLink.visibility = if (empty) View.GONE else View.VISIBLE
-                val end = if (empty) linkPadding else clearLink.layoutParams.width
-                if (end != input.paddingEnd)
-                    input.setPaddingRelative(input.paddingStart,input.paddingTop,end,input.paddingBottom)
-                updateOpenButton()
-            }
-        })
-        input.setText(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
-        input.setOnEditorActionListener { _,action,_ ->
-            if (action == EditorInfo.IME_ACTION_GO) {
-                findViewById<Button>(R.id.load).let { if (it.isEnabled) it.performClick() }
-                true
-            } else false
-        }
+        bindVideoLink(input,findViewById(R.id.clear_link),findViewById(R.id.load),::updateOpenButton)
         fun action(id: Int, click: () -> Unit) {
             findViewById<Button>(id).setOnClickListener { click() }
         }
@@ -304,6 +289,7 @@ class MainActivity : Activity() {
                 val directory = settingsStore.directory()
                 voice.refreshServices(directory)
                 multiSpeaker.refreshServices(directory)
+                tabs.refresh()
                 applySpeakerPlan()
                 if (reloadNeeded) Toast.makeText(this,"重新打开当前视频后应用新配置",Toast.LENGTH_SHORT).show()
             }
@@ -433,7 +419,6 @@ class MainActivity : Activity() {
         }) { voiceState.text = it }
         multiSpeaker.setVoice(selectedVoice)
         updateVoiceMode()
-        if (enabledVoice) voice.start(selectedVoice,input.text.isNotBlank())
         action(R.id.personal_library) {
             personalPage(multiSpeaker,{ localPackId(selectedVoice.engine) },{ replacement,ready ->
                 if (enabledVoice) voice.replaceDefault(replacement,ready)
@@ -455,7 +440,21 @@ class MainActivity : Activity() {
             }
         }
         PlaybackBridge.toggle = onPlaybackToggle
-        if(input.text.isNotBlank()) load()
+        tabs = ToolTabs(this,{ view ->
+            QuestionPage(this,view,budget,
+                { clip?.let { openedLink to it } },
+                { findViewById<Button>(R.id.service_settings).performClick() },
+                { picked ->
+                    val videos = history.list()
+                    if (videos.isEmpty()) Toast.makeText(this,"还没有播放历史",Toast.LENGTH_SHORT).show()
+                    else AlertDialog.Builder(this).setTitle("从播放历史选择")
+                        .setItems(videos.map { it.title }.toTypedArray()) { _,n -> picked(videos[n].input) }
+                        .setNegativeButton("取消",null).show()
+                },::refreshLoginState)
+        }) {
+            if (enabledVoice) voice.start(selectedVoice,false)
+        }
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { openShared(it) }
         showLastExit()
     }
 
@@ -631,6 +630,7 @@ class MainActivity : Activity() {
                     analysisPosition = resumePoint.pending
                     mediaVisible(true)
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
+                    tabs.refresh()
                     openPlayer(it,true)
                 }
             }
@@ -716,7 +716,8 @@ class MainActivity : Activity() {
                                 { minute, lines -> deliver(minute,lines,true) },
                                 paused = { playbackState.userPaused || config.waitAll },
                                 speed = { analysisRate }, seek = { seekCount },
-                                resources = budget, voiceEnabled = { enabledVoice },metrics = metrics)
+                                resources = budget, voiceEnabled = { enabledVoice },metrics = metrics,
+                                defer = { minute, from -> post { timeline.defer(minute,from) } })
                                 .run(prepared?.second ?: source,duration)
                         } catch (e: Exception) { report(e) { analyze(true) } }
                     }
@@ -769,6 +770,7 @@ class MainActivity : Activity() {
     private var retried = false
     private fun openPlayer(item:Clip, fresh:Boolean) {
         session.invalidate()
+        seekControls.reset()
         playerRetry = false
         retried = !fresh
         loadStarted = SystemClock.elapsedRealtime()
@@ -925,8 +927,8 @@ class MainActivity : Activity() {
                 val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
                 val clock = mediaTime(shownTime) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
                 val status = if (phase == "暂停" || phase == "播放") clock else "$phase  ·  $clock"
-                if (playback.text != status) playback.text = status
-                if (scriptHold || !session.scriptReady(script,time,currentOptions.waitAll,allowOriginal)) voice.pause()
+                seekControls.update(shownTime,durationMs,status)
+                if (scriptHold || data.optBoolean("seekBusy") || !session.scriptReady(script,time,currentOptions.waitAll,allowOriginal)) voice.pause()
                 else track?.let {
                     val sync = session.synchronize(it,time,durationMs,videoRate,seekCount,ended,
                         enabledVoice,running,held,voice,multiSpeaker)
@@ -971,11 +973,20 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_SEND) {
-            intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
-                input.setText(it)
-                load()
-            }
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { openShared(it) }
         }
+    }
+
+    private fun openShared(text: String) {
+        if (tabs.receive(text)) return
+        input.setText(text)
+        load()
+    }
+
+    @Suppress("DEPRECATION")
+    @Deprecated("Legacy back dispatch")
+    override fun onBackPressed() {
+        if (!tabs.back()) super.onBackPressed()
     }
 
     private fun wakeClock() {
@@ -986,6 +997,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        tabs.resume()
         runtimePage?.resume()
         wakeClock()
         restoreWebPlayback()
@@ -1003,6 +1015,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        tabs.pause()
         runtimePage?.pause()
         saveTime()
         foreground=false
@@ -1043,10 +1056,13 @@ class MainActivity : Activity() {
         if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             budget.memoryPressure(SystemClock.elapsedRealtime())
             analysisAudio?.trim()
+            tabs.trim()
         }
     }
 
     override fun onDestroy(){
+        seekControls.reset()
+        tabs.close()
         runtimePage?.dismiss()
         saveTime()
         if (PlaybackBridge.toggle === onPlaybackToggle) PlaybackBridge.toggle = null

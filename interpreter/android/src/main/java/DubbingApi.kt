@@ -1,23 +1,8 @@
 package app.interpreter.bili
 
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Base64
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
-
-fun wav16(samples: FloatArray): ByteArray {
-    val bytes = samples.size * 2
-    val b = ByteBuffer.allocate(44 + bytes).order(ByteOrder.LITTLE_ENDIAN)
-    b.put("RIFF".toByteArray()).putInt(36 + bytes).put("WAVEfmt ".toByteArray())
-    b.putInt(16).putShort(1).putShort(1).putInt(16000).putInt(32000).putShort(2).putShort(16)
-    b.put("data".toByteArray()).putInt(bytes)
-    samples.forEach { b.putShort((it * 32768).toInt().coerceIn(-32768, 32767).toShort()) }
-    return b.array()
-}
 
 fun interface TextProvider { fun render(lines: List<String>, chinese: Boolean): List<String> }
 
@@ -26,64 +11,12 @@ class DubbingApi(private val options: DubbingOptions,
                  private val cancelled: () -> Boolean) : TextProvider {
     internal var onUsage: ((ModelUsage) -> Unit)? = null
 
-    private companion object {
-        val monitor = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
-    }
-
+    private val client = ModelClient(session,cancelled)
     private fun chat(url: String, token: String, payload: JSONObject, go: Boolean = false,
-                     goTimeout: Int = 180_000, waiting: ((Int) -> Unit)? = null): String {
-        if (cancelled()) throw TaskCancelled()
-        val c = URL(url).openConnection() as HttpURLConnection
-        val started = android.os.SystemClock.elapsedRealtime()
-        var lastSeconds = 0
-        val watch = monitor.scheduleWithFixedDelay({
-            if (cancelled()) c.disconnect()
-            else if (waiting != null) {
-                val seconds = ((android.os.SystemClock.elapsedRealtime()-started)/1000).toInt()
-                if (seconds >= lastSeconds+5) {
-                    lastSeconds = seconds
-                    waiting(seconds)
-                }
-            }
-        },500,500,java.util.concurrent.TimeUnit.MILLISECONDS)
-        try {
-            c.instanceFollowRedirects = false
-            c.connectTimeout = 12000
-            c.readTimeout = if (go) goTimeout else 90000
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json")
-            if (token.isNotBlank()) c.setRequestProperty("Authorization", "Bearer $token")
-            if (go) c.setRequestProperty("x-opencode-session", session)
-            val body = payload.toString().toByteArray()
-            c.setFixedLengthStreamingMode(body.size)
-            c.outputStream.use { it.write(body) }
-            when (val code = c.responseCode) {
-                401, 403 -> {
-                    val detail = if (go && code == 403) runCatching {
-                        c.errorStream?.bufferedReader()?.use { reader ->
-                            val data = CharArray(4096)
-                            val read = reader.read(data)
-                            if (read > 0) String(data,0,read) else ""
-                        }
-                    }.getOrNull() else null
-                    error(modelAccessError(code,detail,payload.optString("model")))
-                }
-                408, 504 -> throw java.net.SocketTimeoutException()
-                413 -> throw InvalidTranslation(IllegalArgumentException(),"请求内容过长")
-                429 -> error("服务限流或额度不足，请稍后重试")
-                !in 200..299 -> error("模型服务返回 HTTP $code")
-            }
-            val response = c.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-            if (go && (waiting != null || onUsage != null)) {
-                val usage = modelUsage(response)
-                onUsage?.invoke(usage)
-                android.util.Log.d(if (waiting != null) "GoScript" else "GoAnalysis",
-                    usage.counters(android.os.SystemClock.elapsedRealtime()-started))
-            }
-            return response.getJSONArray("choices").getJSONObject(0)
-                .getJSONObject("message").getString("content").trim()
-        } finally { watch.cancel(false); c.disconnect() }
+                     goTimeout: Int = 180_000, waiting: ((Int) -> Unit)? = null): String = try {
+        client.chat(url,token,payload,go,goTimeout,waiting,onUsage)
+    } catch (e: ModelInputTooLong) {
+        throw InvalidTranslation(e,"请求内容过长")
     }
 
     fun checkGo(model: String) {
@@ -93,17 +26,7 @@ class DubbingApi(private val options: DubbingOptions,
         check(reply.isNotBlank()) { "模型返回空内容" }
     }
 
-    fun recognize(samples: FloatArray): String {
-        val workspace = options.workspace
-        check(workspace.matches(Regex("[a-zA-Z0-9-]{1,63}")) && options.audioKey.isNotBlank()) {
-            "请配置阿里云北京工作空间和密钥"
-        }
-        val data = "data:audio/wav;base64," + Base64.getEncoder().encodeToString(wav16(samples))
-        val audio = JSONObject().put("type","input_audio").put("input_audio",JSONObject().put("data",data))
-        val messages = JSONArray().put(JSONObject().put("role","user").put("content",JSONArray().put(audio)))
-        return chat("https://$workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
-            options.audioKey, JSONObject().put("model","qwen3-asr-flash").put("messages",messages))
-    }
+    fun recognize(samples: FloatArray): String = client.recognize(options.workspace,options.audioKey,samples)
 
     fun analyze(model: String, task: String, input: String, purpose: PromptTask = PromptTask.TRANSLATE): JSONObject {
         val profile = options.account(purpose)
@@ -122,27 +45,33 @@ class DubbingApi(private val options: DubbingOptions,
 
     fun translate(lines: List<String>, chinese: Boolean, before: List<String>, after: List<String>,
                   gaps: List<Long> = emptyList(), cast: CastConfig? = null, goTimeout: Int = 180_000,
-                  waiting: ((Int) -> Unit)? = null): List<RenderedCue> {
+                  semanticCuts: Set<Int>? = null, waiting: ((Int) -> Unit)? = null): List<RenderedCue> {
         if (lines.isEmpty() || (chinese && !options.polish)) return lines.map { RenderedCue(it,it) }
         val url = options.textUrl()
         check(options.model.isNotBlank()) { "请填写文本模型 ID" }
         val local = options.service == TextService.LOCAL
         check(local || options.textKey.isNotBlank()) { "请填写文本服务密钥" }
-        val system = if (!chinese && options.combineTone(false)) options.jointScriptPrompt(cast)
+        val system = if (semanticCuts != null) options.semanticPrompt(cast)
+        else if (!chinese && options.combineTone(false)) options.jointScriptPrompt(cast)
         else legacyInstruction(chinese,cast)
-        val input = JSONObject()
-        lines.forEachIndexed { i, line ->
-            if (options.combineSplit(chinese)) input.put(i.toString(),JSONObject().put("text",line).put("gapMs",gaps.getOrNull(i) ?: 0L))
+        val material = semanticCuts?.let { SemanticInput(lines,gaps,it) }
+        val input = material?.input ?: JSONObject()
+        if (material == null) lines.forEachIndexed { i, line ->
+            if (options.combineSplit(chinese)) input.put(i.toString(),JSONObject()
+                .put("text",line).put("gapMs",gaps.getOrNull(i) ?: 0L))
             else input.put(i.toString(),line)
         }
         fun request(instruction: String): List<RenderedCue> {
+            val data = JSONObject().put("before",JSONArray(before)).put("input",input).put("after",JSONArray(after))
             val messages = JSONArray().put(JSONObject().put("role","system").put("content",instruction))
-                .put(JSONObject().put("role","user").put("content",JSONObject().put("input",input).put("before",JSONArray(before)).put("after",JSONArray(after)).toString()))
+                .put(JSONObject().put("role","user").put("content",data.toString()))
             val raw = chat(url, if (local) "" else options.textKey,
                 JSONObject().put("model",options.model).put("messages",messages).apply {
                     if (options.service == TextService.GO) withEffort(options.requestEffort(PromptTask.TRANSLATE,options.model))
                 }, options.service == TextService.GO,goTimeout,waiting)
-            return try { parseRendered(lines, raw, chinese) }
+            return try {
+                material?.decode(raw) ?: parseRendered(lines,raw,chinese)
+            }
             catch (e: Exception) { throw InvalidTranslation(e) }
         }
         val first = request(system)
@@ -203,7 +132,8 @@ fun combinedInstruction(splitPrompt: String) = """
 """.trimIndent()
 
 data class RenderedCue(val text: String, val spoken: String, val end: Boolean? = null, val punct: String = "",
-                       val cast: List<CastHint> = emptyList(), val continues: Boolean? = null, val prosody: JSONObject? = null)
+                       val cast: List<CastHint> = emptyList(), val continues: Boolean? = null, val prosody: JSONObject? = null,
+                       val sourceCount: Int = 1, val terms: Map<String,String> = emptyMap())
 
 fun combinedPlan(lines: List<Cue>, rendered: List<RenderedCue>, allowOpen: Boolean = false): List<Cue>? {
     if (lines.isEmpty() || rendered.size != lines.size || rendered.any { it.end == null }) return null
@@ -224,25 +154,28 @@ fun parseTranslation(lines: List<String>, raw: String, chinese: Boolean) =
 fun parseRendered(lines: List<String>, raw: String, chinese: Boolean): List<RenderedCue> {
     val result = parseObject(raw)
     check(result.length() == lines.size) { "译文数量不匹配" }
-    val punctuation = Regex("[\\p{P}\\s]+")
     return lines.mapIndexed { i, line ->
-        val item = result.opt(i.toString())
-        val obj = item as? JSONObject
-        val value = ((obj?.opt("text") ?: item) as? String)?.trim()
-        check(!value.isNullOrBlank() && value.length <= line.length * 6 + 80) { "译文缺失或异常" }
-        val display = if (chinese && line.replace(punctuation,"") != value.replace(punctuation,"")) line else value
-        val reads = obj?.optJSONObject("read")
-        val speech = pronunciation(display,reads)
-        val cast = runCatching {
-            val rows = obj?.optJSONArray("cast") ?: return@runCatching emptyList<CastHint>()
-            (0 until rows.length()).map { n ->
-                val row = rows.getJSONArray(n)
-                CastHint(row.getInt(0)-1,row.getInt(1),row.optString(2).trim().take(16))
-            }
-        }.getOrDefault(emptyList())
-        RenderedCue(display,speech,obj?.opt("end") as? Boolean,obj?.optString("punct").orEmpty(),cast,obj?.opt("continues") as? Boolean,
-            obj?.takeIf { it.has("tone") && it.has("speed") && it.has("pauseMs") })
+        parseRenderedItem(line,result.opt(i.toString()),chinese)
     }
+}
+
+private val punctuation = Regex("[\\p{P}\\s]+")
+internal fun parseRenderedItem(line: String, item: Any?, chinese: Boolean): RenderedCue {
+    val obj = item as? JSONObject
+    val value = ((obj?.opt("text") ?: item) as? String)?.trim()
+    check(!value.isNullOrBlank() && value.length <= line.length * 6 + 80) { "译文缺失或异常" }
+    val display = if (chinese && line.replace(punctuation,"") != value.replace(punctuation,"")) line else value
+    val terms = termReadings(display,obj?.optJSONObject("read"))
+    val speech = pronounceTerms(display,terms)
+    val cast = runCatching {
+        val rows = obj?.optJSONArray("cast") ?: return@runCatching emptyList<CastHint>()
+        (0 until rows.length()).map { n ->
+            val row = rows.getJSONArray(n)
+            CastHint(row.getInt(0)-1,row.getInt(1),row.optString(2).trim().take(16))
+        }
+    }.getOrDefault(emptyList())
+    return RenderedCue(display,speech,obj?.opt("end") as? Boolean,obj?.optString("punct").orEmpty(),cast,obj?.opt("continues") as? Boolean,
+        obj?.takeIf { it.has("tone") && it.has("speed") && it.has("pauseMs") },terms=terms)
 }
 
 // Require substantial Latin prose so numbers, acronyms and short names are allowed.

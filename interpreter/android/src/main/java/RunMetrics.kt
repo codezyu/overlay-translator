@@ -65,7 +65,7 @@ internal class TaskMeter(private val concurrent: Boolean = false, private val cl
     }
 }
 
-internal data class ModelUsage(val input: Int, val output: Int, val reasoning: Int)
+internal data class ModelUsage(val input: Int, val output: Int, val reasoning: Int, val cached: Int = -1)
 
 // Each load owns its measurements. Workers finishing after a switch only update
 // the old instance. Reading the dashboard never takes a scheduler lock.

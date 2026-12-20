@@ -16,7 +16,7 @@ internal class CloudSpeechQueue(private val synthesis:SpeechSynthesis, private v
     }
 
     fun submit(config:ServiceConfig?,target:RoleVoice,line:String,file:File,
-               active:()->Boolean,done:(Boolean,Int,String)->Unit) {
+               particleLimitMs:Int,active:()->Boolean,done:(Boolean,Int,String)->Unit) {
         val provider = config?.kind?.tts
         val selected = provider?.voice(target.sid)
         if (config == null || selected == null || !speakable(line)) {
@@ -31,7 +31,7 @@ internal class CloudSpeechQueue(private val synthesis:SpeechSynthesis, private v
             if (!active()) return@execute
             var duration = 0
             val result = runCatching {
-                synthesis.cached(identity,file,{ duration=it }) {
+                synthesis.cached(identity,file,{ duration=it },particleLimitMs) {
                     if (suspended != null) throw CloudSpeechError(suspended,true)
                     call.render(config,target.sid,line,file)
                 }

@@ -1,11 +1,9 @@
 package app.interpreter.bili
 
 import android.content.Context
-import android.util.AtomicFile
 import java.io.File
 import java.security.MessageDigest
 import org.json.JSONArray
-import org.json.JSONObject
 
 const val WINDOW_MS = 60000L
 
@@ -35,8 +33,15 @@ class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null, pri
     private var limit = -1
     private var snapshot: Track? = null
     private var provisional = -1
+    private val deferred = mutableMapOf<Int,Long>()
     val complete get() = minutes.size == count && provisional < 0
     internal val completedSlots get() = minutes.size - if (provisional >= 0) 1 else 0
+
+    // There is no placeholder subtitle or audio job for held source text.
+    // Readiness ends at its actual start until the next packet arrives.
+    fun defer(i: Int, start: Long) {
+        if (i in 0 until count-1) deferred[i] = start
+    }
 
     // Only a separate tone request can use this path. Text, timing and sentence
     // boundaries are final, so no utterance has to be generated a second time.
@@ -83,6 +88,7 @@ class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null, pri
         val i = minute(ms)
         val lines = minutes[i] ?: return false
         if (i == count-1 || i+1 in minutes) return true
+        if (ms >= (deferred[i] ?: Long.MAX_VALUE)) return false
         return lines.getOrNull(unfinishedFrom(lines))?.let { ms < it.start } ?: true
     }
     private fun minute(ms: Long) = (ms.coerceAtLeast(0) / slot).toInt().coerceAtMost(count-1)
@@ -107,43 +113,6 @@ class ScriptTimeline(val duration: Long, val chinese: ChineseScript? = null, pri
     }
 }
 
-private class ScriptStore(private val dir: File) {
-    init { dir.mkdirs() }
-    fun read(key: String, requireReadings: Boolean = false): List<Cue>? = runCatching {
-        val json = AtomicFile(File(dir,"$key.json")).readFully().decodeToString()
-        val envelope = JSONObject(json)
-        val data = envelope.getString("data")
-        check(envelope.getString("hash") == digestKey(data))
-        val array = JSONArray(data)
-        List(array.length()) { i ->
-            val row = array.getJSONArray(i)
-            if (requireReadings && row.length() < 8 && row.getString(2).any { it in 'a'..'z' || it in 'A'..'Z' })
-                return@runCatching null
-            Cue(row.getLong(0),row.getLong(1),row.getString(2),
-                Reading(row.optBoolean(3,false), row.optString(4,"neutral"),
-                    row.optDouble(5,1.0),row.optInt(6,0),row.optBoolean(8,false),row.opt(9) as? Boolean),row.optString(7,row.getString(2))).also {
-                require(it.start >= 0 && it.end > it.start && it.text.isNotBlank())
-            }
-        }
-    }.getOrNull()
-
-    fun save(key: String, lines: List<Cue>): List<Cue> {
-        val rows = JSONArray()
-        lines.forEach {
-            val r = it.reading
-            rows.put(JSONArray().put(it.start).put(it.end).put(it.text)
-                .put(r.join).put(r.tone).put(r.speed).put(r.pause).put(it.spoken).put(r.openEnd).put(r.continues ?: JSONObject.NULL))
-        }
-        val data = rows.toString()
-        val bytes = JSONObject().put("hash",digestKey(data)).put("data",data).toString().toByteArray()
-        val file = AtomicFile(File(dir,"$key.json"))
-        val out = file.startWrite()
-        try { out.write(bytes); file.finishWrite(out) }
-        catch (e: Throwable) { file.failWrite(out); throw e }
-        return lines
-    }
-}
-
 class DubbingPipeline(
     private val context: Context, private val clip: Clip, private val audio: AnalysisAudio,
     private val options: DubbingOptions, private val cancelled: () -> Boolean,
@@ -156,14 +125,17 @@ class DubbingPipeline(
     private val seek: () -> Int = { 0 },
     private val resources: ResourceScheduler = ResourceScheduler(),
     private val voiceEnabled: () -> Boolean = { true },
-    private val metrics: RunMetrics = RunMetrics { android.os.SystemClock.elapsedRealtime() }
+    private val metrics: RunMetrics = RunMetrics { android.os.SystemClock.elapsedRealtime() },
+    private val defer: (Int,Long) -> Unit = { _,_ -> }
 ) {
     fun run(source: SubtitleInput?, duration: Long) {
         val sessionId = GoSession.forClip(context,clip)
         val api = DubbingApi(options,sessionId,cancelled)
         val book = ReadingBook(context)
+        val pronunciations = SpokenTerms()
         val embeddedChinese = source?.chinese == true
         val slot = options.slotMs(embeddedChinese)
+        fun progress(index: Int, message: String) = status(scriptActivity(index,slot,position(),message))
         val adaptive = options.service == TextService.GO && (!embeddedChinese || options.polish)
         val pacer = BatchPacer()
         val prefix = if (slot == WINDOW_MS) "m" else "h"
@@ -173,18 +145,26 @@ class DubbingPipeline(
             t.lines.mapIndexed { i, line -> Cue(t.bounds[i*2],t.bounds[i*2+1],line) }
         }
         val byMinute = original?.groupBy { (it.start / slot).toInt() }
-        val identity = if (source == null) "asr-v1-${options.recognition}" else
+        val identity = if (source == null) asrIdentity(options.recognition) else
             (if (embeddedChinese) "zh-turns-v1:" else "") + source.key + digestKey(JSONArray(original!!.map { listOf(it.start,it.end,it.text) }).toString())
-        val base = File(context.filesDir,"dubbing/${clip.id}-${clip.cid}/" + digestKey("$duration:$identity"))
-        val raw = ScriptStore(File(base,"source"))
+        val base = scriptFolder(context.filesDir,clip,duration,identity)
+        val speech = TranscriptSource(context,base,audio,options.recognition,AsrProvider(api::recognize),duration,slot)
         val chinese = source?.chinese ?: (options.service == TextService.OFF)
+        val semantic = adaptive && !chinese
+        val feedback = if (semantic) SpeakerFeedback(context,clip) else null
+        fun batch(cues: List<Cue>, before: List<String>, after: List<String>,
+                  sizes: List<Int> = listOf(cues.size)): TranslationBatch {
+            val cuts = if (feedback == null) emptySet() else
+                semanticCuts(cues,packetBoundaries(sizes),feedback.lookup())
+            return TranslationBatch(cues,before,after,cuts)
+        }
         fun stage(vararg keys: Any) = digestKey(JSONArray(keys.map { it.toString() }).toString())
         fun withPrompt(key: String, task: PromptTask, active: Boolean = true): String {
             val prompt = options.prompt(task)
             return if (active && prompt != task.cacheBaseline()) stage(key,task.name,prompt) else key
         }
         val translationKey = if (chinese && !options.polish) "original" else
-            withPrompt(stage("v1",options.service,options.model + options.routeTag(PromptTask.TRANSLATE),options.endpoint,options.polish),
+            withPrompt(stage(if (semantic) SEMANTIC_TRANSLATION else "v1",options.service,options.model + options.routeTag(PromptTask.TRANSLATE),options.endpoint,options.polish),
                 if (chinese) PromptTask.POLISH else PromptTask.TRANSLATE)
         val splitKey = withPrompt(stage("split-v1",translationKey,options.split,
             if (options.split == AnalysisMode.GO) options.sentenceId + options.routeTag(PromptTask.SPLIT) else ""),PromptTask.SPLIT,options.split == AnalysisMode.GO)
@@ -200,14 +180,15 @@ class DubbingPipeline(
         val fixes = ScriptStore(File(base,"reviewed"))
         val alternateMode = if (options.recognition == Recognition.SENSE) Recognition.WHISPER else Recognition.SENSE
         val other by lazy {
-            val alternateId = digestKey("$duration:asr-v1-$alternateMode")
+            val alternateId = digestKey("$duration:"+asrIdentity(alternateMode))
             ScriptStore(File(base.parentFile,"$alternateId/source"))
         }
         val alternateAvailable by lazy {
             SpeakerModelStore(context).installedDir(if (alternateMode == Recognition.SENSE) AsrModels.sense else AsrModels.whisper) != null
         }
         val suffix = mutableMapOf<Int,String>()
-        fun key(i: Int) = "$prefix$i" + suffix[i].orEmpty()
+        val dialogueTag = mutableMapOf<Int,String>()
+        fun key(i: Int) = "$prefix$i" + suffix[i].orEmpty() + dialogueTag[i].orEmpty()
         fun reviewSuffix(lines: List<Cue>) = "-" + stage("review-v1",options.reviewId + options.routeTag(PromptTask.REVIEW),options.prompt(PromptTask.REVIEW),
             alternateMode,alternateAvailable,lines.map { listOf(it.start,it.end,it.text) })
         var degraded = false
@@ -226,9 +207,10 @@ class DubbingPipeline(
         val sources = mutableMapOf<Int,List<Cue>>()
         val tails = mutableMapOf<Int,List<String>>()
         val pending = mutableMapOf<Int,Pair<List<Cue>,List<Cue>>>()
-        fun reviseTail(i: Int, count: Int, results: List<RenderedCue>) {
+        fun reviseTail(i: Int, originalTail: List<Cue>, results: List<RenderedCue>) {
             val old = pending.remove(i)?.first ?: return
-            val revised = old.dropLast(count) + old.takeLast(count).mapIndexed { n,c ->
+            val count = results.size
+            val revised = old.take(unfinishedFrom(old)) + alignedOriginal(originalTail,results).mapIndexed { n,c ->
                 val result = results[n]
                 val mark = result.punct.takeIf { result.end == true && it in listOf("。","？","！","；","，") &&
                     result.text.last() !in "。！？；，" }.orEmpty()
@@ -242,15 +224,21 @@ class DubbingPipeline(
             val keep = unfinishedFrom(prior)
             if (keep == prior.size || prior.take(keep) != turns.take(keep)) return
             script.save(key(i),revised)
+            tails[i] = revised.map { it.text }
             publish(i,turns)
             originalReady(turns)
         }
         fun accept(i: Int, lines: List<Cue>, sourceLines: List<Cue>?,
-                   cfg: CastConfig? = null, batchResults: List<RenderedCue> = emptyList()) {
+                   cfg: CastConfig? = null, batchResults: List<RenderedCue> = emptyList(), restored: Boolean = false) {
             if (options.service == TextService.GO && options.textKey.isNotBlank())
                 book.offer(lines,api,options.model,cancelled)
             val turns = if (embeddedChinese) lines else lines.flatMap(::dialogueTurns)
-            val castLines = if (turns.size != lines.size) turns else sourceLines ?: lines
+            val castLines = when {
+                turns.size != lines.size || sourceLines == null -> turns
+                sourceLines.size == lines.size -> sourceLines
+                batchResults.isNotEmpty() -> alignedOriginal(sourceLines,batchResults)
+                else -> originalForTimings(sourceLines,lines)
+            }
             if (cfg != null && batchResults.size == lines.size && lines.indices.all {
                     batchResults[it].cast.size == dialogueTurns(lines[it]).size }) {
                 val roles = batchResults.flatMap { it.cast }
@@ -267,61 +255,53 @@ class DubbingPipeline(
             }
             tails[i] = lines.map { it.text }
             held.remove(i-1)
-            turns.getOrNull(unfinishedFrom(turns))?.let { held[i] = it.start }
+            turns.getOrNull(unfinishedFrom(turns))?.let { held[i] = minOf(it.start,held[i] ?: it.start) }
             val cut = unfinishedFrom(lines)
-            if (cut < lines.size && i < done.lastIndex && !done[i+1] && sourceLines?.size == lines.size)
-                pending[i] = lines to sourceLines.drop(cut)
+            if (cut < lines.size && i < done.lastIndex && !done[i+1] && sourceLines != null) {
+                val rest = sourceLines.dropWhile { it.start < lines[cut].start }
+                if (rest.isNotEmpty()) pending[i] = lines to rest
+            }
             pending.remove(i-1)
             originalReady(castLines)
             done[i] = true
             finished++
             publish(i,turns)
-            status("已分析 $finished / ${done.size} 段 · 每段 ${slot/1000} 秒")
+            val task = if (restored) "读取已有脚本" else "脚本已就绪"
+            progress(i,"$task · $finished / ${done.size} 段")
         }
         fun pcm(start: Long, end: Long, epoch: Int) =
             audio.read(start,end,{ message, percent -> status(message + (percent?.let { " $it%" } ?: "")) }) {
                 cancelled() || seek() != epoch
             }
-        var input: SpeechInput? = null
         fun clock() = android.os.SystemClock.elapsedRealtime()
         fun cachedSource(i: Int): List<Cue>? {
             if (i !in done.indices) return null
-            if (byMinute != null) return byMinute[i].orEmpty()
-            return raw.read("$prefix$i") ?: if (slot != WINDOW_MS) legacy(i,raw.read("m${i/2}")) else null
+            return if (byMinute != null) byMinute[i].orEmpty() else speech.cached(i)
         }
         fun recognize(i: Int, epoch: Int = seek()): List<Cue> {
-            val start = i*slot
-            val end = minOf(start+slot,duration)
-            val cached = cachedSource(i)
-            if (cached != null) return cached
-            return metrics.recognition.measure(i+1,done.size,end-start) {
+            cachedSource(i)?.let { return it }
+            val span = minOf(slot,duration-i*slot)
+            return metrics.recognition.measure(i+1,done.size,span) {
                 val began = clock()
-                if (input == null) input = SpeechInput(context,options.recognition,api)
-                val pcm = pcm(start,end,epoch)
-                status("识别人声 · 第 ${i+1} / ${done.size} 段")
-                val cues = input!!.scan(pcm,{ cancelled() || seek() != epoch }) { a,b,recognize ->
-                    val key = "u$a-$b"
-                    raw.read(key)?.singleOrNull()?.text ?: recognize().also {
-                        if (it.isNotBlank()) raw.save(key,listOf(Cue(a,b,it)))
-                    }
-                }
-                pacer.measure(end-start,clock()-began,true)
-                raw.save("$prefix$i",cues)
+                val cues = speech.recognize(i,{ progress(i,it) }) { cancelled() || seek() != epoch }
+                pacer.measure(span,clock()-began,true)
+                cues
             }
         }
         // One owner for native recognition. Queued work checks the seek generation
         // before touching the decoder, so only the active interval can delay a jump.
         val recognizer = java.util.concurrent.Executors.newSingleThreadExecutor()
         val ahead = mutableMapOf<Int,java.util.concurrent.Future<List<Cue>>>()
+        val rawSources = mutableMapOf<Int,List<Cue>>()
         fun preload(i: Int, epoch: Int = seek()) {
-            if (byMinute != null || i !in done.indices || done[i] || i in sources || i in ahead) return
+            if (byMinute != null || i !in done.indices || done[i] || i in rawSources || i in sources || i in ahead) return
             ahead[i] = recognizer.submit<List<Cue>> {
                 if (cancelled() || seek() != epoch) throw TaskCancelled()
                 recognize(i,epoch)
             }
         }
-        fun sourceAt(i: Int): List<Cue> {
-            sources[i]?.let { return it }
+        fun rawAt(i: Int): List<Cue> {
+            rawSources[i]?.let { return it }
             preload(i)
             val rawLines = try { ahead.remove(i)?.get() ?: recognize(i) }
                 catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
@@ -330,7 +310,7 @@ class DubbingPipeline(
             val lines = if (suspect.isEmpty()) rawLines else {
                 suffix[i] = reviewSuffix(rawLines)
                 fixes.read(key(i)) ?: run {
-                    status("复核重复人声 · 第 ${i+1} 段 · ${suspect.size} 条")
+                    progress(i,"复核重复人声 · 第 ${i+1} 段 · ${suspect.size} 条")
                     val otherLines = (other.read("$prefix$i") ?: if (slot != WINDOW_MS)
                         legacy(i,other.read("m${i/2}")) else null).orEmpty()
                     var backup: SpeechInput? = null
@@ -342,7 +322,7 @@ class DubbingPipeline(
                             val alternate = otherLines.firstOrNull { it.start == cue.start && it.end == cue.end }?.text
                                 ?: other.read(token)?.singleOrNull()?.text
                                 ?: if (alternateAvailable) runCatching {
-                                    if (backup == null) backup = SpeechInput(context,alternateMode,api)
+                                    if (backup == null) backup = SpeechInput(context,alternateMode,AsrProvider(api::recognize))
                                     val pcm = pcm(cue.start,cue.end,seek())
                                     backup!!.recognizeClip(pcm).also {
                                         if (it.isNotBlank()) other.save(token,listOf(Cue(cue.start,cue.end,it)))
@@ -371,15 +351,54 @@ class DubbingPipeline(
                     }
                 }
             }
+            rawSources[i] = lines
+            return lines
+        }
+        fun rawIfAvailable(i: Int): List<Cue>? {
+            if (i !in done.indices) return null
+            rawSources[i]?.let { return it }
+            val queued = ahead[i]
+            val rows = if (queued == null) cachedSource(i) ?: return null
+                else if (queued.isDone) runCatching { queued.get() }.getOrNull() ?: return null else return null
+            val raw = if (review && suspectedLoops(rows).isNotEmpty()) {
+                suffix[i] = reviewSuffix(rows)
+                fixes.read(key(i)) ?: return null
+            } else rows
+            rawSources[i] = raw
+            ahead.remove(i)
+            return raw
+        }
+        val dialogue = if (semantic) StreamingDialogue(slot,done.size,source == null) else null
+        fun prepare(i: Int, raw: List<Cue>, previous: List<Cue>): List<Cue> {
+            sources[i]?.let { return it }
+            val lines = if (dialogue == null) raw else {
+                val packet = dialogue.packet(i,raw,previous,requireNotNull(feedback).lookup())
+                packet.tail.firstOrNull()?.let {
+                    held[i] = it.start
+                    defer(i,it.start)
+                }
+                if (packet.ready != raw) {
+                    // Reuse translations unaffected by a changed boundary.
+                    dialogueTag[i] = "-flow-" + stage(packet.ready.map { listOf(it.start,it.end,it.text) })
+                }
+                packet.ready
+            }
             sources[i] = lines
             return lines
         }
-        fun contextAt(i: Int): List<Cue> {
+        fun sourceAt(i: Int): List<Cue> {
             sources[i]?.let { return it }
-            val queued = ahead[i]
-            if (queued != null) return if (queued.isDone) runCatching { queued.get() }.getOrNull().orEmpty() else emptyList()
-            return cachedSource(i).orEmpty()
+            val raw = rawAt(i)
+            val previous = if (semantic && i>0) rawAt(i-1) else emptyList()
+            return prepare(i,raw,previous)
         }
+        fun available(i: Int): List<Cue>? {
+            sources[i]?.let { return it }
+            val raw = rawIfAvailable(i) ?: return null
+            val previous = if (semantic && i>0) rawIfAvailable(i-1) ?: return null else emptyList()
+            return prepare(i,raw,previous)
+        }
+        fun contextAt(i: Int): List<Cue> = available(i).orEmpty()
         val inspected = BooleanArray(done.size)
         // Probe from the playhead on demand. Opening a long video must not
         // parse every previous translation before the first useful slot.
@@ -387,17 +406,11 @@ class DubbingPipeline(
             if (i !in done.indices || inspected[i] || done[i]) return
             if (cancelled()) throw TaskCancelled()
             inspected[i] = true
-            var originalLines = cachedSource(i)
-            if (review) {
-                val rawLines = originalLines ?: return
-                if (suspectedLoops(rawLines).isNotEmpty()) {
-                    suffix[i] = reviewSuffix(rawLines)
-                    originalLines = fixes.read(key(i)) ?: return
-                }
-            }
+            val originalLines = available(i)
+            if (originalLines == null && (review || semantic)) return
             val existing = script.checked(key(i)) ?: if (slot != WINDOW_MS && suffix[i] == null)
                 legacy(i,script.checked("m${i/2}")) else null
-            existing?.let { accept(i,it,originalLines) }
+            existing?.let { accept(i,it,originalLines,restored=true) }
         }
         val network = GoScriptQueue<GoReply>()
         fun newAnalysis(epoch: Int) = SentenceRequests(options,sessionId,metrics,done.size) {
@@ -405,7 +418,7 @@ class DubbingPipeline(
         }
         val paired = options.pairAnalysis()
         fun newRequests(epoch: Int) = GoScriptRequests(options,sessionId,chinese,metrics,done.size,
-            { cancelled() || seek() != epoch },position,speed,status,::clock)
+            { cancelled() || seek() != epoch },position,speed,::progress,::clock)
         try {
             var lastSeek = seek()
             var requests = newRequests(lastSeek)
@@ -437,7 +450,6 @@ class DubbingPipeline(
                 check(!chinese || !englishScript(lines.map { it.text }) || options.service != TextService.OFF) {
                     "已识别出英文，请在「字幕与翻译选项」中选择翻译服务并重新打开"
                 }
-                status(if (chinese) "处理中文字幕 · 第 ${i+1} 段" else "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段")
                 val prior = contextAt(i-1)
                 val previous = tails[i-1] ?: prior.map { it.text }
                 val following = contextAt(i+1).take(4).map { it.text }
@@ -446,6 +458,11 @@ class DubbingPipeline(
                 val boundaries = mutableListOf<RenderedCue>()
                 var earlyAnalysis: SentenceResult? = null
                 val cached = if (i in staged) null else translations.checked(key(i))
+                progress(i,when {
+                    cached != null -> "读取已有译文 · 第 ${i+1} 段"
+                    chinese -> "处理中文字幕 · 第 ${i+1} 段"
+                    else -> "正在翻译为中文 · ${options.service.label} · 第 ${i+1} 段"
+                })
                 if (adaptive && cached == null && i !in staged && lines.isNotEmpty()) {
                     val scriptEnd = contiguousEnd(done,held,slot,now,duration)
                     val budget = resources.scriptBudget(pacer,now,scriptEnd,paused(),speed(),voiceEnabled(),options.waitAll)
@@ -469,23 +486,22 @@ class DubbingPipeline(
                     if (seek() != epoch) continue
                     // A queued slot already received its neighbours as context.
                     // Do not append the preceding line again when consuming it.
-                    val carry = if (joint && !queued) pending[i-1]?.second.orEmpty() else emptyList()
+                    val carry = if ((joint || semantic) && !queued) pending[i-1]?.second.orEmpty() else emptyList()
                     val group = carry + (i..last).flatMap { sources.getValue(it) }
-                    val before = prior.dropLast(carry.size).mapIndexed { n,line ->
-                        val zh = tails[i-1]?.getOrNull(n)
-                        if (zh == null) line.text else "${line.text} ｜ 译文 $zh"
-                    }.takeLast(24)
+                    val previousText = if (carry.isEmpty()) tails[i-1] else pending[i-1]?.first?.let { old ->
+                        old.take(unfinishedFrom(old)).map { it.text }
+                    }
+                    val before = contextualLines(prior.dropLast(carry.size),previousText).takeLast(24)
                     val after = contextAt(last+1).map { it.text }.take(24)
-                    val request = TranslationBatch(group,before,after)
+                    val request = batch(group,before,after,listOf(carry.size)+(i..last).map { sources.getValue(it).size })
                     val identified = cast?.copy(names=CastRoster(context,clip,cast).read(),
                         background=CastRoster(context,clip,cast).contextFor(clip.title))
                     val ms = minOf(duration,(last+1)*slot)-i*slot
-                    val bufferLabel = if (budget.usesAudio) "配音储备" else "脚本储备"
                     val priority = !options.waitAll && !embeddedChinese
                     val firstWindow = if (priority) carry.size+lines.size else group.size
                     val action = if (carry.isNotEmpty()) "接上残句" else "批量处理"
                     val requestLabel = "Go $action ${ms/1000} 秒 · ${group.size} 条"
-                    status("$requestLabel · $bufferLabel ${reserve/1000} 秒")
+                    progress(i,"$requestLabel · ${budget.reserveLabel()}")
                     val single = priority && last == i && gap < done.size
                     val lanes = if (single) budget.requests else 1
                     val aheadCount = resources.recognitionAhead(maxOf(last-i+1,lanes))
@@ -530,7 +546,7 @@ class DubbingPipeline(
                             val right = contextAt(next+1).take(24).map { it.text }
                             val span = minOf(slot,duration-next*slot)
                             metrics.goLimit = maxOf(metrics.goLimit,next-i+1)
-                            requests.plan(next,TranslationBatch(rawLines,left,right),identified,span,scriptEnd,
+                            requests.plan(next,batch(rawLines,left,right),identified,span,scriptEnd,
                                 rawLines.size,0,"Go 并行 · 第 ${next+1} 段 · ${rawLines.size} 条")
                         }
                     } catch (e: Exception) {
@@ -539,10 +555,10 @@ class DubbingPipeline(
                     }
                     if (cancelled()) throw TaskCancelled()
                     if (seek() != epoch) continue
-                    earlyAnalysis = response.analysis
-                    val result = response.rows
-                    if (result.size != group.size) {
-                        check(result.size == firstWindow)
+                    val result = response.rows.map(pronunciations::apply)
+                    earlyAnalysis = response.analysis?.withSpeech(result)
+                    if (result.coverage() != group.size) {
+                        check(result.coverage() == firstWindow)
                         // Leave the remaining source slots in the queue. Publish
                         // the first now, then re-evaluate playback and seek state.
                         last = i
@@ -551,14 +567,10 @@ class DubbingPipeline(
                     check(response.carried == carry.size)
                     metrics.output.delivered(response.started,response.started+response.elapsedMs,delivered)
                     pacer.completed(ms,delivered,response.elapsedMs,response.retried)
-                    if (carry.isNotEmpty() && result.take(carry.size).all { it.end != null })
-                        reviseTail(i-1,carry.size,result)
-                    var offset = carry.size
-                    for (k in i..last) {
-                        val end = offset + sources.getValue(k).size
-                        staged[k] = result.subList(offset,end)
-                        offset = end
-                    }
+                    val partition = partitionTranslation(result,listOf(carry.size)+(i..last).map { sources.getValue(it).size })
+                    if (carry.isNotEmpty() && partition.first().all { it.end != null })
+                        reviseTail(i-1,carry,partition.first())
+                    for (k in i..last) staged[k] = partition[1+k-i]
                 }
                 val batch = staged.remove(i)
                 val translated = cached ?: if (batch != null) {
@@ -594,7 +606,7 @@ class DubbingPipeline(
                         val plan = if (joint) combinedPlan(translated,boundaries,i < done.lastIndex) else null
                         if (plan != null) SentenceResult(plan) else try {
                             val task = if (paired) "断句与语气" else "断句"
-                            status("正在分析$task · 第 ${i+1} 段")
+                            progress(i,"正在分析$task · 第 ${i+1} 段")
                             analysis.split(i,translated,before,following)
                         } catch (e: TaskCancelled) {
                             if (!cancelled() && seek() != epoch) continue
@@ -611,7 +623,7 @@ class DubbingPipeline(
                     if (!options.waitAll && !embeddedChinese && seek() == epoch &&
                         (i == current || (i == current+1 && current in held)))
                         preview(i,planned.flatMap(::dialogueTurns))
-                    status("正在分析语气和停顿 · 第 ${i+1} 段")
+                    progress(i,"正在分析语气和停顿 · 第 ${i+1} 段")
                     try {
                         analysis.tone(i,decoded,before,following) ?: run {
                             valid = false
@@ -636,7 +648,7 @@ class DubbingPipeline(
         } finally {
             network.close()
             ahead.values.forEach { it.cancel(false) }
-            recognizer.execute { input?.close() }
+            recognizer.execute { speech.close() }
             recognizer.shutdown()
         }
     }
