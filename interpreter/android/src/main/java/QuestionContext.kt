@@ -53,7 +53,7 @@ internal fun selectContext(rows: List<Cue>, question: String, history: List<Ques
     var start = history.size
     for (i in history.indices.reversed()) {
         val turn = history[i]
-        val size = textCost(turn.question)+textCost(turn.answer.text)+42
+        val size = textCost(turn.question)+textCost(turn.answer.text)+textCost(turn.answer.extension)+42
         if (available-size < reserved) break
         available -= size
         start = i

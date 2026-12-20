@@ -10,6 +10,13 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal val Clip.questionKey get() = "$id-$cid"
+internal val recentSizes = listOf(3,5,8,10,20,50,100,0)
+internal fun recentLabel(n: Int) = if (n == 0) "不限" else "$n 条"
+internal fun expiredVideos(newestFirst: List<String>, limit: Int, protectedVideos: Set<String>): List<String> {
+    require(limit >= 0)
+    if (limit == 0) return emptyList()
+    return newestFirst.distinct().drop(limit).filterNot { it in protectedVideos }
+}
 
 internal data class QuestionRecord(
     val clip: Clip, val link: String, val id: String, val name: String, val count: Int
@@ -31,6 +38,7 @@ internal object QuestionCodec {
         turn.answer.quotes.forEach { quotes.put(JSONArray().put(it.start).put(it.end).put(it.text)) }
         return JSONObject().put("q",turn.question).put("a",turn.answer.text)
             .put("scope",turn.answer.scope).put("sources",quotes).apply {
+                if (turn.answer.extension.isNotBlank()) put("extension",turn.answer.extension)
                 turn.answer.usage?.let { u ->
                     put("usage",JSONArray().put(u.input).put(u.output).put(u.reasoning).put(u.cached))
                 }
@@ -48,7 +56,7 @@ internal object QuestionCodec {
         val usage = t.optJSONArray("usage")?.takeIf { it.optInt(0,-1) >= 0 }?.let {
             ModelUsage(it.getInt(0),it.optInt(1,-1),it.optInt(2,-1),it.optInt(3,-1))
         }
-        return QuestionTurn(t.getString("q"),VideoAnswer(t.getString("a"),quotes,t.optString("scope"),usage))
+        return QuestionTurn(t.getString("q"),VideoAnswer(t.getString("a"),quotes,t.optString("scope"),usage,t.optString("extension")))
     }
 }
 
@@ -103,12 +111,16 @@ internal class QuestionHistory(private val app: Context) :
         Clip(getString(0),getLong(1),getString(2),getLong(3)),getString(4),getString(5),getString(6),getInt(7)
     )
 
-    fun list(video: String? = null, recentOnly: Boolean = false): List<QuestionRecord> {
+    fun record(session: String): QuestionRecord? = readableDatabase.rawQuery(
+        "SELECT bvid,cid,title,duration,link,session,name,turns FROM chats WHERE session=?",arrayOf(session)
+    ).use { if (it.moveToFirst()) it.record() else null }
+
+    fun list(video: String? = null): List<QuestionRecord> {
         val columns = "bvid,cid,title,duration,link,session,name,turns"
         val sql = if (video == null)
             "SELECT $columns FROM chats WHERE touched IN (SELECT MAX(touched) FROM chats GROUP BY video) ORDER BY touched DESC"
             else "SELECT $columns FROM chats WHERE video=? ORDER BY touched DESC"
-        return readableDatabase.rawQuery(sql + if (recentOnly) " LIMIT 8" else "",video?.let { arrayOf(it) }).use { c ->
+        return readableDatabase.rawQuery(sql,video?.let { arrayOf(it) }).use { c ->
             buildList { while (c.moveToNext()) add(c.record()) }
         }
     }
@@ -181,9 +193,27 @@ internal class QuestionHistory(private val app: Context) :
     fun removeChat(clip: Clip, id: String) = transaction { delete(it,clip.questionKey,id) }
 
     fun forget(clip: Clip) = transaction { db ->
-        val video = clip.questionKey
+        deleteVideo(db,clip.questionKey)
+    }
+
+    private fun deleteVideo(db: SQLiteDatabase, video: String) {
         db.execSQL("DELETE FROM messages WHERE session IN (SELECT session FROM chats WHERE video=?)",arrayOf(video))
         db.delete("chats","video=?",arrayOf(video))
+    }
+
+    fun prune(limit: Int, protectedVideos: () -> Set<String>): List<String> = transaction { db ->
+        val videos = db.rawQuery("SELECT video FROM chats GROUP BY video ORDER BY MAX(touched) DESC",null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+        buildList {
+            for (video in expiredVideos(videos,limit,protectedVideos())) {
+                if (video in protectedVideos()) continue
+                db.rawQuery("SELECT session FROM chats WHERE video=?",arrayOf(video)).use { c ->
+                    while (c.moveToNext()) add(c.getString(0))
+                }
+                deleteVideo(db,video)
+            }
+        }
     }
 
     fun compactIfNeeded() {

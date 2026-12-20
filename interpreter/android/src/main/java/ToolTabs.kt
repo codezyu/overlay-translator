@@ -37,13 +37,18 @@ internal class ToolTabs(
             questions?.show(selected)
             prefs.edit().putBoolean("questions",selected).apply()
         }
-        buttons.check(if (prefs.getBoolean("questions",false)) R.id.tab_questions else R.id.tab_interpret)
+        buttons.check(if (host.intent.action == OPEN_QUESTIONS || prefs.getBoolean("questions",false))
+            R.id.tab_questions else R.id.tab_interpret)
     }
 
     fun receive(text: String): Boolean {
         if (!asking) return false
         questions?.open(text)
         return true
+    }
+    fun destination(session: String, turn: Int) {
+        buttons.check(R.id.tab_questions)
+        questions?.destination(session,turn)
     }
     fun refresh() { questions?.refresh() }
     fun back() = asking && questions?.back() == true

@@ -34,7 +34,15 @@ internal class QuestionPage(
     }
     private fun toast(text: String) = Toast.makeText(host,text,Toast.LENGTH_SHORT).show()
     private val ui = QuestionViews(host)
-    private val flow = QuestionFlow(host,resources,::render)
+    private val flow = (host.application as InterpreterApplication).questions.also { it.budget = resources }
+    private val observer: () -> Unit = {
+        render(flow.state)
+        if (visible && flow.state.link.isEmpty() && lastRevision != flow.revision) {
+            lastRevision = flow.revision
+            flow.recent(callback=::renderHistory)
+        }
+    }
+    private var lastRevision = -1L
     private val link = root.findViewById<EditText>(R.id.question_link)
     private val draft = root.findViewById<EditText>(R.id.question_input)
     private val messages = root.findViewById<ListView>(R.id.question_messages)
@@ -43,7 +51,8 @@ internal class QuestionPage(
     private val adapter = QuestionMessages(host) { q -> flow.state.clip?.let { sources.preview(it,q) } }
     private var visible = false
     private var resumed = false
-    private var usingDeep = false
+    private var target: Pair<String,Int>? = null
+    private var previousTasks = emptyList<QuestionTaskRow>()
     private val timer = object : Runnable {
         override fun run() {
             root.removeCallbacks(this)
@@ -52,7 +61,7 @@ internal class QuestionPage(
             val elapsed = (SystemClock.elapsedRealtime()-s.started)/1000
             label(R.id.question_thinking).text = when {
                 s.waiting -> "等待第一段文字，提取后自动发送"
-                usingDeep -> "正在深度思考 · $elapsed 秒"
+                s.deep -> "正在深度思考 · $elapsed 秒"
                 else -> "正在回答 · $elapsed 秒"
             }
             root.postDelayed(this,1000)
@@ -60,14 +69,23 @@ internal class QuestionPage(
     }
 
     init {
+        flow.observe(observer)
         messages.adapter = adapter
         bindVideoLink(link,view(R.id.question_clear_link),button(R.id.question_extract)) {
             button(R.id.question_extract).isEnabled = link.text.isNotBlank()
         }
         on(R.id.question_extract) { open(link.text.toString()) }
         on(R.id.question_setup) { setup() }
+        on(R.id.question_count) { retention() }
+        on(R.id.question_expand) {
+            val id = flow.state.conversation.id
+            val expanded = !flow.settings.expanded(id)
+            flow.settings.expand(id,expanded)
+            scopeButton(flow.state)
+            toast(if (expanded) "允许补充视频外知识，会单独标注" else "只依据视频原文回答")
+        }
         on(R.id.question_all) {
-            flow.recent(all=true) { records ->
+            flow.recent { records ->
                 if (visible && flow.state.link.isBlank()) picker.show(records,open={ open(it.link,it.clip) },remove=::forget)
             }
         }
@@ -83,7 +101,7 @@ internal class QuestionPage(
                 flow.state.extracting -> flow.stopInput()
                 flow.state.status.contains("登录") -> sources.login()
                 flow.state.status.contains("设置") || flow.state.status.contains("请先下载") -> setup()
-                else -> flow.retryInput(refreshSubtitles=flow.state.text?.complete==true)
+                else -> { requestNotifications(); flow.retryInput(refreshSubtitles=flow.state.text?.complete==true) }
             }
         }
         on(R.id.question_source) {
@@ -130,6 +148,7 @@ internal class QuestionPage(
     fun refresh() {
         if (!visible) return
         if (flow.state.link.isEmpty()) {
+            lastRevision = flow.revision
             val current = currentVideo()
             label(R.id.question_use_clip).apply {
                 show(current!=null)
@@ -156,10 +175,46 @@ internal class QuestionPage(
         if (!visible || flow.state.link.isNotEmpty()) return
         val list = root.findViewById<LinearLayout>(R.id.question_recent)
         list.removeAllViews()
-        view(R.id.question_recent_title).show(records.isNotEmpty())
+        view(R.id.question_recent_title).show(true)
+        button(R.id.question_count).text = if (flow.settings.recentLimit == 0) "不限条数 ▾" else "保留 ${flow.settings.recentLimit} 条 ▾"
+        view(R.id.question_all).show(records.isNotEmpty())
         for (r in records) {
             val row = picker.row(r,true,false,{ open(r.link,r.clip) },{ forget(r) })
             list.addView(row,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { bottomMargin=ui.dp(8) })
+        }
+    }
+
+    private fun retention() {
+        val previous = flow.settings.recentLimit
+        val labels = recentSizes.map(::recentLabel).toTypedArray()
+        AlertDialog.Builder(host).setTitle("保留最近多少个问答视频")
+            .setSingleChoiceItems(labels,recentSizes.indexOf(previous)) { dialog, index ->
+                dialog.dismiss()
+                val limit = recentSizes[index]
+                if (previous != limit) {
+                    fun applyLimit() {
+                        flow.setLimit(limit)
+                        refresh()
+                    }
+                    if (limit == 0 || previous > 0 && limit > previous) applyLimit()
+                    else AlertDialog.Builder(host).setTitle("仅保留最近 $limit 个视频？")
+                        .setMessage("更早视频的全部问答将从本机永久删除，正在运行的任务会等结束后处理。不会删除同传历史、字幕和音色。")
+                        .setPositiveButton("确认并清理") { _, _ -> applyLimit() }
+                        .setNegativeButton("取消",null).show()
+                }
+            }.setNegativeButton("取消",null).show()
+    }
+
+    private fun scopeButton(s: QuestionState) {
+        val expanded = flow.settings.expanded(s.conversation.id)
+        button(R.id.question_expand).apply {
+            isEnabled = s.clip != null && !s.changingChat && !s.busy
+            val label = if (expanded) "可扩展" else "仅视频"
+            if (text == label) return@apply
+            text = label
+            contentDescription = if (expanded) "可扩展，点击改为仅视频" else "仅视频，点击允许模型扩展回答"
+            background = ui.card(if (expanded) "#254940" else "#29374D",12)
+            setTextColor(Color.parseColor(if (expanded) "#9CFFE5" else "#C4D8FA"))
         }
     }
 
@@ -194,14 +249,36 @@ internal class QuestionPage(
         },::newChat,::deleteChat)
     }
 
-    fun open(text: String, clip: Clip? = null) {
+    private fun requestNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33 || host.isFinishing) return
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        val prefs = host.getSharedPreferences("question-alerts",0)
+        if (host.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            prefs.getBoolean("prompted",false)) return
+        prefs.edit().putBoolean("prompted",true).apply()
+        host.requestPermissions(arrayOf(permission),250)
+    }
+
+    fun destination(session: String, turn: Int) {
+        picker.dismiss()
+        sources.close()
+        if (session.isBlank()) { change(); return }
+        flow.locate(session) { record ->
+            if (record == null) toast("这条对话已经删除")
+            else open(record.link,record.clip,session,turn)
+        }
+    }
+
+    fun open(text: String, clip: Clip? = null, session: String? = null, turn: Int? = null) {
         if (text.isBlank()) return
+        target = if (session != null && turn != null && turn > 0) session to turn else null
         hideKeyboard()
         picker.dismiss()
         sources.close()
         draft.text.clear()
         link.setText(text.trim())
-        flow.open(text,clip)
+        flow.open(text,clip,session,turn != null)
+        if (turn == null) requestNotifications()
     }
 
     fun back(): Boolean {
@@ -211,6 +288,7 @@ internal class QuestionPage(
     }
 
     private fun change() {
+        target = null
         hideKeyboard()
         flow.leave()
         draft.text.clear()
@@ -222,6 +300,10 @@ internal class QuestionPage(
         val s = flow.state
         val chat = s.conversation
         val options = linkedMapOf<String,() -> Unit>("问答设置" to ::setup)
+        options["通知设置"] = {
+            host.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,host.packageName))
+        }
         if (s.clip != null && !s.changingChat) {
             options["切换对话"] = ::chats
             options["重命名对话"] = { picker.rename(chat.name) { flow.changeChat(ChatAction.RENAME,chat.id,it) } }
@@ -265,9 +347,9 @@ internal class QuestionPage(
             return
         }
         hideKeyboard()
-        usingDeep = options.effort in setOf("high","max","xhigh")
+        requestNotifications()
         draft.text.clear()
-        flow.ask(question)
+        flow.ask(question,flow.settings.expanded(flow.state.conversation.id))
     }
 
     private fun updateSend(s: QuestionState) {
@@ -280,10 +362,12 @@ internal class QuestionPage(
         view(R.id.question_home).show(s.link.isEmpty())
         view(R.id.question_chat).show(s.link.isNotEmpty())
         if (s.link.isEmpty()) {
+            renderTasks()
             adapter.submit(s)
             root.removeCallbacks(timer)
             return
         }
+        scopeButton(s)
         label(R.id.question_title).text = s.clip?.title ?: if (s.extracting) "正在打开视频…" else "暂未打开视频"
         label(R.id.question_status).apply {
             text = s.sourceLine
@@ -308,8 +392,17 @@ internal class QuestionPage(
             isEnabled = !s.changingChat
         }
         button(R.id.question_new).isEnabled = !s.changingChat
-        if (adapter.submit(s)) {
-            if (adapter.count > 0) messages.post { messages.setSelection((adapter.count-1).coerceAtLeast(0)) }
+        val submitted = adapter.submit(s)
+        val jump = target?.takeIf { it.first == s.conversation.id }?.let {
+            answerPosition(it.second,s.conversation.turns.size)
+        }
+        if (jump != null) target = null
+        if (jump != null || submitted && adapter.count > 0) {
+            val session = s.conversation.id
+            messages.post {
+                if (flow.state.conversation.id == session && adapter.count > 0)
+                    messages.setSelectionFromTop(jump ?: adapter.count-1,0)
+            }
         }
         view(R.id.question_intro).show(adapter.count==0 && s.clip!=null && s.canAsk)
         messages.show(adapter.count>0)
@@ -323,6 +416,29 @@ internal class QuestionPage(
         updateSend(s)
     }
 
+    private fun renderTasks() {
+        val tasks = flow.tasks()
+        if (tasks == previousTasks) return
+        val list = root.findViewById<LinearLayout>(R.id.question_tasks)
+        if (tasks.map { it.link } != previousTasks.map { it.link }) flow.recent(callback=::renderHistory)
+        previousTasks = tasks
+        list.removeAllViews()
+        list.show(tasks.isNotEmpty())
+        if (tasks.isEmpty()) return
+        list.addView(ui.label("后台任务 · ${tasks.size}",16,"#8DECD8"))
+        for (task in tasks) {
+            val row = LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ui.card("#1B2D38")
+                setPadding(ui.dp(14),ui.dp(11),ui.dp(14),ui.dp(11))
+                addView(ui.label(task.title,15).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
+                addView(ui.label(task.detail,13,"#8DECD8").apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+                setOnClickListener { open(task.link,task.clip,task.session) }
+            }
+            list.addView(row,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin=ui.dp(8) })
+        }
+    }
+
     private fun hideKeyboard() {
         host.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
         root.requestFocus()
@@ -330,5 +446,5 @@ internal class QuestionPage(
     fun resume() { resumed=true; if (visible) refresh() }
     fun pause() { resumed=false; root.removeCallbacks(timer); sources.pause() }
     fun trim() = flow.trim()
-    fun close() { pause(); picker.dismiss(); sources.close(); flow.close() }
+    fun close() { pause(); picker.dismiss(); sources.close(); flow.detach(observer) }
 }

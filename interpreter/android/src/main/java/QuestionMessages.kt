@@ -96,16 +96,41 @@ internal class QuestionMessages(context: Context, private val source: (SourceQuo
                 background = card("#1B2331")
                 setPadding(dp(14),dp(14),dp(14),dp(11))
             }
-            card.addView(label("",16).apply {
-                text = formattedAnswer(answer.text)
-                setLineSpacing(dp(5).toFloat(),1f)
-                setTextIsSelectable(true)
-            })
-            val origin = if (answer.quotes.isEmpty()) "未提供可定位的出处" else "原声出处"
+            fun section(title: String, value: String, color: String) {
+                if (value.isBlank()) return
+                if (answer.extension.isNotEmpty()) card.addView(label(title,13,color).apply {
+                    setPadding(0,if (card.childCount>0) dp(14) else 0,0,dp(5))
+                    setTypeface(null,Typeface.BOLD)
+                })
+                card.addView(label("",16).apply {
+                    text = formattedAnswer(value)
+                    setLineSpacing(dp(5).toFloat(),1f)
+                    setTextIsSelectable(true)
+                })
+            }
+            section("视频内容",answer.text,"#8DECD8")
+            section("模型补充 · 视频外知识",answer.extension,"#FFD598")
+            val origin = when {
+                answer.text.isEmpty() -> "仅模型补充"
+                answer.quotes.isEmpty() -> "未提供可定位的出处"
+                else -> "视频内容出处"
+            }
             val footer = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             footer.addView(label("$origin  ·  ${answer.scope}",12,"#AABAD0").apply {
                 setPadding(0,dp(7),0,dp(5))
             },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+            footer.addView(Button(context,null,0,R.style.Action_Link).apply {
+                text = "复制"
+                contentDescription = "复制这条回答"
+                textSize = 13f
+                setTextColor(Color.parseColor("#8DECD8"))
+                setOnClickListener {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("视频问答",formattedAnswer(answer.copyText()).toString()))
+                    if (android.os.Build.VERSION.SDK_INT < 33)
+                        android.widget.Toast.makeText(context,"已复制回答",android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },dp(60),dp(48))
             answer.usage?.let { u ->
                 footer.addView(Button(context,null,0,R.style.Action_Link).apply {
                     text = "用量"

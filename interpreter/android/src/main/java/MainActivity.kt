@@ -454,7 +454,8 @@ class MainActivity : Activity() {
         }) {
             if (enabledVoice) voice.start(selectedVoice,false)
         }
-        intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { openShared(it) }
+        if (intent.action == OPEN_QUESTIONS) openQuestionResult(intent)
+        else intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { openShared(it) }
         showLastExit()
     }
 
@@ -972,9 +973,15 @@ class MainActivity : Activity() {
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == OPEN_QUESTIONS) openQuestionResult(intent)
         if (intent.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { openShared(it) }
         }
+    }
+
+    private fun openQuestionResult(request: Intent) {
+        tabs.destination(request.getStringExtra(OPEN_SESSION).orEmpty(),request.getIntExtra(OPEN_TURN,0))
+        setIntent(Intent(this,MainActivity::class.java))
     }
 
     private fun openShared(text: String) {

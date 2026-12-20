@@ -55,6 +55,13 @@ internal data class QuestionSettings(
 
 internal class QuestionPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("question-settings",Context.MODE_PRIVATE)
+    var recentLimit: Int
+        get() = prefs.getInt("recent_limit",0).takeIf { it in recentSizes } ?: 0
+        set(value) { require(value in recentSizes); prefs.edit().putInt("recent_limit",value).apply() }
+    fun expanded(id: String) = prefs.getBoolean("expand-$id",false)
+    fun expand(id: String, enabled: Boolean) {
+        prefs.edit().apply { if (enabled) putBoolean("expand-$id",true) else remove("expand-$id") }.apply()
+    }
     private val services = DubbingPreferences(context)
     fun directory() = runCatching { services.directory() }.getOrElse { ServiceDirectory(emptyList()) }
 

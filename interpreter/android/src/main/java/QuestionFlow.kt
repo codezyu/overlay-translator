@@ -8,7 +8,7 @@ import android.webkit.CookieManager
 import java.util.concurrent.Executors
 
 // Stopping extraction must not cancel a question about an earlier snapshot.
-// Replacing a video invalidates both, including callbacks already in the UI queue.
+// Removing a video invalidates both, including callbacks already in the UI queue.
 internal class QuestionEpoch {
     @Volatile private var input = 0L
     @Volatile private var answer = 0L
@@ -28,7 +28,7 @@ internal data class QuestionState(
     val extracting: Boolean = false, val status: String = "", val inputInterrupted: Boolean = false,
     val conversation: Conversation = Conversation(), val asking: String = "",
     val waiting: Boolean = false, val error: String = "", val started: Long = 0L,
-    val changingChat: Boolean = false, val records: List<QuestionRecord> = emptyList()
+    val deep: Boolean = false, val changingChat: Boolean = false, val records: List<QuestionRecord> = emptyList()
 ) {
     val busy get() = asking.isNotEmpty() && error.isEmpty()
     val ready get() = text?.rows?.isNotEmpty() == true
@@ -43,209 +43,383 @@ internal data class QuestionState(
     }
 }
 
-internal class QuestionFlow(context: Context, resources: ResourceScheduler, private val render: (QuestionState) -> Unit) {
-    private val app = context.applicationContext
+class InterpreterApplication : android.app.Application() {
+    internal val questions by lazy { QuestionFlow(this) }
+}
+
+// Application lifetime. A page observes only the selected video. All selection,
+// cancellation and publication happen on the main thread.
+internal class QuestionFlow(private val app: Context) {
+    internal lateinit var budget: ResourceScheduler
     val settings = QuestionPreferences(app)
     private val history = QuestionHistory(app)
     private val store = ResolvedVideo(app)
-    private val extractor = VideoTextExtractor(app,resources)
+    private val notifications = QuestionNotifications(app)
     private val main = Handler(Looper.getMainLooper())
-    private val epochs = QuestionEpoch()
-    private val input = Executors.newSingleThreadExecutor { r -> Thread({
+    private fun pool(n: Int, name: String) = Executors.newFixedThreadPool(n) { r -> Thread({
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
         r.run()
-    },"video-transcript") }
-    private val model = Executors.newSingleThreadExecutor { r -> Thread(r,"video-question") }
-    private val storage = Executors.newSingleThreadExecutor { r -> Thread(r,"conversation-store") }
-    @Volatile private var closed = false
+    },name) }
+    private val input = pool(2,"video-transcript")
+    private val audio = pool(1,"question-asr")
+    private val model = pool(2,"video-question")
+    private val storage = pool(1,"conversation-store")
+    private val videos = mutableListOf<Video>()
+    private var selected: Video? = null
+    private val home = QuestionState()
+    val state get() = selected?.s ?: home
+    private var observer: (() -> Unit)? = null
     private var recordVersion = 0L
-    var state = QuestionState()
+    private var navigation = 0L
+    var revision = 0L
         private set
-
-    private fun update(next: QuestionState) {
-        state = next
-        render(next)
+    @Volatile private var protectedVideos = emptySet<String>()
+    @Volatile private var pruneVersion = 0L
+    init { prune() }
+    fun observe(listener: () -> Unit) { observer = listener }
+    fun detach(listener: () -> Unit) {
+        if (observer === listener) {
+            observer = null
+            recordVersion++
+            navigation++
+        }
     }
 
-    fun open(link: String, known: Clip? = null) {
+    private inner class Video(link: String, val key: String) {
+        var s = QuestionState(link=link,extracting=true,status="正在打开视频…")
+        var resolved: Clip? = null
+        val jobs = QuestionJobs()
+        val epochs = QuestionEpoch()
+        val extractor = VideoTextExtractor(app,budget)
+        var target: String? = null
+        val active get() = s.extracting || jobs.active > 0 || s.changingChat
+        fun update(next: QuestionState = s) {
+            s = jobs.project(next)
+            changed(this)
+        }
+        fun cancel() {
+            epochs.reset()
+            jobs.cancelAll()
+            extractor.trim()
+        }
+    }
+
+    private fun changed(video: Video? = null) {
+        notifications.sync(videos.count { it.s.extracting },videos.sumOf { it.jobs.active })
+        // Drop old transcript snapshots. The source windows and chats are on disk.
+        val keep = if (settings.recentLimit == 0) 3 else 0
+        videos.filter { it !== selected && !it.active }.dropLast(keep).forEach { it.cancel(); videos.remove(it) }
+        val next = videos.filter { it === selected || it.active }.mapNotNull { it.resolved?.questionKey }.toSet()
+        if (next != protectedVideos) {
+            protectedVideos = next
+            prune()
+        }
+        if (selected == null || video == null || selected === video) observer?.invoke()
+    }
+
+    fun setLimit(limit: Int) {
+        settings.recentLimit = limit
+        changed()
+        prune()
+    }
+
+    private fun prune() {
+        val version = ++pruneVersion
+        val limit = settings.recentLimit
+        if (limit == 0) return
+        storage.execute {
+            if (version != pruneVersion) return@execute
+            runCatching {
+                val ids = history.prune(limit) { protectedVideos }
+                ids.forEach { notifications.clear(it); settings.expand(it,false) }
+                if (ids.isNotEmpty()) {
+                    main.post { revision++; if (selected == null) observer?.invoke() }
+                    history.compactIfNeeded()
+                }
+            }.onFailure {
+                main.post { android.widget.Toast.makeText(app,"清理问答记录失败，将在下次打开时重试",android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    fun tasks(): List<QuestionTaskRow> = videos.flatMap { v ->
+        val s = v.s
+        val title = s.clip?.title ?: s.link
+        buildList {
+            if (s.extracting || s.inputInterrupted) add(QuestionTaskRow(s.link,s.clip,null,title,s.sourceLine))
+            for (job in v.jobs.all) {
+                val phase = when {
+                    job.error.isNotEmpty() -> "待重试"
+                    job.waiting -> "等待原文"
+                    else -> "回答中"
+                }
+                add(QuestionTaskRow(s.link,s.clip,job.chat.id,title,"$phase · ${job.question}"))
+            }
+        }
+    }
+
+    private fun select(v: Video, target: String?) {
+        selected = v
+        videos.remove(v)
+        videos.add(v)
+        v.target = target
+        changed()
+        if (v.s.clip != null && target != null && target != v.s.conversation.id) changeChat(ChatAction.SWITCH,target)
+    }
+
+    fun open(link: String, known: Clip? = null, session: String? = null, restoring: Boolean = false) {
         if (link.isBlank()) return
-        epochs.reset()
-        recordVersion++
-        update(QuestionState(link=link.trim(),extracting=true,status="正在打开视频…"))
-        start(known)
+        navigation++
+        val key = resolutionKey(link)
+        val existing = videos.find {
+            if (known != null && it.resolved != null) it.resolved?.questionKey == known.questionKey else it.key == key
+        }
+        if (existing != null) {
+            select(existing,session)
+            return
+        }
+        val v = Video(link.trim(),key)
+        select(v,session)
+        start(v,known,false,!restoring)
     }
 
     fun retryInput(refreshSubtitles: Boolean = false) {
-        if (state.link.isBlank() || state.extracting) return
-        update(state.copy(extracting=true,inputInterrupted=false,
+        val v = selected ?: return
+        if (v.s.extracting) return
+        v.update(v.s.copy(extracting=true,inputInterrupted=false,
             status=if (refreshSubtitles) "正在刷新字幕…" else "正在读取已有内容…"))
-        start(state.clip,refreshSubtitles)
+        start(v,v.s.clip,refreshSubtitles,true)
     }
 
-    private fun start(known: Clip?, refreshSubtitles: Boolean = false) {
-        val link = state.link
+    private fun start(v: Video, known: Clip?, refresh: Boolean, notify: Boolean) {
+        val link = v.s.link
         val options = settings.options()
         val cookie = CookieManager.getInstance().getCookie(Bili.api+"/x/player/wbi/v2")
-        val stale = epochs.nextInput()
-        val retry = state.clip != null
+        val stale = v.epochs.nextInput()
         fun post(action: () -> Unit) {
             if (!stale()) main.post { if (!stale()) action() }
         }
-        input.execute {
+        fun failed(e: Exception) = post {
+            v.update(v.s.copy(extracting=false,status=analysisFailure(e),inputInterrupted=true))
+            v.jobs.all.filter { it.waiting }.forEach { fail(v,it,"内容提取中断，请重试") }
+        }
+        fun extract(clip: Clip, subtitles: SubtitleInput?) {
+            if (stale()) return
             try {
-                if (stale()) return@execute
-                val clip = known ?: store.resolve(link,false) { !stale() }
-                if (stale()) return@execute
-                val saved = if (!retry) storage.submit<Pair<Conversation,List<QuestionRecord>>> {
-                    if (stale()) throw TaskCancelled()
-                    history.select(clip,link) to history.list(clip.questionKey)
-                }.get() else null
-                post {
-                    update(state.copy(clip=clip,conversation=saved?.first ?: state.conversation,
-                        records=saved?.second ?: state.records,status="正在读取字幕…"))
-                }
-                val subtitles = store.subtitles(clip,cookie,refreshSubtitles) { !stale() }
                 var previous = ""
                 var stamp = 0L
-                extractor.extract(clip,subtitles,cookie,options,stale,{ message ->
+                v.extractor.extract(clip,subtitles,cookie,options,stale,{ message ->
                     val now = SystemClock.elapsedRealtime()
                     if (previous != message && (previous.isEmpty() || now-stamp >= 250L)) {
                         stamp = now
                         previous = message
-                        post { update(state.copy(status=message)) }
+                        post { v.update(v.s.copy(status=message)) }
                     }
                 }) { content ->
                     post {
-                        update(state.copy(text=content,extracting=!content.complete,status=content.scope()))
-                        if (state.waiting) {
-                            if (state.ready) send()
-                            else if (content.complete) fail("还没有可用于回答的人声文字")
+                        v.update(v.s.copy(text=content,extracting=!content.complete,status=content.scope()))
+                        if (notify && content.complete) notifications.result(v.s.conversation.id,
+                            if (v.s.ready) "视频提取完成" else "未识别到人声",clip.title)
+                        v.jobs.all.filter { it.waiting }.forEach { job ->
+                            if (v.s.ready) send(v,job)
+                            else if (content.complete) fail(v,job,"还没有可用于回答的人声文字")
                         }
                     }
                 }
-            } catch (e: Exception) {
-                post {
-                    update(state.copy(extracting=false,status=analysisFailure(e),inputInterrupted=true))
-                    if (state.waiting) fail("内容提取中断，请重试")
-                }
-            }
+            } catch (e: Exception) { failed(e) }
         }
-    }
-
-    fun stopInput() {
-        epochs.nextInput()
-        update(state.copy(extracting=false,inputInterrupted=true,
-            status=state.text?.let { "已暂停 · ${it.scope()}" } ?: "提取已暂停"))
-        if (state.waiting) fail("提取已暂停，可继续提取后重试")
-    }
-
-    fun ask(question: String) {
-        val q = question.trim()
-        if (q.isEmpty() || !state.canAsk) return
-        update(state.copy(asking=q,waiting=!state.ready,error="",started=SystemClock.elapsedRealtime()))
-        if (state.ready) send()
-    }
-
-    private fun send() {
-        val clip = state.clip ?: return
-        val text = state.text ?: return
-        val q = state.asking
-        val chat = state.conversation
-        val options = settings.options()
-        if (options.service == TextService.OFF) {
-            fail("请在问答设置中选择文本服务")
-            return
-        }
-        val stale = epochs.nextAnswer()
-        update(state.copy(waiting=false,started=SystemClock.elapsedRealtime()))
-        model.execute {
+        fun read(clip: Clip) = input.execute {
             if (stale()) return@execute
             try {
-                val prompt = QuestionPrompt.make(clip.title,text,q,chat.turns,options.context)
+                val subs = store.subtitles(clip,cookie,refresh) { !stale() }
+                if (subs == null) {
+                    post { v.update(v.s.copy(status="等待识别原声…")) }
+                    audio.execute { extract(clip,null) }
+                } else extract(clip,subs)
+            } catch (e: Exception) { failed(e) }
+        }
+        fun resolved(clip: Clip) {
+            val other = videos.find { it !== v && it.resolved?.questionKey == clip.questionKey }
+            if (other != null) {
+                videos.remove(v)
+                v.cancel()
+                if (selected === v) select(other,v.target) else changed()
+                return
+            }
+            v.resolved = clip
+            if (v.s.clip != null) { read(clip); return }
+            storage.execute {
                 if (stale()) return@execute
-                val reply = options.answer(prompt,chat.id,stale)
-                if (stale()) return@execute
-                val turn = QuestionTurn(q,reply)
-                val updated = chat.append(turn)
+                try {
+                    val chat = history.select(clip,link)
+                    val records = history.list(clip.questionKey)
+                    post {
+                        revision++
+                        v.update(v.s.copy(clip=clip,conversation=chat,records=records,status="正在读取字幕…"))
+                        prune()
+                        if (selected === v && v.target != null && v.target != chat.id)
+                            changeChat(ChatAction.SWITCH,v.target)
+                        read(clip)
+                    }
+                } catch (e: Exception) { failed(e) }
+            }
+        }
+        if (known != null) resolved(known)
+        else input.execute {
+            if (stale()) return@execute
+            try {
+                val clip = store.resolve(link,false) { !stale() }
+                post { resolved(clip) }
+            } catch (e: Exception) { failed(e) }
+        }
+    }
+
+    fun stopInput() { selected?.let(::stop) }
+    private fun stop(v: Video) {
+        v.epochs.nextInput()
+        v.update(v.s.copy(extracting=false,inputInterrupted=true,
+            status=v.s.text?.let { "已暂停 · ${it.scope()}" } ?: "提取已暂停"))
+        v.jobs.all.filter { it.waiting }.forEach { fail(v,it,"提取已暂停，可继续提取后重试") }
+    }
+
+    fun ask(question: String, expanded: Boolean) {
+        val v = selected ?: return
+        val q = question.trim()
+        if (q.isEmpty() || !v.s.canAsk) return
+        val job = QuestionJob(v.s.conversation,q,settings.options(),SystemClock.elapsedRealtime(),!v.s.ready,expanded)
+        v.jobs.start(job)
+        if (job.waiting) v.update() else send(v,job)
+    }
+
+    private fun send(v: Video, job: QuestionJob) {
+        val clip = v.s.clip ?: return
+        val text = v.s.text ?: return
+        val chat = job.chat
+        job.waiting = false
+        job.started = SystemClock.elapsedRealtime()
+        v.update()
+        model.execute {
+            if (job.cancelled) return@execute
+            try {
+                val prompt = QuestionPrompt.make(clip.title,text,job.question,chat.turns,job.options.context,job.expanded)
+                if (job.cancelled) return@execute
+                val reply = job.options.answer(prompt,chat.id) { job.cancelled }
+                val turn = QuestionTurn(job.question,reply)
                 val records = storage.submit<List<QuestionRecord>> {
-                    if (stale()) throw TaskCancelled()
+                    if (job.cancelled) throw TaskCancelled()
                     history.append(clip,chat.id,turn)
                     history.list(clip.questionKey)
                 }.get()
                 main.post {
-                    if (stale()) return@post
-                    update(state.copy(conversation=updated,records=records,asking="",error="",waiting=false))
+                    if (!v.jobs.current(job)) return@post
+                    v.jobs.cancel(chat.id)
+                    revision++
+                    val current = v.s.conversation
+                    val updated = if (current.id == chat.id && current.turns.size == chat.turns.size)
+                        current.append(turn) else current
+                    v.update(v.s.copy(conversation=updated,records=records))
+                    notifications.result(chat.id,"回答已完成 · ${clip.title}",job.question.take(150),chat.turns.size+1)
                 }
             } catch (e: Exception) {
-                if (!stale()) main.post {
-                    if (!stale()) fail(if (e is ModelInputTooLong) "内容超出模型限制，请换用长上下文模型" else analysisFailure(e))
-                }
+                main.post { fail(v,job,if (e is ModelInputTooLong) "内容超出模型限制，请换用长上下文模型" else analysisFailure(e)) }
             }
         }
     }
 
-    private fun fail(reason: String) = update(state.copy(error=reason,waiting=false))
-    fun stopAnswer() {
-        epochs.nextAnswer()
-        update(state.copy(asking="",waiting=false,error=""))
+    private fun fail(v: Video, job: QuestionJob, reason: String) {
+        if (!v.jobs.current(job)) return
+        job.waiting = false
+        job.error = reason
+        v.update()
     }
+    fun stopAnswer() {
+        val v = selected ?: return
+        v.jobs.cancel(v.s.conversation.id)
+        v.update()
+    }
+
     fun changeChat(action: ChatAction, id: String? = null, name: String = "") {
-        val clip = state.clip ?: return
-        if (state.changingChat) return
-        if (action == ChatAction.DELETE && id != null && id != state.conversation.id) {
-            storage.execute {
-                val records = runCatching {
-                    history.removeChat(clip,id)
-                    history.compactIfNeeded()
-                    history.list(clip.questionKey)
-                }.getOrNull()
-                main.post {
-                    if (!closed && records != null && state.clip?.questionKey == clip.questionKey)
-                        update(state.copy(records=records))
-                }
-            }
-            return
+        val v = selected ?: return
+        val clip = v.s.clip ?: return
+        if (v.s.changingChat && action != ChatAction.SWITCH) return
+        val removeOther = action == ChatAction.DELETE && id != null && id != v.s.conversation.id
+        if (id != null && (action == ChatAction.DELETE || action == ChatAction.CLEAR)) {
+            v.jobs.cancel(id)
+            notifications.clear(id)
+            settings.expand(id,false)
         }
-        val link = state.link
-        val stale = epochs.nextAnswer()
-        update(state.copy(asking="",waiting=false,error="",changingChat=true))
+        val link = v.s.link
+        val stale = v.epochs.nextAnswer()
+        v.update(v.s.copy(changingChat=true))
         storage.execute {
             val result = runCatching {
-                val chat = history.select(clip,link,action,id,name)
+                val chat = if (removeOther) {
+                    history.removeChat(clip,requireNotNull(id))
+                    null
+                } else history.select(clip,link,action,id,name)
                 if (action == ChatAction.CLEAR || action == ChatAction.DELETE) runCatching { history.compactIfNeeded() }
                 chat to history.list(clip.questionKey)
             }
             main.post {
                 if (stale()) return@post
                 result.onSuccess { (chat,records) ->
-                    update(state.copy(conversation=chat,records=records,changingChat=false))
-                }.onFailure { update(state.copy(changingChat=false,error="切换对话失败，请重试")) }
+                    v.update(v.s.copy(conversation=chat ?: v.s.conversation,records=records,changingChat=false))
+                }.onFailure {
+                    v.update(v.s.copy(changingChat=false))
+                    if (selected === v) android.widget.Toast.makeText(app,"这条对话已不可用",android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
-    fun recent(all: Boolean = false, callback: (List<QuestionRecord>) -> Unit) {
+
+    fun recent(callback: (List<QuestionRecord>) -> Unit) {
         val stamp = ++recordVersion
         storage.execute {
-            val records = runCatching { history.list(recentOnly=!all) }.getOrDefault(emptyList())
-            main.post { if (!closed && stamp == recordVersion) callback(records) }
+            val records = runCatching { history.list() }.getOrDefault(emptyList())
+            main.post { if (stamp == recordVersion) callback(records) }
         }
     }
+
+    fun locate(session: String, callback: (QuestionRecord?) -> Unit) {
+        val stamp = ++navigation
+        storage.execute {
+            val record = runCatching { history.record(session) }.getOrNull()
+            main.post { if (stamp == navigation) callback(record) }
+        }
+    }
+
     fun forget(clip: Clip, callback: (List<QuestionRecord>) -> Unit) {
-        storage.execute { runCatching { history.forget(clip);history.compactIfNeeded() } }
+        videos.filter { it.resolved?.questionKey == clip.questionKey }.forEach {
+            it.cancel()
+            if (selected === it) selected = null
+            videos.remove(it)
+        }
+        navigation++
+        storage.execute {
+            runCatching {
+                val chats = history.list(clip.questionKey)
+                history.forget(clip)
+                chats.forEach { notifications.clear(it.id); settings.expand(it.id,false) }
+                history.compactIfNeeded()
+            }
+        }
+        changed()
         recent(callback=callback)
     }
-    fun leave() {
-        epochs.reset()
-        update(QuestionState())
+
+    fun interrupt() {
+        videos.toList().forEach { v ->
+            if (v.s.extracting) stop(v)
+            v.jobs.all.forEach { it.cancelled=true; it.error="后台运行时间已到，请重试" }
+            v.update()
+        }
     }
-    fun trim() = extractor.trim()
-    fun close() {
-        closed = true
-        epochs.reset()
-        main.removeCallbacksAndMessages(null)
-        input.shutdownNow()
-        model.shutdownNow()
-        storage.execute { history.close() }
-        storage.shutdown()
+
+    fun leave() { navigation++; selected = null; changed() }
+    fun trim() {
+        videos.toList().forEach {
+            it.extractor.trim()
+            if (!it.active && selected !== it) { it.cancel(); videos.remove(it) }
+        }
     }
 }

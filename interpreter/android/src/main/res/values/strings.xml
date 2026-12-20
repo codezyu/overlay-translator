@@ -5,7 +5,7 @@
     <string name="question_settings">问答设置</string>
     <string name="question_extract">提取内容</string>
     <string name="question_intro">想了解哪段视频？</string>
-    <string name="question_help">优先读字幕，没有字幕时识别原声。提取出第一段就能开始问。</string>
+    <string name="question_help">优先读字幕，没有字幕时识别原声。提取和回答期间都可以换视频，完成后点通知查看。</string>
     <string name="question_history">播放历史</string>
     <string name="question_recent">最近的视频</string>
     <string name="question_all">全部记录</string>
