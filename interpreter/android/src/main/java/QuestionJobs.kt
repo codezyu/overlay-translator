@@ -36,3 +36,7 @@ internal data class QuestionTaskRow(val link: String, val clip: Clip?, val sessi
 
 internal fun answerPosition(turn: Int, count: Int): Int? =
     if (turn in 1..count) turn*2-1 else null
+
+// Each turn is a question followed by an answer. A pending question is the last row.
+internal fun latestQuestionPosition(rows: Int): Int? =
+    if (rows < 1) null else (rows-1)/2*2

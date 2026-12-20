@@ -85,4 +85,12 @@ class QuestionJobsTest {
         assertNull(completeTranscript(length,{ false }) { if (it == 1) null else emptyList() })
         assertThrows(TaskCancelled::class.java) { completeTranscript(length,{ true }) { emptyList() } }
     }
+
+    @Test fun enteringLongChatStartsAtNewestQuestionUnlessOpeningAnAnswer() {
+        assertNull(latestQuestionPosition(0))
+        assertEquals(0,latestQuestionPosition(2))
+        assertEquals(198,latestQuestionPosition(200))
+        assertEquals(200,latestQuestionPosition(201))
+        assertEquals(7,answerPosition(4,100))
+    }
 }

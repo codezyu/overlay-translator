@@ -36,6 +36,9 @@
                 android:layout_marginTop="8dp" android:ellipsize="end" android:maxLines="2" android:textSize="14sp"/>
             <TextView android:id="@+id/question_service" style="@style/Line" android:textSize="13sp"
                 android:layout_marginTop="14dp" android:gravity="center"/>
+            <Switch android:id="@+id/question_alerts" style="@style/Line"
+                android:minHeight="48dp" android:text="@string/question_alerts" android:textColor="#C7D9E9"
+                android:textSize="14sp" android:gravity="center_vertical" android:switchPadding="12dp"/>
             <LinearLayout android:id="@+id/question_tasks" style="@style/Line" android:orientation="vertical"
                 android:visibility="gone" android:layout_marginTop="16dp"/>
             <LinearLayout android:id="@+id/question_recent_title" style="@style/Line" android:gravity="center_vertical"

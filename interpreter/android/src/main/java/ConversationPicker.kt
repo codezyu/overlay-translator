@@ -29,6 +29,11 @@ internal class ConversationPicker(private val host: Activity) {
             background = card(if (selected) "#1C3939" else "#1B2331")
             setPadding(dp(14),dp(12),dp(6),dp(12))
         }
+        if (r.unread) row.addView(View(context).apply {
+            background = card("#52E2AB",5)
+            contentDescription = "未读"
+            setOnClickListener { open() }
+        },LinearLayout.LayoutParams(dp(9),dp(9)).apply { marginEnd=dp(9) })
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             minimumHeight = dp(48)

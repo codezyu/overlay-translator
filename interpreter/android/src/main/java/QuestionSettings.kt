@@ -55,6 +55,9 @@ internal data class QuestionSettings(
 
 internal class QuestionPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("question-settings",Context.MODE_PRIVATE)
+    var completionAlerts: Boolean
+        get() = prefs.getBoolean("completion_alerts",false)
+        set(value) { prefs.edit().putBoolean("completion_alerts",value).apply() }
     var recentLimit: Int
         get() = prefs.getInt("recent_limit",0).takeIf { it in recentSizes } ?: 0
         set(value) { require(value in recentSizes); prefs.edit().putInt("recent_limit",value).apply() }

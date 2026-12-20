@@ -75,8 +75,9 @@ internal class QuestionFlow(private val app: Context) {
         private set
     @Volatile private var protectedVideos = emptySet<String>()
     @Volatile private var pruneVersion = 0L
-    @Volatile private var resolving = false
-    init { prune() }
+    @Volatile private var cleanupDeferred = false
+    // A restored conversation must be protected before the first cleanup.
+    fun homeShown() { if (selected == null) prune() }
     fun observe(listener: () -> Unit) { observer = listener }
     fun detach(listener: () -> Unit) {
         if (observer === listener) {
@@ -113,13 +114,25 @@ internal class QuestionFlow(private val app: Context) {
         videos.filter { it !== selected && !it.active }.dropLast(keep).forEach { it.cancel(); videos.remove(it) }
         val next = videos.filter { it === selected || it.active }.mapNotNull { it.resolved?.questionKey }.toSet()
         // Until the link has a CID, even an older record may own this job.
-        val pending = videos.any { it.active && it.s.clip == null }
-        if (next != protectedVideos || pending != resolving) {
-            resolving = pending
+        val pending = selected != null || videos.any { it.active && it.s.clip == null }
+        if (next != protectedVideos || pending != cleanupDeferred) {
+            cleanupDeferred = pending
             protectedVideos = next
             prune()
         }
         if (selected == null || video == null || selected === video) observer?.invoke()
+    }
+
+    fun seen(session: String) {
+        val v = selected ?: return
+        val s = v.s
+        if (v.target != null && v.target != session) return
+        if (s.changingChat || s.conversation.id != session || s.records.none { it.id == session && it.unread }) return
+        v.s = s.copy(records=s.records.map { if (it.id == session) it.copy(unread=false) else it })
+        revision++
+        storage.execute {
+            runCatching { history.seen(session,s.conversation.turns.size); notifications.clear(session) }
+        }
     }
 
     fun setLimit(limit: Int) {
@@ -131,11 +144,11 @@ internal class QuestionFlow(private val app: Context) {
     private fun prune() {
         val version = ++pruneVersion
         val limit = settings.recentLimit
-        if (limit == 0 || resolving) return
+        if (limit == 0 || cleanupDeferred) return
         storage.execute {
             if (version != pruneVersion) return@execute
             runCatching {
-                val ids = history.prune(limit,{ protectedVideos },{ resolving || version != pruneVersion })
+                val ids = history.prune(limit,{ protectedVideos },{ cleanupDeferred || version != pruneVersion })
                 ids.forEach { notifications.clear(it); settings.expand(it,false) }
                 if (ids.isNotEmpty()) {
                     main.post { revision++; if (selected == null) observer?.invoke() }
@@ -238,8 +251,11 @@ internal class QuestionFlow(private val app: Context) {
                     main.post { revision++; if (selected == null) observer?.invoke() }
                 }
             }
-            v.update(v.s.copy(text=content,extracting=!content.complete,status=content.scope()))
-            if (announce && notify && content.complete) notifications.result(v.s.conversation.id,
+            val records = if (announce && content.complete) v.s.records.map {
+                if (it.id == v.s.conversation.id) it.copy(unread=true) else it
+            } else v.s.records
+            v.update(v.s.copy(text=content,extracting=!content.complete,status=content.scope(),records=records))
+            if (settings.completionAlerts && announce && notify && content.complete) notifications.result(v.s.conversation.id,
                 if (v.s.ready) "视频提取完成" else "未识别到人声",clip.title)
             v.jobs.all.filter { it.waiting }.forEach { job ->
                 if (v.s.ready) send(v,job)
@@ -358,7 +374,7 @@ internal class QuestionFlow(private val app: Context) {
                     val updated = if (current.id == chat.id && current.turns.size == chat.turns.size)
                         current.append(turn) else current
                     v.update(v.s.copy(conversation=updated,records=records))
-                    notifications.result(chat.id,"回答已完成 · ${clip.title}",job.question.take(150),chat.turns.size+1)
+                    if (settings.completionAlerts) notifications.result(chat.id,"回答已完成 · ${clip.title}",job.question.take(150),chat.turns.size+1)
                 }
             } catch (e: Exception) {
                 main.post { fail(v,job,if (e is ModelInputTooLong) "内容超出模型限制，请换用长上下文模型" else analysisFailure(e)) }
@@ -382,6 +398,7 @@ internal class QuestionFlow(private val app: Context) {
         val v = selected ?: return
         val clip = v.s.clip ?: return
         if (v.s.changingChat && action != ChatAction.SWITCH) return
+        v.target = null
         val removeOther = action == ChatAction.DELETE && id != null && id != v.s.conversation.id
         if (id != null && (action == ChatAction.DELETE || action == ChatAction.CLEAR)) {
             v.jobs.cancel(id)

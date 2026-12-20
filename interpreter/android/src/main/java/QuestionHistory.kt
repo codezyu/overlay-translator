@@ -12,14 +12,14 @@ import java.util.UUID
 internal val Clip.questionKey get() = "$id-$cid"
 internal val recentSizes = listOf(3,5,8,10,20,50,100,0)
 internal fun recentLabel(n: Int) = if (n == 0) "不限" else "$n 条"
-internal fun expiredVideos(newestFirst: List<String>, limit: Int, protectedVideos: Set<String>): List<String> {
+internal fun expiredVideos(newestFirst: List<String>, limit: Int, protectedVideos: Set<String>, unread: Set<String> = emptySet()): List<String> {
     require(limit >= 0)
     if (limit == 0) return emptyList()
-    return newestFirst.distinct().drop(limit).filterNot { it in protectedVideos }
+    return newestFirst.distinct().drop(limit).filterNot { it in protectedVideos || it in unread }
 }
 
 internal data class QuestionRecord(
-    val clip: Clip, val link: String, val id: String, val name: String, val count: Int
+    val clip: Clip, val link: String, val id: String, val name: String, val count: Int, val unread: Boolean = false
 ) {
     val title get() = name.ifBlank { "新对话" }
 }
@@ -65,13 +65,13 @@ internal enum class ChatAction { OPEN, NEW, SWITCH, RENAME, CLEAR, DELETE }
 // All operations are serialized on QuestionFlow's history executor. No I/O
 // from drawing, playback callbacks or the network cancellation monitor.
 internal class QuestionHistory(private val app: Context) :
-    SQLiteOpenHelper(app,"video-questions.db",null,1) {
+    SQLiteOpenHelper(app,"video-questions.db",null,2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE chats (
             session TEXT PRIMARY KEY, video TEXT NOT NULL, bvid TEXT NOT NULL, cid INTEGER NOT NULL,
             title TEXT NOT NULL, link TEXT NOT NULL, duration INTEGER NOT NULL,
-            name TEXT NOT NULL, turns INTEGER NOT NULL, touched INTEGER NOT NULL)""")
+            name TEXT NOT NULL, turns INTEGER NOT NULL, touched INTEGER NOT NULL, unread INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("CREATE INDEX video_chats ON chats(video,touched DESC)")
         db.execSQL("CREATE INDEX recent_chats ON chats(touched DESC)")
         db.execSQL("CREATE TABLE messages(session TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session,n))")
@@ -93,7 +93,9 @@ internal class QuestionHistory(private val app: Context) :
         }
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE chats ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")
+    }
 
     override fun onOpen(db: SQLiteDatabase) {
         // Only remove the temporary pre-release copy after the database
@@ -108,18 +110,18 @@ internal class QuestionHistory(private val app: Context) :
     }
 
     private fun Cursor.record() = QuestionRecord(
-        Clip(getString(0),getLong(1),getString(2),getLong(3)),getString(4),getString(5),getString(6),getInt(7)
+        Clip(getString(0),getLong(1),getString(2),getLong(3)),getString(4),getString(5),getString(6),getInt(7),getInt(8)!=0
     )
 
     fun record(session: String): QuestionRecord? = readableDatabase.rawQuery(
-        "SELECT bvid,cid,title,duration,link,session,name,turns FROM chats WHERE session=?",arrayOf(session)
+        "SELECT bvid,cid,title,duration,link,session,name,turns,unread FROM chats WHERE session=?",arrayOf(session)
     ).use { if (it.moveToFirst()) it.record() else null }
 
     fun list(video: String? = null): List<QuestionRecord> {
-        val columns = "bvid,cid,title,duration,link,session,name,turns"
+        val columns = "bvid,cid,title,duration,link,session,name,turns,unread"
         val sql = if (video == null)
-            "SELECT $columns FROM chats WHERE touched IN (SELECT MAX(touched) FROM chats GROUP BY video) ORDER BY touched DESC"
-            else "SELECT $columns FROM chats WHERE video=? ORDER BY touched DESC"
+            "SELECT $columns FROM chats WHERE touched IN (SELECT COALESCE(MAX(CASE WHEN unread=1 THEN touched END),MAX(touched)) FROM chats GROUP BY video) ORDER BY unread DESC,touched DESC"
+            else "SELECT $columns FROM chats WHERE video=? ORDER BY unread DESC,touched DESC"
         return readableDatabase.rawQuery(sql,video?.let { arrayOf(it) }).use { c ->
             buildList { while (c.moveToNext()) add(c.record()) }
         }
@@ -188,10 +190,17 @@ internal class QuestionHistory(private val app: Context) :
             arrayOf(turn.question.take(48),id,video))
     }
 
-    fun append(clip: Clip, id: String, turn: QuestionTurn) = transaction { append(it,clip.questionKey,id,turn) }
+    fun append(clip: Clip, id: String, turn: QuestionTurn) = transaction { db ->
+        append(db,clip.questionKey,id,turn)
+        db.execSQL("UPDATE chats SET unread=1 WHERE session=? AND video=?",arrayOf(id,clip.questionKey))
+    }
+
+    fun seen(id: String, turns: Int) {
+        writableDatabase.execSQL("UPDATE chats SET unread=0 WHERE session=? AND turns=?",arrayOf<Any>(id,turns))
+    }
 
     fun markExtracted(clip: Clip, id: String) {
-        writableDatabase.execSQL("UPDATE chats SET touched=(SELECT MAX(touched)+1 FROM chats) WHERE video=? AND session=?",
+        writableDatabase.execSQL("UPDATE chats SET unread=1,touched=(SELECT MAX(touched)+1 FROM chats) WHERE video=? AND session=?",
             arrayOf(clip.questionKey,id))
     }
 
@@ -207,11 +216,18 @@ internal class QuestionHistory(private val app: Context) :
     }
 
     fun prune(limit: Int, protectedVideos: () -> Set<String>, stale: () -> Boolean = { false }): List<String> = transaction { db ->
-        val videos = db.rawQuery("SELECT video FROM chats GROUP BY video ORDER BY MAX(touched) DESC",null).use { c ->
-            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        val unread = mutableSetOf<String>()
+        val videos = db.rawQuery("SELECT video,MAX(unread) FROM chats GROUP BY video ORDER BY MAX(touched) DESC",null).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val video = c.getString(0)
+                    add(video)
+                    if (c.getInt(1) != 0) unread.add(video)
+                }
+            }
         }
         buildList {
-            for (video in expiredVideos(videos,limit,protectedVideos())) {
+            for (video in expiredVideos(videos,limit,protectedVideos(),unread)) {
                 if (stale()) break
                 if (video in protectedVideos()) continue
                 db.rawQuery("SELECT session FROM chats WHERE video=?",arrayOf(video)).use { c ->

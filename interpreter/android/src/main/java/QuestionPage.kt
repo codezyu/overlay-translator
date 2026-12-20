@@ -51,6 +51,8 @@ internal class QuestionPage(
     private val adapter = QuestionMessages(host) { q -> flow.state.clip?.let { sources.preview(it,q) } }
     private var visible = false
     private var resumed = false
+    private var shownSession: String? = null
+    private var scrollVersion = 0L
     private var target: Pair<String,Int>? = null
     private var previousTasks = emptyList<QuestionTaskRow>()
     private val timer = object : Runnable {
@@ -70,12 +72,20 @@ internal class QuestionPage(
 
     init {
         flow.observe(observer)
+        messages.isSaveEnabled = false
         messages.adapter = adapter
         bindVideoLink(link,view(R.id.question_clear_link),button(R.id.question_extract)) {
             button(R.id.question_extract).isEnabled = link.text.isNotBlank()
         }
         on(R.id.question_extract) { open(link.text.toString()) }
         on(R.id.question_setup) { setup() }
+        root.findViewById<android.widget.Switch>(R.id.question_alerts).apply {
+            isChecked = flow.settings.completionAlerts
+            setOnCheckedChangeListener { _, enabled ->
+                flow.settings.completionAlerts = enabled
+                if (enabled) requestNotifications()
+            }
+        }
         on(R.id.question_count) { retention() }
         on(R.id.question_expand) {
             val id = flow.state.conversation.id
@@ -86,7 +96,7 @@ internal class QuestionPage(
         }
         on(R.id.question_all) {
             flow.recent { records ->
-                if (visible && flow.state.link.isBlank()) picker.show(records,open={ open(it.link,it.clip) },remove=::forget)
+                if (visible && flow.state.link.isBlank()) picker.show(records,open={ open(it.link,it.clip,it.id) },remove=::forget)
             }
         }
         on(R.id.question_new) { newChat() }
@@ -101,7 +111,7 @@ internal class QuestionPage(
                 flow.state.extracting -> flow.stopInput()
                 flow.state.status.contains("登录") -> sources.login()
                 flow.state.status.contains("设置") || flow.state.status.contains("请先下载") -> setup()
-                else -> { requestNotifications(); flow.retryInput(refreshSubtitles=flow.state.text?.complete==true) }
+                else -> { flow.retryInput(refreshSubtitles=flow.state.text?.complete==true) }
             }
         }
         on(R.id.question_source) {
@@ -148,6 +158,7 @@ internal class QuestionPage(
     fun refresh() {
         if (!visible) return
         if (flow.state.link.isEmpty()) {
+            flow.homeShown()
             lastRevision = flow.revision
             val current = currentVideo()
             label(R.id.question_use_clip).apply {
@@ -179,7 +190,7 @@ internal class QuestionPage(
         button(R.id.question_count).text = if (flow.settings.recentLimit == 0) "不限条数 ▾" else "保留 ${flow.settings.recentLimit} 条 ▾"
         view(R.id.question_all).show(records.isNotEmpty())
         for (r in records) {
-            val row = picker.row(r,true,false,{ open(r.link,r.clip) },{ forget(r) })
+            val row = picker.row(r,true,false,{ open(r.link,r.clip,r.id) },{ forget(r) })
             list.addView(row,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { bottomMargin=ui.dp(8) })
         }
     }
@@ -198,7 +209,7 @@ internal class QuestionPage(
                     }
                     if (limit == 0 || previous > 0 && limit > previous) applyLimit()
                     else AlertDialog.Builder(host).setTitle("仅保留最近 $limit 个视频？")
-                        .setMessage("更早视频的全部问答将从本机永久删除，排队和运行中的视频会保留，任务结束后再清理。不会删除同传历史、字幕和音色。")
+                        .setMessage("更早视频的全部问答将从本机永久删除，排队中、运行中和有未读结果的视频会保留。查看后退出对话时再按上限清理。不会删除同传历史、字幕和音色。")
                         .setPositiveButton("确认并清理") { _, _ -> applyLimit() }
                         .setNegativeButton("取消",null).show()
                 }
@@ -271,6 +282,7 @@ internal class QuestionPage(
 
     fun open(text: String, clip: Clip? = null, session: String? = null, turn: Int? = null) {
         if (text.isBlank()) return
+        shownSession = null
         target = if (session != null && turn != null && turn > 0) session to turn else null
         hideKeyboard()
         picker.dismiss()
@@ -278,7 +290,6 @@ internal class QuestionPage(
         draft.text.clear()
         link.setText(text.trim())
         flow.open(text,clip,session,turn != null)
-        if (turn == null) requestNotifications()
     }
 
     fun back(): Boolean {
@@ -347,7 +358,6 @@ internal class QuestionPage(
             return
         }
         hideKeyboard()
-        requestNotifications()
         draft.text.clear()
         flow.ask(question,flow.settings.expanded(flow.state.conversation.id))
     }
@@ -362,6 +372,8 @@ internal class QuestionPage(
         view(R.id.question_home).show(s.link.isEmpty())
         view(R.id.question_chat).show(s.link.isNotEmpty())
         if (s.link.isEmpty()) {
+            shownSession = null
+            scrollVersion++
             renderTasks()
             adapter.submit(s)
             root.removeCallbacks(timer)
@@ -392,17 +404,19 @@ internal class QuestionPage(
             isEnabled = !s.changingChat
         }
         button(R.id.question_new).isEnabled = !s.changingChat
+        val session = s.conversation.id
+        val entering = shownSession != session
+        val following = messages.lastVisiblePosition >= adapter.count-1
         val submitted = adapter.submit(s)
-        val jump = target?.takeIf { it.first == s.conversation.id }?.let {
+        if (resumed && s.clip != null) flow.seen(session)
+        val jump = target?.takeIf { it.first == session }?.let {
             answerPosition(it.second,s.conversation.turns.size)
         }
         if (jump != null) target = null
-        if (jump != null || submitted && adapter.count > 0) {
-            val session = s.conversation.id
-            messages.post {
-                if (flow.state.conversation.id == session && adapter.count > 0)
-                    messages.setSelectionFromTop(jump ?: adapter.count-1,0)
-            }
+        shownSession = session
+        if (jump != null || entering || submitted && (following || s.busy)) {
+            val index = jump ?: latestQuestionPosition(adapter.count)
+            if (index != null) positionAfterLayout(session,index)
         }
         view(R.id.question_intro).show(adapter.count==0 && s.clip!=null && s.canAsk)
         messages.show(adapter.count>0)
@@ -414,6 +428,21 @@ internal class QuestionPage(
             label(R.id.question_thinking).text = s.error
         }
         updateSend(s)
+    }
+
+    // ListView can discard a selection made before it consumes notifyDataSetChanged.
+    private fun positionAfterLayout(session: String, index: Int) {
+        val version = ++scrollVersion
+        messages.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                messages.viewTreeObserver.removeOnPreDrawListener(this)
+                if (scrollVersion != version || flow.state.conversation.id != session ||
+                    index !in 0 until adapter.count || !messages.isShown) return true
+                messages.setSelectionFromTop(index,0)
+                return false
+            }
+        })
+        messages.requestLayout()
     }
 
     private fun renderTasks() {

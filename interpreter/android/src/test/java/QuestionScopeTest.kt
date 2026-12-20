@@ -15,6 +15,13 @@ class QuestionScopeTest {
         assertEquals(listOf("d","e"),expiredVideos(videos,3,emptySet()))
     }
 
+    @Test fun unreadAndQueuedVideosRemainUntilBothProtectionsEnd() {
+        val videos = listOf("new","queued","unread","old")
+        assertEquals(listOf("old"),expiredVideos(videos,1,setOf("queued"),setOf("unread")))
+        assertEquals(listOf("queued","old"),expiredVideos(videos,1,emptySet(),setOf("unread")))
+        assertEquals(videos.drop(1),expiredVideos(videos,1,emptySet(),emptySet()))
+    }
+
     @Test fun extraKnowledgeIsOptInAndSurvivesHistory() {
         val raw = """{"answer":"原文","extension":"补充内容","sources":[1]}"""
         assertEquals("原文",ask(false).decode(raw).copyText())
