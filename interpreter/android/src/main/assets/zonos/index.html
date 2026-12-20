@@ -16,7 +16,7 @@ window.warmVoice=async id=>{
   Voice.finish(id,'')
  }catch(e){Voice.finish(id,String(e.message))}
 }
-window.processVoice=async(id,text)=>{
+window.processVoice=async(id,text,aligned,direct)=>{
  try{
   if(!navigator.gpu)throw Error('请升级 Android System WebView，当前版本不支持 WebGPU')
   const input=Uint8Array.from(atob(Voice.input(id)),c=>c.charCodeAt(0))
@@ -29,7 +29,10 @@ window.processVoice=async(id,text)=>{
    result=npy(v)
   }else{
    await engine.init(()=>{},{base,cache:false})
-   const r=await localFetch('/v1/audio/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'zonos3-mini',input:text,language:'cmn',speaker_mode:'embedding',speaker_embedding_base64:encode(input),response_format:'wav'})})
+   const body={model:'zonos3-mini',input:text,language:'cmn',speaker_mode:'embedding',
+    speaker_embedding_base64:encode(input),response_format:'wav',
+    laci:aligned,short_text:aligned?'auto':'off',start_immediately:direct}
+   const r=await localFetch('/v1/audio/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
    if(!r.ok)throw Error((await r.text()).slice(0,160))
    result=encode(new Uint8Array(await r.arrayBuffer()))
   }

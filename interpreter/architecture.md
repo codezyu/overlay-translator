@@ -33,6 +33,12 @@
 | [语音任务](android/src/main/java/SpeechWorkers.kt) | 本地、个人、云端、系统音频各自按需排队 | [播放协调器](android/src/main/java/Narrator.kt)通过[任务表](android/src/main/java/SpeechJobs.kt)跟踪至多两句，可乱序完成，按时间轴播放。规划、临时文件创建和回收复用系统音频队列。旧任务晚到只清理自己的文件。 |
 | [个人音色](android/src/main/java/VoiceAdmission.kt) | 现有后台任务共用一个 ZONOS 引擎 | 播放中先当前句、再临近句。暂停时手动试听优先。不同句可并行准备文件与后处理，共用一个 GPU 推理入口。进入引擎前复查有效性，从实际获得执行权开始计算超时。 |
 
+### 个人音色的中文短句
+
+[PersonalSpeech](android/src/main/java/PersonalSpeech.kt) 在个人音色合成线程上按实际朗读文字选择策略，字幕和说话人归属保持不变。1 至 4 个汉字交给 ZONOS 的短句对齐机制判断，5 至 12 个汉字启用对齐并直接起读。较长句子和中英混读沿用原流程。中文对齐参数随应用提供，用户已下载的模型和个人音色可直接复用。
+
+单字录音中，只有检测到发音、明显静音和再次发音，才在静音处收尾。连续长音和「对，对」等多字回答不做这种截取。处理结果写入独立版本的短句缓存，重播时直接复用。无需额外的语音识别或网络请求。
+
 ## 原声和中文怎样衔接
 
 1. [识别窗口](android/src/main/java/TranscriptSource.kt)决定读取和保存多少音频。[流式断句](android/src/main/java/StreamingDialogue.kt)在提交翻译前检查窗口末尾。连续人声碰到音频边界时，识别器补的句号可能不可靠。先交付前面的完整原文，尾句和下一段开头一起处理。遇到明显问答、长停顿或不同的人工角色标记，保留独立的发言。
@@ -78,6 +84,7 @@
 
 - [跨段衔接](android/src/test/java/StreamingDialogueTest.kt)、[语义翻译](android/src/test/java/SemanticTranslationTest.kt)和[短句与读音](android/src/test/java/ShortSpeechTest.kt)覆盖跨窗口、残句暂存、倒序载入、重试、覆盖校验、角色标记和读法一致性。
 - [时间输入](android/src/test/java/SeekTimeTest.kt)覆盖长视频、格式错误、边界、取消和拖动预览。
+- [个人音色短句](android/src/test/java/PersonalSpeechTest.kt)覆盖单字异常尾音、连续长音、重复回答、起止音量和旧缓存隔离。
 
 - [分析与快速配音](android/src/test/java/SentenceRequestsTest.kt)检查不同账号、模型覆盖、推理档位、相邻译文依赖、取消和播放提示。
 - [请求队列](android/src/test/java/GoScriptQueueTest.kt)与[运行状态](android/src/test/java/RunMetricsTest.kt)覆盖乱序完成、跨句边界、跳转撤销、限流、并发时间折算及关闭页面后的采样停止。

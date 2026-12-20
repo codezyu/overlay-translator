@@ -1,1 +1,2 @@
 Zyphra/ZONOS3-Mini 77a3bafdeb2eb2b99d1c15d2bf3339b6062bfc74 · servers/web, esbuild ESM bundle, shader glob expanded, tokenizer JSON imported directly, exported standalone speaker encoder.
+Mandarin alignment data from the same revision, assets/laci_heads/zonos3_mini_heads_zh.json. The local laci/index.json lists only the cmn entry.

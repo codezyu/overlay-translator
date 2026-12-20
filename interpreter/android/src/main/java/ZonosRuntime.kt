@@ -19,6 +19,7 @@ class ZonosRuntime(private val app: Context, private val root: File) {
     @Volatile private var initialized = false
     private var seq = 0
     private class Job(val id: Int, val data: ByteArray, val text: String?) {
+        val speech = PersonalSpeech.forText(text)
         val done = CountDownLatch(1)
         val result = StringBuilder()
         var error = ""
@@ -38,7 +39,7 @@ class ZonosRuntime(private val app: Context, private val root: File) {
             return
         }
         val text = j.text?.let { JSONObject.quote(it) } ?: "null"
-        view?.evaluateJavascript("window.processVoice(${j.id},$text)", null)
+        view?.evaluateJavascript("window.processVoice(${j.id},$text,${j.speech.aligned},${j.speech.direct})", null)
     }
     inner class Bridge {
         @JavascriptInterface fun ready() { main.post { ready = true; dispatch() } }
@@ -79,6 +80,10 @@ class ZonosRuntime(private val app: Context, private val root: File) {
                     }
                     val stream = when {
                         path == "models/voices/voices.json" -> "[]".byteInputStream()
+                        // The bundled worker enables short-text alignment only when
+                        // the Mandarin heads are available at model initialization.
+                        path == "models/laci/index.json" || path == "models/laci/zonos3_mini_heads_zh.json" ->
+                            app.assets.open("zonos/" + path.removePrefix("models/"))
                         path.startsWith("models/") -> File(root,path.removePrefix("models/").replace('/','_')).inputStream()
                         path in listOf("index.html","client.js","worker.js","codec-worker.js") -> app.assets.open("zonos/$path")
                         else -> return missing()
@@ -117,9 +122,10 @@ class ZonosRuntime(private val app: Context, private val root: File) {
             check(j.error.isBlank()) { j.error.take(150) }
             if (text != null) initialized = true
             if (text == "") return ByteArray(0)
-            return Base64.decode(j.result.toString(),Base64.DEFAULT).also {
+            val output = Base64.decode(j.result.toString(),Base64.DEFAULT).also {
                 check(if (text == null) it.size == 896 else it.size > 44) { "音色数据不完整" }
             }
+            return j.speech.finish(output)
         } finally {
             job = null
             if (j.done.count != 0L || j.error.isNotEmpty()) main.post { dispose() }

@@ -53,7 +53,7 @@ class SpeechSynthesis(private val app:Context) {
             var duration = 0
             val result = runCatching {
                 val text = book.render(line,pack.id)
-                val identity = "sherpa-1.13.8|${pack.id}|${pack.files}|${target.sid}|$text"
+                val identity = localSpeechKey(pack,target.sid,text)
                 cached(identity,out,{ duration=it },particleLimitMs) {
                     if (personal) {
                         PersonalVoices.render(pack.id,text,out,
