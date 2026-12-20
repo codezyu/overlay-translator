@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private var opening = false
     private var openedLink = ""
     private val favorites by lazy { VideoFavorites(this) }
+    private val library by lazy { VideoLibrary(this,history,favorites) }
     private var failedLink = ""
     private var reloadNeeded = false
     private var pauseAction = false
@@ -327,8 +328,7 @@ class MainActivity : Activity() {
                 load(refresh=true)
             }
         }
-        action(R.id.video_favorites) { favorites.show { input.setText(it); load() } }
-        action(R.id.history) { showHistory() }
+        library.bind(findViewById(R.id.screen),"同声传译") { input.setText(it); load() }
         action(R.id.runtime_status) {
             runtimePage?.dismiss()
             runtimePage = RuntimePage(this,::runtimeSnapshot) { runtimePage = null }.also { it.show() }
@@ -448,26 +448,13 @@ class MainActivity : Activity() {
             QuestionPage(this,view,budget,favorites,
                 { clip?.let { openedLink to it } },
                 { findViewById<Button>(R.id.service_settings).performClick() },
-                { picked ->
-                    val videos = history.list()
-                    if (videos.isEmpty()) Toast.makeText(this,"还没有播放历史",Toast.LENGTH_SHORT).show()
-                    else AlertDialog.Builder(this).setTitle("从播放历史选择")
-                        .setItems(videos.map { it.title }.toTypedArray()) { _,n -> picked(videos[n].input) }
-                        .setNegativeButton("取消",null).show()
-                },::refreshLoginState)
+                library,::refreshLoginState)
         }) {
             if (enabledVoice) voice.start(selectedVoice,false)
         }
         if (intent.action == OPEN_QUESTIONS) openQuestionResult(intent)
         else intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { openShared(it) }
         showLastExit()
-    }
-
-    private fun showHistory() {
-        historyPage(history) { entry ->
-            input.setText(entry.input)
-            load()
-        }
     }
 
     private fun runtimeSnapshot(now: Long): RuntimeSnapshot {

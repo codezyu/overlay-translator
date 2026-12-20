@@ -6,7 +6,7 @@
     <string name="question_extract">提取内容</string>
     <string name="question_intro">想了解哪段视频？</string>
     <string name="question_help">优先读字幕，没有字幕时识别原声。提取和回答期间可以换视频。绿点表示有未读结果。</string>
-    <string name="question_history">播放历史</string>
+    <string name="question_history">历史记录</string>
     <string name="question_alerts">提取或回答完成时通知我</string>
     <string name="question_recent">最近的视频</string>
     <string name="question_all">全部记录</string>

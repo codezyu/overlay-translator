@@ -24,7 +24,7 @@ internal class QuestionPage(
     private val host: Activity, private val root: View, resources: ResourceScheduler,
     private val favorites: VideoFavorites,
     private val currentVideo: () -> Pair<String,Clip>?, private val manage: () -> Unit,
-    private val pickHistory: ((String) -> Unit) -> Unit, loginChanged: () -> Unit
+    library: VideoLibrary, loginChanged: () -> Unit
 ) {
     private fun view(id: Int) = root.findViewById<View>(id)
     private fun label(id: Int) = root.findViewById<TextView>(id)
@@ -101,8 +101,7 @@ internal class QuestionPage(
         on(R.id.question_new) { newChat() }
         on(R.id.question_switch) { chats() }
         on(R.id.question_login) { sources.login() }
-        on(R.id.question_favorites) { favorites.show { open(it) } }
-        on(R.id.question_history) { pickHistory { open(it) } }
+        library.bind(root,"视频问答") { open(it) }
         on(R.id.question_use_clip) { currentVideo()?.let { open(it.first,it.second) } }
         on(R.id.question_change) { change() }
         on(R.id.question_menu) { menu() }

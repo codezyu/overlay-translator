@@ -1,7 +1,6 @@
 package app.interpreter.bili
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.graphics.Color
 import android.view.View
 import android.widget.Button
@@ -42,7 +41,7 @@ internal class VideoFavorites(private val host: Activity) {
         }
     }
 
-    private fun toggle(item: Pair<String,String>) {
+    fun toggle(item: Pair<String,String>) {
         val saved = prefs.contains(item.first)
         if (saved) prefs.edit().remove(item.first).apply()
         else prefs.edit().putString(item.first,item.second).apply()
@@ -50,20 +49,7 @@ internal class VideoFavorites(private val host: Activity) {
         Toast.makeText(host,if (saved) "已取消收藏" else "已收藏到视频收藏夹",Toast.LENGTH_SHORT).show()
     }
 
-    fun show(open: (String) -> Unit) {
-        val entries = prefs.all.mapNotNull { (link,title) -> (title as? String)?.let { link to it } }
-            .sortedBy { it.second }
-        val dialog = AlertDialog.Builder(host).setTitle("视频收藏夹").setNegativeButton("关闭",null)
-        if (entries.isEmpty()) dialog.setMessage("打开视频后，点标题旁的 ☆ 收藏。同传和问答共用，只保存视频链接和标题。")
-        else dialog.setItems(entries.map { it.second }.toTypedArray()) { _,index -> open(entries[index].first) }
-            .setNeutralButton("取消收藏") { _,_ ->
-                AlertDialog.Builder(host).setTitle("选择要取消收藏的视频")
-                    .setItems(entries.map { it.second }.toTypedArray()) { _,index ->
-                        val item = entries[index]
-                        if (prefs.contains(item.first)) toggle(item)
-                        show(open)
-                    }.setNegativeButton("返回") { _,_ -> show(open) }.show()
-            }
-        dialog.show()
-    }
+    fun contains(link: String) = prefs.contains(link)
+
+    fun entries() = prefs.all.mapNotNull { (link,title) -> (title as? String)?.let { link to it } }
 }

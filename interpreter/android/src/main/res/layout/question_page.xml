@@ -8,8 +8,7 @@
                 <Button android:id="@+id/question_setup" style="@style/Action.Link"
                     android:text="@string/question_settings" android:textColor="#6DE3C5"/>
                 <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
-                <Button android:id="@+id/question_favorites" style="@style/Action.Link" android:text="@string/video_favorites" android:textColor="#FFD373"/>
-                <Button android:id="@+id/question_history" style="@style/Action.Link" android:text="@string/question_history"/>
+                <include layout="@layout/library_actions"/>
                 <Button android:id="@+id/question_login" style="@style/Action.Link"/>
             </LinearLayout>
             <ImageView android:layout_width="66dp" android:layout_height="66dp" android:layout_gravity="center"

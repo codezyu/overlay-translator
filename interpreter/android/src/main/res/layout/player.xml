@@ -6,8 +6,7 @@
         <LinearLayout style="@style/Line" android:gravity="center_vertical">
             <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status" android:textColor="#6DE3C5"/>
             <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
-            <Button android:id="@+id/video_favorites" style="@style/Action.Link" android:text="@string/video_favorites" android:textColor="#FFD373"/>
-            <Button android:id="@+id/history" style="@style/Action.Link" android:text="历史记录"/>
+            <include layout="@layout/library_actions"/>
             <Button android:id="@+id/login" style="@style/Action.Link" android:text="登录 B 站"/>
         </LinearLayout>
         <LinearLayout android:id="@+id/empty" style="@style/Line" android:orientation="vertical" android:layout_marginTop="28dp" android:layout_marginBottom="8dp">
