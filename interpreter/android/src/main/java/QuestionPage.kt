@@ -51,8 +51,6 @@ internal class QuestionPage(
     private val adapter = QuestionMessages(host) { q -> flow.state.clip?.let { sources.preview(it,q) } }
     private var visible = false
     private var resumed = false
-    private var shownSession: String? = null
-    private var scrollVersion = 0L
     private var target: Pair<String,Int>? = null
     private var previousTasks = emptyList<QuestionTaskRow>()
     private val timer = object : Runnable {
@@ -72,7 +70,6 @@ internal class QuestionPage(
 
     init {
         flow.observe(observer)
-        messages.isSaveEnabled = false
         messages.adapter = adapter
         bindVideoLink(link,view(R.id.question_clear_link),button(R.id.question_extract)) {
             button(R.id.question_extract).isEnabled = link.text.isNotBlank()
@@ -282,7 +279,6 @@ internal class QuestionPage(
 
     fun open(text: String, clip: Clip? = null, session: String? = null, turn: Int? = null) {
         if (text.isBlank()) return
-        shownSession = null
         target = if (session != null && turn != null && turn > 0) session to turn else null
         hideKeyboard()
         picker.dismiss()
@@ -372,8 +368,6 @@ internal class QuestionPage(
         view(R.id.question_home).show(s.link.isEmpty())
         view(R.id.question_chat).show(s.link.isNotEmpty())
         if (s.link.isEmpty()) {
-            shownSession = null
-            scrollVersion++
             renderTasks()
             adapter.submit(s)
             root.removeCallbacks(timer)
@@ -404,19 +398,18 @@ internal class QuestionPage(
             isEnabled = !s.changingChat
         }
         button(R.id.question_new).isEnabled = !s.changingChat
-        val session = s.conversation.id
-        val entering = shownSession != session
-        val following = messages.lastVisiblePosition >= adapter.count-1
         val submitted = adapter.submit(s)
-        if (resumed && s.clip != null) flow.seen(session)
-        val jump = target?.takeIf { it.first == session }?.let {
+        if (resumed && s.clip != null) flow.seen(s.conversation.id)
+        val jump = target?.takeIf { it.first == s.conversation.id }?.let {
             answerPosition(it.second,s.conversation.turns.size)
         }
         if (jump != null) target = null
-        shownSession = session
-        if (jump != null || entering || submitted && (following || s.busy)) {
-            val index = jump ?: latestQuestionPosition(adapter.count)
-            if (index != null) positionAfterLayout(session,index)
+        if (jump != null || submitted && adapter.count > 0) {
+            val session = s.conversation.id
+            messages.post {
+                if (flow.state.conversation.id == session && adapter.count > 0)
+                    messages.setSelectionFromTop(jump ?: adapter.count-1,0)
+            }
         }
         view(R.id.question_intro).show(adapter.count==0 && s.clip!=null && s.canAsk)
         messages.show(adapter.count>0)
@@ -428,21 +421,6 @@ internal class QuestionPage(
             label(R.id.question_thinking).text = s.error
         }
         updateSend(s)
-    }
-
-    // ListView can discard a selection made before it consumes notifyDataSetChanged.
-    private fun positionAfterLayout(session: String, index: Int) {
-        val version = ++scrollVersion
-        messages.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                messages.viewTreeObserver.removeOnPreDrawListener(this)
-                if (scrollVersion != version || flow.state.conversation.id != session ||
-                    index !in 0 until adapter.count || !messages.isShown) return true
-                messages.setSelectionFromTop(index,0)
-                return false
-            }
-        })
-        messages.requestLayout()
     }
 
     private fun renderTasks() {
