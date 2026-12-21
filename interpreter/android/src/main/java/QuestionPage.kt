@@ -49,6 +49,9 @@ internal class QuestionPage(
     private val messages = root.findViewById<ListView>(R.id.question_messages)
     private val picker = ConversationPicker(host)
     private val sources = QuestionSources(host) { loginChanged(); refresh() }
+    private val partBar by lazy {
+        PartBar(host,view(R.id.question_parts),true) { open(favoriteLink(it,""),it) }
+    }
     private val adapter = QuestionMessages(host,{ toBook(flow.state.link,it) }) { q -> flow.state.clip?.let { sources.preview(it,q) } }
     private var visible = false
     private var resumed = false
@@ -131,7 +134,7 @@ internal class QuestionPage(
             }
         }
         val summary = "请总结视频的主要观点，按重要程度列出要点。"
-        on(R.id.question_summary) { send(summary) }
+        on(R.id.question_summary) { send(summary,waitForComplete=flow.state.clip?.allParts == true) }
         on(R.id.question_auto_summary) { send(summary,waitForComplete=true) }
         on(R.id.question_chapters) { send("请按时间顺序梳理这一段视频讲了什么，列出关键转折和对应时间。") }
         on(R.id.question_examples) { send("视频举了哪些具体例子？分别说明了什么？") }
@@ -373,6 +376,7 @@ internal class QuestionPage(
 
     private fun render(s: QuestionState) {
         if (!visible || host.isDestroyed) return
+        partBar.bind(s.clip)
         view(R.id.question_home).show(s.link.isEmpty())
         view(R.id.question_chat).show(s.link.isNotEmpty())
         if (s.link.isEmpty()) {
@@ -382,7 +386,7 @@ internal class QuestionPage(
             return
         }
         scopeButton(s)
-        favorites.bind(button(R.id.question_star),s.clip,s.link)
+        favorites.bind(button(R.id.question_star),s.clip?.takeUnless { it.allParts },s.link)
         label(R.id.question_title).text = s.clip?.title ?: if (s.extracting) "正在打开视频…" else "暂未打开视频"
         label(R.id.question_status).apply {
             text = s.sourceLine

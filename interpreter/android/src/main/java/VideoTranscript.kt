@@ -15,7 +15,7 @@ internal val transcriptWorker = java.util.concurrent.Executors.newSingleThreadEx
 /** A question always sees a single immutable version, even if ASR advances. */
 internal data class VideoTranscript(
     val rows: List<Cue>, val source: String, val covered: Long, val duration: Long,
-    val complete: Boolean, val ranges: List<LongRange>
+    val complete: Boolean, val ranges: List<LongRange>, val parts: List<PartSpan> = emptyList()
 ) {
     fun scope() = if (complete) "已提取全部内容" else
         "已提取 ${mediaTime(covered)} / ${mediaTime(duration)}"

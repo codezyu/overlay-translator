@@ -31,7 +31,7 @@ internal class QuestionSources(private val host: Activity, private val loginChan
             visibility = View.VISIBLE
             this.text = "复制"
             setOnClickListener {
-                val value = text.rows.joinToString("\n") { "${mediaTime(it.start)}  ${it.text}" }
+                val value = text.rows.joinToString("\n") { "${text.quote(it).label}  ${it.text}" }
                 if (value.length > 300_000) {
                     Toast.makeText(host,"原文太长，请点时间后选取片段复制",Toast.LENGTH_SHORT).show()
                 } else {
@@ -53,7 +53,7 @@ internal class QuestionSources(private val host: Activity, private val loginChan
                         setPadding(page.dp(5),page.dp(16),page.dp(5),page.dp(16))
                     }
                     val cue = rows[position]
-                    val time = mediaTime(cue.start)
+                    val time = text.quote(cue).label
                     row.text = android.text.SpannableString("$time   ${cue.text}").apply {
                         setSpan(android.text.style.ForegroundColorSpan(Color.parseColor("#6DE3C5")),0,time.length,0)
                     }
@@ -62,7 +62,7 @@ internal class QuestionSources(private val host: Activity, private val loginChan
             }
             setOnItemClickListener { _,_,n,_ ->
                 val cue = rows[n]
-                preview(clip,SourceQuote(cue.start,cue.end,cue.text))
+                preview(clip,text.quote(cue).copy(text=cue.text))
             }
         }
         page.replaceBody(items)
@@ -71,7 +71,11 @@ internal class QuestionSources(private val host: Activity, private val loginChan
     }
 
     fun login() = show(null,null)
-    fun preview(clip: Clip, quote: SourceQuote) = show(clip,quote)
+    fun preview(clip: Clip, quote: SourceQuote) {
+        if (!clip.allParts) return show(clip,quote)
+        val span = quote.part ?: return
+        show(clip.copy(cid=span.cid,title="P${span.number} · "+clip.title.removePrefix("全部 P · ")),quote.local())
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun show(clip: Clip?, quote: SourceQuote?) {
@@ -102,7 +106,7 @@ internal class QuestionSources(private val host: Activity, private val loginChan
                 return
             }
             hint.text = "正在定位原片…"
-            web.loadUrl("https://player.bilibili.com/player.html?${clip.params}&autoplay=0&danmaku=0&t=${requireNotNull(quote).start/1000}")
+            web.loadUrl("https://player.bilibili.com/player.html?${clip.playerParams}&autoplay=0&danmaku=0&t=${requireNotNull(quote).start/1000}")
         }
         if (clip != null && quote != null) {
             root.addView(page.text(quote.text,17f,"#F5F8FF").apply { setTextIsSelectable(true) })

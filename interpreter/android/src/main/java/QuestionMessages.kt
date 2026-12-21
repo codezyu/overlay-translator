@@ -160,7 +160,7 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
                 val links = LinearLayout(context)
                 for (quote in answer.quotes) {
                     links.addView(Button(context,null,0,R.style.Action_Link).apply {
-                        text = mediaTime(quote.start)
+                        text = quote.label
                         contentDescription = "回看原声 $text"
                         setTextColor(Color.parseColor("#8DECD8"))
                         setTypeface(null,Typeface.BOLD)

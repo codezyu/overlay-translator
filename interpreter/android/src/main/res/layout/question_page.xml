@@ -61,6 +61,7 @@
             <Button android:id="@+id/question_book" style="@style/Action.Link" android:text="@string/book_from_qa" android:textColor="#8DECD8"/>
             <Button android:id="@+id/question_menu" style="@style/Action.Link" android:text="@string/question_menu"/>
         </LinearLayout>
+        <include android:id="@+id/question_parts" layout="@layout/part_bar"/>
         <LinearLayout android:id="@+id/question_progress" style="@style/Line" android:gravity="center_vertical"
             android:background="@drawable/panel" android:paddingHorizontal="12dp">
             <TextView android:id="@+id/question_status" style="@style/Line" android:textSize="13sp" android:layout_width="0dp"

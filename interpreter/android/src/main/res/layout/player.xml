@@ -31,6 +31,7 @@
             <TextView android:id="@+id/video_title" style="@style/Heading" android:layout_width="0dp" android:layout_weight="1" android:visibility="gone" android:layout_marginTop="16dp" android:layout_marginBottom="10dp" android:maxLines="2" android:ellipsize="end"/>
             <Button android:id="@+id/video_star" style="@style/Action.Link" android:layout_width="48dp" android:layout_height="48dp" android:textSize="24sp" android:padding="0dp" android:visibility="gone"/>
         </LinearLayout>
+        <include android:id="@+id/player_parts" layout="@layout/part_bar"/>
         <FrameLayout android:id="@+id/stage" android:visibility="gone" android:layout_width="match_parent" android:layout_height="200dp" android:background="@drawable/panel">
             <WebView android:id="@+id/web" android:layout_width="match_parent" android:layout_height="match_parent"/>
         </FrameLayout>

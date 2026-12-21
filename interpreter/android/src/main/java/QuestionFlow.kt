@@ -35,7 +35,7 @@ internal data class QuestionState(
     val canAsk get() = clip != null && !changingChat && !busy && (ready || extracting)
     val sourceLine get() = when {
         inputInterrupted -> if (ready && !status.startsWith("已暂停")) "$status · 已有 ${text?.rows?.size} 条" else status
-        extracting && text?.complete == true -> status
+        extracting && (clip?.allParts == true || text?.complete == true) -> status
         text?.complete == true && ready -> "${text.source} · ${text.rows.size} 条 · ${mediaTime(text.duration)}"
         text?.complete == true -> "未识别到人声"
         extracting && text != null -> "${text.scope()} · ${text.rows.size} 条"
@@ -63,6 +63,7 @@ internal class QuestionFlow(private val app: Context) {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
         r.run()
     },name) }
+    private val multiInput = pool(1,"video-parts")
     private val input = pool(2,"video-transcript")
     private val audio = transcriptWorker
     private val model = pool(2,"video-question")
@@ -211,7 +212,7 @@ internal class QuestionFlow(private val app: Context) {
     fun open(link: String, known: Clip? = null, session: String? = null, restoring: Boolean = false) {
         if (link.isBlank()) return
         navigation++
-        val key = resolutionKey(link)
+        val key = if (known?.allParts == true) known.questionKey else resolutionKey(link)
         val existing = videos.find {
             if (known != null && it.resolved != null) it.resolved?.questionKey == known.questionKey else it.key == key
         }
@@ -281,9 +282,15 @@ internal class QuestionFlow(private val app: Context) {
                 }) { content -> deliver(clip,content,true) }
             } catch (e: Exception) { failed(e) }
         }
-        fun read(clip: Clip) = input.execute {
+        fun read(clip: Clip) = (if (clip.allParts) multiInput else input).execute {
             if (stale()) return@execute
             try {
+                if (clip.allParts) {
+                    readParts(PartCatalog.fetch(clip.id),store,app.filesDir,v.extractor,cookie,options,refresh,stale,
+                        { message -> post { v.update(v.s.copy(status=message)) } },
+                        { content -> deliver(clip,content,true) })
+                    return@execute
+                }
                 var cached = false
                 val subs = store.subtitles(clip,cookie,refresh,{ cached = true }) { !stale() }
                 if (subs == null) {
@@ -363,7 +370,12 @@ internal class QuestionFlow(private val app: Context) {
         model.execute {
             if (job.cancelled) return@execute
             try {
-                val prompt = QuestionPrompt.make(clip.title,text,job.question,chat.turns,job.options.context,job.expanded)
+                val prompt = if (clip.allParts && text.complete && (job.waitForComplete ||
+                    Regex("总结|概括|归纳|综述|summari",RegexOption.IGNORE_CASE).containsMatchIn(job.question))) {
+                    combinedSummary(clip.title,text,job.question,chat.turns,job.options.context,job.expanded) { body,room ->
+                        job.options.writer(chat.id) { job.cancelled }.shrink(body,room)
+                    }
+                } else QuestionPrompt.make(clip.title,text,job.question,chat.turns,job.options.context,job.expanded)
                 if (job.cancelled) return@execute
                 val reply = job.options.answer(prompt,chat.id) { job.cancelled }
                 val turn = QuestionTurn(job.question,reply)

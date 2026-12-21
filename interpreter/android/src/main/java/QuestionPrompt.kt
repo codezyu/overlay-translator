@@ -5,7 +5,10 @@ import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
 
-internal data class SourceQuote(val start: Long, val end: Long, val text: String)
+internal data class SourceQuote(val start: Long, val end: Long, val text: String, val part: PartSpan? = null) {
+    val label get() = if (part == null) mediaTime(start) else "P${part.number} · ${mediaTime(start-part.offset)}"
+    fun local() = if (part == null) this else copy(start=start-part.offset,end=end-part.offset,part=null)
+}
 internal data class VideoAnswer(val text: String, val quotes: List<SourceQuote>, val scope: String,
                                 val usage: ModelUsage? = null, val extension: String = "") {
     fun copyText() = if (extension.isBlank()) text else buildString {
@@ -80,7 +83,7 @@ internal fun questionSelection(rows: List<Cue>, question: String, history: List<
 
 internal class QuestionPrompt private constructor(
     private val messages: JSONArray, private val evidence: Map<Int,Cue>, val scope: String,
-    private val expanded: Boolean
+    private val expanded: Boolean, private val material: VideoTranscript, private val notes: Boolean
 ) {
     fun payload(model: String, effort: String): JSONObject {
         require(model.isNotBlank())
@@ -104,23 +107,23 @@ internal class QuestionPrompt private constructor(
             if (id in evidence) ids.add(id)
             if (ids.size == 5) break
         }
-        val quotes = ids.map { evidence.getValue(it) }.map { SourceQuote(it.start,it.end,it.text.take(400)) }
-        return VideoAnswer(answer,if (answer.isEmpty()) emptyList() else quotes,scope,extension=extra)
+        val quotes = ids.map { evidence.getValue(it) }.map { material.quote(it) }
+        return VideoAnswer(answer,if (answer.isEmpty() || notes) emptyList() else quotes,scope,extension=extra)
     }
 
     companion object {
         fun make(title: String, material: VideoTranscript, question: String, history: List<QuestionTurn>,
-                 context: QuestionContext = QuestionContext(1_000_000), expanded: Boolean = false): QuestionPrompt {
+                 context: QuestionContext = QuestionContext(1_000_000), expanded: Boolean = false, notes: Boolean = false, preferFull: Boolean = false): QuestionPrompt {
             check(material.rows.isNotEmpty()) { "请等待第一段文字" }
             require(question.isNotBlank())
             // Extremely long single caption lines are split only for the request.
             val rows = if (material.rows.any { it.text.length > 1024 }) material.rows.flatMap { cue ->
                 cue.text.chunked(1024).map { cue.copy(text=it) }
             } else material.rows
-            val (selected,prior) = selectContext(rows,question,history,context)
+            val (selected,prior) = selectContext(rows,question,history,context,preferFull || notes,if (material.parts.isEmpty()) 0 else 8)
             check(selected.isNotEmpty()) { "提取的文字过长，请缩小范围" }
             val scope = buildList {
-                add(if (selected.size < rows.size) "原文摘选 ${selected.size}/${rows.size} 条" else material.scope())
+                add(if (notes) "全部 P · 分段归纳" else if (selected.size < rows.size) "原文摘选 ${selected.size}/${rows.size} 条" else material.scope())
                 if (prior.size < history.size) add("仅带入最近 ${prior.size}/${history.size} 轮")
             }.joinToString(" · ")
             val evidence = linkedMapOf<Int,Cue>()
@@ -129,12 +132,16 @@ internal class QuestionPrompt private constructor(
                 val cue = rows[index]
                 val id = index+1
                 evidence[id] = cue
-                items.put(JSONArray().put(id).put(mediaTime(cue.start)).put(cue.text))
+                items.put(JSONArray().put(id).put(material.quote(cue).label).put(cue.text))
             }
             // Keep the complete transcript once, at the beginning, and use
             // standard alternating roles. Growing ASR may change source IDs.
             val byTime = evidence.entries.associate { (id,cue) -> (cue.start to cue.end) to id }
-            val rules = if (expanded) EXPANDED_RULES else QUESTION_RULES
+            val rules = (if (expanded) EXPANDED_RULES else QUESTION_RULES) + when {
+                notes -> "本次材料为全片分段笔记，忽略时间，sources 返回空数组。"
+                material.parts.isNotEmpty() -> "时间标有分 P 序号，从每一 P 开头独立计时，注意跨 P 的联系。"
+                else -> ""
+            }
             val messages = JSONArray().put(JSONObject().put("role","system").put("content",rules))
             // Put changing coverage after the rows so that an appended ASR
             // window leaves the earlier prompt prefix eligible for reuse.
@@ -166,7 +173,7 @@ internal class QuestionPrompt private constructor(
                 }.toString())
             }
             user(question.trim())
-            return QuestionPrompt(messages,evidence,scope,expanded)
+            return QuestionPrompt(messages,evidence,scope,expanded,material,notes)
         }
     }
 }

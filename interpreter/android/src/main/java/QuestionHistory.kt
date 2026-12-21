@@ -35,7 +35,9 @@ internal data class Conversation(
 internal object QuestionCodec {
     fun encode(turn: QuestionTurn): String {
         val quotes = JSONArray()
-        turn.answer.quotes.forEach { quotes.put(JSONArray().put(it.start).put(it.end).put(it.text)) }
+        turn.answer.quotes.forEach { quotes.put(JSONArray().put(it.start).put(it.end).put(it.text).apply {
+            it.part?.let { span -> put(span.number).put(span.cid).put(span.offset) }
+        }) }
         return JSONObject().put("q",turn.question).put("a",turn.answer.text)
             .put("scope",turn.answer.scope).put("sources",quotes).apply {
                 if (turn.answer.extension.isNotBlank()) put("extension",turn.answer.extension)
@@ -51,7 +53,9 @@ internal object QuestionCodec {
             val r = refs.optJSONArray(n) ?: return@mapNotNull null
             val start = r.optLong(0,-1)
             val end = r.optLong(1,-1)
-            if (start < 0 || end <= start) null else SourceQuote(start,end,r.optString(2).take(400))
+            if (start < 0 || end <= start) null else SourceQuote(start,end,r.optString(2).take(400),
+                if (r.optInt(3)>0 && r.optLong(4)>0 && r.optLong(5) in 0..start)
+                    PartSpan(r.optInt(3),r.optLong(4),r.optLong(5)) else null)
         }
         val usage = t.optJSONArray("usage")?.takeIf { it.optInt(0,-1) >= 0 }?.let {
             ModelUsage(it.getInt(0),it.optInt(1,-1),it.optInt(2,-1),it.optInt(3,-1))

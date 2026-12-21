@@ -51,14 +51,15 @@ object Bili {
 
     internal fun parts(input: String): BookSource {
         val id = videoLink(input).first
-        return bookSource(id,json("$api/x/web-interface/view?bvid=$id"))
+        return catalog(id)
     }
+
+    private fun catalog(id: String) =
+        bookSource(id,json("$api/x/web-interface/view?bvid=$id")).also { PartCatalog.save(id,it) }
 
     fun resolve(input: String): Clip {
         val (id,p) = videoLink(input)
-        val data = json("$api/x/web-interface/view?bvid=$id")
-        val page = data.getJSONArray("pages").optJSONObject(p-1) ?: error("分 P 不存在")
-        return Clip(id,page.getLong("cid"),"P$p · "+data.getString("title"), page.optLong("duration") * 1000L, data.optString("pic"))
+        return catalog(id).parts.getOrNull(p-1)?.clip ?: error("分 P 不存在")
     }
 
     fun subtitles(clip: Clip, cookie: String?): SubtitleInput? {

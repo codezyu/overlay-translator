@@ -44,11 +44,11 @@ internal fun textCost(value: String): Int {
 internal data class QuestionSelection(val rows: List<Int>, val history: List<QuestionTurn>)
 
 internal fun selectContext(rows: List<Cue>, question: String, history: List<QuestionTurn>,
-                           context: QuestionContext): QuestionSelection {
+                           context: QuestionContext, preferFull: Boolean = false, extraPerRow: Int = 0): QuestionSelection {
     val room = context.inputBudget - 1024 - textCost(question)
     check(room > 0) { "问题超出该模型可用的上下文，请缩短问题或更换模型" }
-    val sourceCost = rows.indices.sumOf { textCost(rows[it].text)+18 }
-    val reserved = minOf(sourceCost,room/2)
+    val sourceCost = rows.indices.sumOf { textCost(rows[it].text)+18+extraPerRow }
+    val reserved = if (preferFull) sourceCost else minOf(sourceCost,room/2)
     var available = room
     var start = history.size
     for (i in history.indices.reversed()) {

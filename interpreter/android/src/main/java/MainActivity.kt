@@ -147,6 +147,7 @@ class MainActivity : Activity() {
                 if (!backgroundAudio.active) js(PLAY_VIDEO)
             } else {
                 scriptWaiting = false
+                startNext = false
                 playbackState.notificationPaused()
                 backgroundAudio.play(false)
                 if (backgroundAudio.ready) videoMs = backgroundAudio.position
@@ -187,7 +188,28 @@ class MainActivity : Activity() {
         wakeClock()
     }
 
-    private fun resetSession() {
+    private val partBar by lazy {
+        PartBar(this,findViewById(R.id.player_parts),false) { item -> choosePart(item,false) }
+    }
+    private var startNext = false
+    private var partEnd = PartEnd()
+
+    private fun choosePart(item: Clip, automatic: Boolean) {
+        input.setText(favoriteLink(item,""))
+        load(known=item,automatic=automatic)
+    }
+
+    private fun advancePart(finishing: Boolean): Boolean {
+        if (opening || login || !partEnd.consume(playbackState.userPaused,finishing)) return false
+        val next = clip?.let(partBar::next) ?: return false
+        choosePart(next,true)
+        return true
+    }
+
+    private fun resetSession(automatic: Boolean = false) {
+        startNext = automatic
+        partEnd = PartEnd()
+        partBar.bind(null)
         saveTime()
         seekControls.reset()
         playerPhase = ""
@@ -207,7 +229,7 @@ class MainActivity : Activity() {
         analysisState.text = ""
         session.reset()
         if (::subtitles.isInitialized) subtitles.clearSubtitles()
-        backgroundPlayback(false)
+        if (!automatic) backgroundPlayback(false)
         voice.reset()
         if (::multiSpeaker.isInitialized) multiSpeaker.reset()
     }
@@ -383,6 +405,7 @@ class MainActivity : Activity() {
             cancelHold()
             if (pauseAction) {
                 scriptWaiting = false
+                startNext = false
                 playbackState.userPausedInApp()
                 saveTime()
                 voice.pause()
@@ -563,10 +586,10 @@ class MainActivity : Activity() {
         resizeStage()
     }
 
-    private fun load(refresh: Boolean = false){
+    private fun load(refresh: Boolean = false, known: Clip? = null, automatic: Boolean = false){
         val text=input.text.toString().trim()
         if (text.isEmpty()) return
-        if (!refresh) scriptRetry.take(generation,text,reloadNeeded)?.let { retry ->
+        if (!refresh && known == null) scriptRetry.take(generation,text,reloadNeeded)?.let { retry ->
             updateOpenButton()
             analysisState.text = "保留播放进度，正在重试配音分析…"
             retry()
@@ -579,7 +602,7 @@ class MainActivity : Activity() {
         val config = options
         currentOptions = config
         voicePicker?.dismiss()
-        resetSession()
+        resetSession(automatic)
         if (enabledVoice) voice.videoRequested()
         showLogin(false)
         clip=null;track=null;seekCount=0
@@ -605,6 +628,7 @@ class MainActivity : Activity() {
                 metrics.link.finish(resolving,failed=true)
                 generation++
                 opening = false
+                if (automatic) backgroundPlayback(false)
                 failedLink = text
                 titleView.text = "链接解析超时，请重试"
                 updateOpenButton()
@@ -612,12 +636,13 @@ class MainActivity : Activity() {
         },25000)
         worker.execute resolve@{
             if (id != generation) return@resolve
-            val result=runCatching { store.resolve(text,refresh) { id == generation } }
+            val result=runCatching { known ?: store.resolve(text,refresh) { id == generation } }
             metrics.link.finish(resolving,failed=result.isFailure)
             runOnUiThread {
                 if(id!=generation)return@runOnUiThread
                 opening = false
                 result.onFailure {
+                    if (automatic) backgroundPlayback(false)
                     failedLink = text
                     titleView.text = if (it is java.io.IOException) "无法连接 B 站，请检查网络后重试" else it.message ?: "无法打开，请检查视频链接"
                     updateOpenButton()
@@ -626,13 +651,22 @@ class MainActivity : Activity() {
                     reloadNeeded = options != config
                     updateOpenButton()
                     history.record(text, it)
-                    resumePoint = ResumePoint(history.position(it.id,it.cid))
+                    resumePoint = ResumePoint(if (automatic) 0L else history.position(it.id,it.cid))
                     analysisPosition = resumePoint.pending
                     mediaVisible(true)
                     favorites.bind(findViewById(R.id.video_star),it,text)
                     clip=it;titleView.text=it.title;caption.text="正在读取字幕…"
                     tabs.refresh()
+                    partBar.bind(it)
                     openPlayer(it,true)
+                    if (startNext && !foreground && !playbackState.userPaused && serviceActive) {
+                        startNext = false
+                        val now = SystemClock.elapsedRealtime()
+                        playbackState.userPlayedInApp(now)
+                        playbackState.leaveForeground(now)
+                        session.useNativeClock(true)
+                        backgroundAudio.open(it,analysisCookie,0L,1.0,volume,enabledVoice)
+                    }
                 }
             }
             val item=result.getOrNull() ?: return@resolve
@@ -778,7 +812,7 @@ class MainActivity : Activity() {
         if (videoMs > 0 && resumePoint.pending == 0L && !mediaEnded) resumePoint = ResumePoint(videoMs)
         web.stopLoading()
         wakeClock()
-        web.loadUrl("https://player.bilibili.com/player.html?${item.params}&autoplay=0&danmaku=0")
+        web.loadUrl("https://player.bilibili.com/player.html?${item.playerParams}&autoplay=0&danmaku=0")
         findViewById<Button>(R.id.play).apply { isEnabled = false; text = "加载中" }
         playback.text = if (fresh) "正在加载 B 站视频" else "正在重试加载视频"
     }
@@ -793,6 +827,7 @@ class MainActivity : Activity() {
             openPlayer(item,false)
         } else {
             playerRetry = true
+            startNext = false
             findViewById<Button>(R.id.play).apply { isEnabled = true; text = "重载视频" }
             playback.text = "播放器未载入，点左侧重试"
         }
@@ -825,6 +860,7 @@ class MainActivity : Activity() {
         if (!audio.ready || playbackState.userPaused) return
         val time = audio.position
         videoMs = time
+        if (!audio.ended && time > 0L) partEnd.playing()
         mediaEnded = audio.ended
         saveTime(false)
         analysisPosition = time
@@ -843,6 +879,7 @@ class MainActivity : Activity() {
         } else voice.pause()
         audio.play(!catchUp.holding && !audio.ended)
         if (audio.ended && !(enabledVoice && voice.finishing(time))) {
+            if (advancePart(false)) return
             playbackState.abandonBackground()
             backgroundPlayback(false)
         }
@@ -853,6 +890,11 @@ class MainActivity : Activity() {
         if (!audio.active) return
         val resume = !playbackState.userPaused && !audio.ended
         val seconds = audio.position / 1000.0
+        if (loadStarted != 0L && !audio.ended) {
+            // A part loaded in the background may still be waiting for the WebView.
+            resumePoint = ResumePoint(audio.position)
+            startNext = resume
+        }
         if (audio.narrationOnly) {
             Toast.makeText(this,"后台原声音轨暂不可用，已继续中文配音",Toast.LENGTH_SHORT).show()
         }
@@ -954,11 +996,21 @@ class MainActivity : Activity() {
                     if (caption.text != description) caption.text = description
                     subtitles.updateSubtitles(it, i)
                 }
+                if (running && !ended) partEnd.playing()
+                if (startNext && !data.optBoolean("seekBusy") && !ended && !playbackState.userPaused) {
+                    startNext = false
+                    playbackState.userPlayedInApp(SystemClock.elapsedRealtime())
+                    backgroundPlayback(true)
+                    if (paused) js(PLAY_VIDEO)
+                    return@js
+                }
+                val finishing = ended && enabledVoice && voice.finishing(time)
+                if (ended && !restoring && advancePart(finishing)) return@js
                 val decision = playbackState.tick(
                     paused = data.getBoolean("paused"),
                     held = held || scriptHold,
                     ended = ended,
-                    voiceFinishing = ended && enabledVoice && voice.finishing(time),
+                    voiceFinishing = finishing,
                     playError = data.optString("error"),
                     now = SystemClock.elapsedRealtime()
                 )
