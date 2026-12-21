@@ -45,6 +45,9 @@ internal data class QuestionState(
 
 class InterpreterApplication : android.app.Application() {
     internal val questions by lazy { QuestionFlow(this) }
+    private val bookState = lazy { BookFlow(this) }
+    internal val books by bookState
+    internal fun pauseBook() { if (bookState.isInitialized()) books.reader.pause() }
 }
 
 // Application lifetime. A page observes only the selected video. All selection,
@@ -61,7 +64,7 @@ internal class QuestionFlow(private val app: Context) {
         r.run()
     },name) }
     private val input = pool(2,"video-transcript")
-    private val audio = pool(1,"question-asr")
+    private val audio = transcriptWorker
     private val model = pool(2,"video-question")
     private val storage = pool(1,"conversation-store")
     private val videos = mutableListOf<Video>()

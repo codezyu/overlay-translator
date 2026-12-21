@@ -37,7 +37,7 @@ object Bili {
         } finally { conn.disconnect() }
     }
 
-    fun resolve(input: String): Clip {
+    private fun videoLink(input: String): Pair<String,Int> {
         val token = short.find(input)?.groupValues?.get(1)
         val text = if (token == null) input else {
             val c = connect("https://b23.tv/$token")
@@ -46,6 +46,16 @@ object Bili {
         }
         val id = bv.find(text)?.value ?: error("请粘贴 B 站普通视频链接或 BV 号")
         val p = Regex("""[?&]p=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        return id to p
+    }
+
+    internal fun parts(input: String): BookSource {
+        val id = videoLink(input).first
+        return bookSource(id,json("$api/x/web-interface/view?bvid=$id"))
+    }
+
+    fun resolve(input: String): Clip {
+        val (id,p) = videoLink(input)
         val data = json("$api/x/web-interface/view?bvid=$id")
         val page = data.getJSONArray("pages").optJSONObject(p-1) ?: error("分 P 不存在")
         return Clip(id,page.getLong("cid"),"P$p · "+data.getString("title"), page.optLong("duration") * 1000L, data.optString("pic"))

@@ -54,7 +54,7 @@ internal class QuestionViews(val context: Context) {
     }
 }
 
-internal class QuestionMessages(context: Context, private val source: (SourceQuote) -> Unit) : BaseAdapter() {
+internal class QuestionMessages(context: Context, private val book: (String)->Unit, private val source: (SourceQuote) -> Unit) : BaseAdapter() {
     private val ui = QuestionViews(context)
     private var history = emptyList<QuestionTurn>()
     private var pending = ""
@@ -151,6 +151,11 @@ internal class QuestionMessages(context: Context, private val source: (SourceQuo
                 },dp(60),dp(48))
             }
             card.addView(footer,MATCH_PARENT,WRAP_CONTENT)
+            card.addView(Button(context,null,0,R.style.Action_Link).apply {
+                setText(R.string.book_from_qa)
+                setTextColor(Color.parseColor("#FFD373"))
+                setOnClickListener { book(answer.copyText()) }
+            },WRAP_CONTENT,dp(48))
             if (answer.quotes.isNotEmpty()) {
                 val links = LinearLayout(context)
                 for (quote in answer.quotes) {

@@ -3,14 +3,16 @@
     android:layout_height="match_parent" android:focusableInTouchMode="true">
     <LinearLayout android:id="@+id/app_tabs" style="@style/Line" android:gravity="center_vertical"
         android:paddingHorizontal="16dp" android:paddingTop="10dp" android:paddingBottom="6dp">
-        <ImageView android:layout_width="38dp" android:layout_height="38dp" android:src="@drawable/wave"
-            android:importantForAccessibility="no"/>
-        <RadioGroup android:id="@+id/workspace" android:orientation="horizontal"
-            android:layout_width="0dp" android:layout_weight="1" android:layout_height="54dp"
-            android:layout_marginStart="8dp" android:padding="3dp" android:background="@drawable/panel">
-            <RadioButton android:id="@+id/tab_interpret" style="@style/WorkspaceTab" android:text="@string/tab_interpret"/>
-            <RadioButton android:id="@+id/tab_questions" style="@style/WorkspaceTab" android:text="@string/tab_questions"/>
-        </RadioGroup>
+        <app.interpreter.bili.WorkspaceStrip android:id="@+id/tab_scroll" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="54dp" android:fillViewport="true" android:scrollbars="none">
+            <RadioGroup android:id="@+id/workspace" android:orientation="horizontal"
+                android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:padding="3dp" android:background="@drawable/panel">
+                <RadioButton android:id="@+id/tab_interpret" style="@style/MainTab" android:text="@string/tab_interpret"/>
+                <RadioButton android:id="@+id/tab_questions" style="@style/MainTab" android:text="@string/tab_questions"/>
+                <RadioButton android:id="@+id/tab_books" style="@style/MainTab" android:text="@string/tab_books"/>
+            </RadioGroup>
+        </app.interpreter.bili.WorkspaceStrip>
         <Button android:id="@+id/release_link" style="@style/Action.Link"
             android:layout_width="48dp" android:layout_height="48dp" android:layout_marginStart="4dp"
             android:paddingHorizontal="0dp" android:text="@string/release_link" android:textColor="#8DECD8"
@@ -18,6 +20,8 @@
     </LinearLayout>
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <include layout="@layout/player"/>
+        <ViewStub android:id="@+id/book_stub" android:layout="@layout/book_page"
+            android:layout_width="match_parent" android:layout_height="match_parent"/>
         <ViewStub android:id="@+id/question_stub" android:layout="@layout/question_page"
             android:layout_width="match_parent" android:layout_height="match_parent"/>
     </FrameLayout>

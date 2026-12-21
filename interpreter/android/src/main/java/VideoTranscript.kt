@@ -4,6 +4,14 @@ import android.content.Context
 import android.os.SystemClock
 import java.util.TreeMap
 
+// Keep one recognizer in memory across the question and audiobook workspaces.
+internal val transcriptWorker = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+    Thread({
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        task.run()
+    },"video-asr")
+}
+
 /** A question always sees a single immutable version, even if ASR advances. */
 internal data class VideoTranscript(
     val rows: List<Cue>, val source: String, val covered: Long, val duration: Long,

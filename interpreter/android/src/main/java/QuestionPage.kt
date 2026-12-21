@@ -24,7 +24,7 @@ internal class QuestionPage(
     private val host: Activity, private val root: View, resources: ResourceScheduler,
     private val favorites: VideoFavorites,
     private val currentVideo: () -> Pair<String,Clip>?, private val manage: () -> Unit,
-    library: VideoLibrary, loginChanged: () -> Unit
+    library: VideoLibrary, private val toBook: (String,String)->Unit, loginChanged: () -> Unit
 ) {
     private fun view(id: Int) = root.findViewById<View>(id)
     private fun label(id: Int) = root.findViewById<TextView>(id)
@@ -49,7 +49,7 @@ internal class QuestionPage(
     private val messages = root.findViewById<ListView>(R.id.question_messages)
     private val picker = ConversationPicker(host)
     private val sources = QuestionSources(host) { loginChanged(); refresh() }
-    private val adapter = QuestionMessages(host) { q -> flow.state.clip?.let { sources.preview(it,q) } }
+    private val adapter = QuestionMessages(host,{ toBook(flow.state.link,it) }) { q -> flow.state.clip?.let { sources.preview(it,q) } }
     private var visible = false
     private var resumed = false
     private var target: Pair<String,Int>? = null
@@ -104,6 +104,7 @@ internal class QuestionPage(
         library.bind(root,"视频问答") { open(it) }
         on(R.id.question_use_clip) { currentVideo()?.let { open(it.first,it.second) } }
         on(R.id.question_change) { change() }
+        on(R.id.question_book) { toBook(flow.state.link,"") }
         on(R.id.question_menu) { menu() }
         on(R.id.question_retry) {
             when {

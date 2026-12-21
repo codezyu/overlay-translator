@@ -10,11 +10,13 @@ import android.widget.RadioGroup
 /** Switch visible workspaces without starting, pausing or resetting the other one. */
 internal class ToolTabs(
     private val host: Activity, private val create: (View) -> QuestionPage,
+    private val createBooks: (View)->BookPage,
     private val interpreterReady: () -> Unit
 ) {
     private val prefs = host.getSharedPreferences("tool-tabs",Context.MODE_PRIVATE)
     private val buttons = host.findViewById<RadioGroup>(R.id.workspace)
     private val player = host.findViewById<View>(R.id.screen)
+    private var books: BookPage? = null
     private var questions: QuestionPage? = null
     private var initialized = false
     private var resumed = false
@@ -23,25 +25,44 @@ internal class ToolTabs(
     init {
         buttons.setOnCheckedChangeListener { _,checked ->
             val selected = checked == R.id.tab_questions
+            val reading = checked == R.id.tab_books
+            val scroller = host.findViewById<android.widget.HorizontalScrollView>(R.id.tab_scroll)
+            scroller.post {
+                val button = buttons.findViewById<View>(checked) ?: return@post
+                scroller.smoothScrollTo(button.left-(scroller.width-button.width)/2,0)
+            }
             host.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(player.windowToken,0)
             host.findViewById<View>(R.id.home).requestFocus()
-            player.visibility = if (selected) View.INVISIBLE else View.VISIBLE
+            player.visibility = if (selected || reading) View.INVISIBLE else View.VISIBLE
             if (selected && questions == null) {
                 questions = create(host.findViewById<ViewStub>(R.id.question_stub).inflate())
                 if (resumed) questions?.resume()
             }
-            if (!selected && !initialized) {
+            if (reading && books==null) books=createBooks(host.findViewById<ViewStub>(R.id.book_stub).inflate())
+            books?.show(reading)
+            if (!selected && !reading && !initialized) {
                 initialized = true
                 interpreterReady()
             }
             questions?.show(selected)
-            prefs.edit().putBoolean("questions",selected).apply()
+            prefs.edit().putBoolean("questions",selected).putBoolean("books",reading).apply()
         }
-        buttons.check(if (host.intent.action == OPEN_QUESTIONS || prefs.getBoolean("questions",false))
-            R.id.tab_questions else R.id.tab_interpret)
+        buttons.check(when {
+            host.intent.action==OPEN_BOOKS -> R.id.tab_books
+            host.intent.action==OPEN_QUESTIONS -> R.id.tab_questions
+            prefs.getBoolean("books",false) -> R.id.tab_books
+            prefs.getBoolean("questions",false) -> R.id.tab_questions
+            else -> R.id.tab_interpret
+        })
+    }
+
+    fun book(link:String="",emphasis:String="") {
+        buttons.check(R.id.tab_books)
+        if (link.isNotBlank()) books?.receive(link,emphasis)
     }
 
     fun receive(text: String): Boolean {
+        if (buttons.checkedRadioButtonId==R.id.tab_books) { book(text); return true }
         if (!asking) return false
         questions?.open(text)
         return true
@@ -55,5 +76,5 @@ internal class ToolTabs(
     fun resume() { resumed=true; questions?.resume() }
     fun pause() { resumed=false; questions?.pause() }
     fun trim() { questions?.trim() }
-    fun close() { questions?.close() }
+    fun close() { questions?.close(); books?.close() }
 }

@@ -141,6 +141,7 @@ class MainActivity : Activity() {
         if (!isFinishing && !isDestroyed) {
             cancelHold()
             if (resume) {
+                (application as InterpreterApplication).pauseBook()
                 playbackState.notificationResumed()
                 wakeClock()
                 if (!backgroundAudio.active) js(PLAY_VIDEO)
@@ -387,6 +388,7 @@ class MainActivity : Activity() {
                 voice.pause()
                 js("delete v.dataset.scriptHold;delete v.dataset.hold;v.pause()")
             } else {
+                (application as InterpreterApplication).pauseBook()
                 playbackState.userPlayedInApp(SystemClock.elapsedRealtime())
                 wakeClock()
                 backgroundPlayback(true)
@@ -448,11 +450,16 @@ class MainActivity : Activity() {
             QuestionPage(this,view,budget,favorites,
                 { clip?.let { openedLink to it } },
                 { findViewById<Button>(R.id.service_settings).performClick() },
-                library,::refreshLoginState)
+                library,{ link,answer -> tabs.book(link,answer) },::refreshLoginState)
+        },{ view ->
+            BookPage(this,view,budget,library,{ findViewById<Button>(R.id.service_settings).performClick() }) {
+                if (clip!=null) onPlaybackToggle(false)
+            }
         }) {
             if (enabledVoice) voice.start(selectedVoice,false)
         }
-        if (intent.action == OPEN_QUESTIONS) openQuestionResult(intent)
+        if (intent.action == OPEN_BOOKS) tabs.book()
+        else if (intent.action == OPEN_QUESTIONS) openQuestionResult(intent)
         else intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { openShared(it) }
         showLastExit()
     }
@@ -966,7 +973,8 @@ class MainActivity : Activity() {
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == OPEN_QUESTIONS) openQuestionResult(intent)
+        if (intent.action == OPEN_BOOKS) tabs.book()
+        else if (intent.action == OPEN_QUESTIONS) openQuestionResult(intent)
         if (intent.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { openShared(it) }
         }

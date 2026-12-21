@@ -62,4 +62,10 @@
         <item name="android:paddingHorizontal">0dp</item><item name="android:textSize">16sp</item>
         <item name="android:drawableEnd">@drawable/next_row</item><item name="android:drawablePadding">12dp</item>
     </style>
+    <style name="MainTab" parent="WorkspaceTab">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:minWidth">94dp</item>
+        <item name="android:paddingHorizontal">18dp</item>
+        <item name="android:singleLine">true</item>
+    </style>
 </resources>

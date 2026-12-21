@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
     <application android:name=".InterpreterApplication" android:networkSecurityConfig="@xml/dubbing_network" android:icon="@drawable/wave" android:label="同传 · 中文配音" android:theme="@style/VoiceTheme" android:allowBackup="false">
+        <service android:name=".BookService" android:exported="false" android:foregroundServiceType="mediaPlayback|dataSync"/>
         <service android:name=".QuestionService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name=".PlaybackService" android:exported="false"
             android:stopWithTask="true" android:foregroundServiceType="mediaPlayback"/>

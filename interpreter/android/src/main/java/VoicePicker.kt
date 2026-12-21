@@ -23,6 +23,7 @@ class VoicePicker(
     private val apply: (VoiceChoice, ChineseSpeech) -> Unit,
     private val applyLocal: (VoicePack, Int) -> Unit,
     private val applyCloud: (VoiceChoice) -> Unit,
+    private val book: Boolean = false,
     private val onClose: () -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -38,7 +39,7 @@ class VoicePicker(
     private val hint = content.findViewById<TextView>(R.id.voice_hint)
     private val preview = content.findViewById<Button>(R.id.preview_voice)
     private val dialog = AlertDialog.Builder(activity)
-        .setTitle(if (enabled) "音色与试听" else "当前只听原声")
+        .setTitle(if (book) "听书音色与试听" else if (enabled) "音色与试听" else "当前只听原声")
         .setView(content)
         .apply { if (enabled) setNeutralButton("只听原声") { _,_ -> originalOnly() } }
         .setNegativeButton("取消", null)

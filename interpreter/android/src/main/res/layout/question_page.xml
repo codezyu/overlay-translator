@@ -58,6 +58,7 @@
             <TextView android:id="@+id/question_title" style="@style/Heading" android:layout_width="0dp"
                 android:layout_weight="1" android:textSize="15sp" android:ellipsize="end" android:maxLines="1"/>
             <Button android:id="@+id/question_star" style="@style/Action.Link" android:layout_width="48dp" android:layout_height="48dp" android:textSize="24sp" android:padding="0dp" android:visibility="gone"/>
+            <Button android:id="@+id/question_book" style="@style/Action.Link" android:text="@string/book_from_qa" android:textColor="#8DECD8"/>
             <Button android:id="@+id/question_menu" style="@style/Action.Link" android:text="@string/question_menu"/>
         </LinearLayout>
         <LinearLayout android:id="@+id/question_progress" style="@style/Line" android:gravity="center_vertical"

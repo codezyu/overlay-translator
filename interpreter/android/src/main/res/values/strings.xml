@@ -37,4 +37,20 @@
     <string name="release_link">更新</string>
     <string name="release_description">在 GitHub 查看同传最新版本</string>
     <string name="video_favorites">收藏夹</string>
+    <string name="tab_books">听书</string>
+    <string name="book_setup">模型设置</string>
+    <string name="book_intro">把视频写成有声文章</string>
+    <string name="book_help">从字幕或原声提炼观点，重新组织成适合听的中文文章。</string>
+    <string name="book_resolve">读取视频</string>
+    <string name="book_separate">分 P 总结</string>
+    <string name="book_combined">全部总结</string>
+    <string name="book_prompt">写作提示词</string>
+    <string name="book_write">生成文章</string>
+    <string name="book_shelf">我的文章</string>
+    <string name="book_next">连续朗读</string>
+    <string name="book_from_qa">转听书</string>
+    <string name="book_voice_label">朗读音色 · %1$s</string>
+    <string name="book_length">%1$s版 ▾</string>
+    <string name="book_generate_count">生成 %1$d 篇文章</string>
+    <string name="book_stop">停止任务</string>
 </resources>

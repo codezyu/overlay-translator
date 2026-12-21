@@ -29,7 +29,7 @@ internal fun Activity.questionSettings(prefs: QuestionPreferences, manage: () ->
     }
     fun action(title: String) = page.action(title).also { root.addView(it,MATCH_PARENT,WRAP_CONTENT) }
     fun toast(message: String) = Toast.makeText(this,message,Toast.LENGTH_SHORT).show()
-    note("只用于视频问答。修改模型或推理强度后，从下一次提问开始生效。")
+    note("视频问答和听书共用。模型或推理强度的改动从下次提问或写作开始生效。")
     section("回答问题")
     val service = action("")
     val modelGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
