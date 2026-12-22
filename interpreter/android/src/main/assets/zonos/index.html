@@ -1,6 +1,21 @@
 <!doctype html><meta charset="utf-8"><script type=module>
 import {engine,localFetch,extract} from './client.js'
 const base=location.origin+'/models/'
+// Use one contiguous IPA group per initialism. Read the local checkpoint's
+// inventory once and keep the original spelling for unsupported symbols.
+const names = {A:'eɪ',B:'biː',C:'siː',D:'diː',E:'iː',F:'ɛf',G:'dʒiː',H:'eɪtʃ',I:'aɪ',J:'dʒeɪ',K:'keɪ',L:'ɛl',M:'ɛm',N:'ɛn',O:'oʊ',P:'piː',Q:'kjuː',R:'ɑɹ',S:'ɛs',T:'tiː',U:'juː',V:'viː',W:'dʌbəljuː',X:'ɛks',Y:'waɪ',Z:'ziː'}
+let inventory
+async function pronounce(text){
+ const pattern=/(?<![a-zA-Z])[A-Z]{2,5}(?![a-zA-Z])/g
+ if(!text.match(pattern))return text
+ inventory ??= localFetch('/v2/capabilities').then(r=>r.json()).then(v=>v.phoneme_tokens).catch(()=>null)
+ const p=await inventory
+ if(!p?.open_marker||!p.close_marker||!Array.isArray(p.symbols))return text
+ return text.replace(pattern,word=>{
+  const ipa=Array.from(word,c=>names[c]).join('')
+  return Array.from(ipa).every(c=>p.symbols.includes(c)) ? p.open_marker+ipa+p.close_marker : word
+ })
+}
 function encode(bytes){
  let out=''
  for(let i=0;i<bytes.length;i+=16384)out+=String.fromCharCode(...bytes.subarray(i,i+16384))
@@ -29,7 +44,7 @@ window.processVoice=async(id,text,aligned,direct)=>{
    result=npy(v)
   }else{
    await engine.init(()=>{},{base,cache:false})
-   const body={model:'zonos3-mini',input:text,language:'cmn',speaker_mode:'embedding',
+   const body={model:'zonos3-mini',input:await pronounce(text),language:'cmn',speaker_mode:'embedding',
     speaker_embedding_base64:encode(input),response_format:'wav',
     laci:aligned,short_text:aligned?'auto':'off',start_immediately:direct}
    const r=await localFetch('/v1/audio/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})

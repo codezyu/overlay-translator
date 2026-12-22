@@ -10,9 +10,13 @@ internal fun interjection(text: String): Char? {
     return ch.takeIf { it in particles }
 }
 
-internal fun Track.spokenGroup(first: Int, last: Int, cloud: Boolean): String = buildString {
+internal fun Track.spokenGroup(first: Int, last: Int, cloud: Boolean, personal: Boolean = false): String = buildString {
     for (n in first..last) {
-        val value = if (cloud) compactInitials(percentReading(medicalReading(lines[n]))) else spoken(n)
+        val value = when {
+            cloud -> compactInitials(percentReading(medicalReading(lines[n])))
+            personal -> personalReading(lines[n])
+            else -> spoken(n)
+        }
         val sound = interjection(value)
         when {
             sound == null -> append(value)

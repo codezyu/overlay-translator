@@ -60,7 +60,7 @@ internal class SpeechScheduler(
         if (!ResourceScheduler.accepts(selected,d.pending.values)) return null
         val end = t.sentenceEnd(i,d.speakers)
         val cloud = CloudProvider.from(selected.packId) != null
-        val line = t.spokenGroup(i,end,cloud)
+        val line = t.spokenGroup(i,end,cloud,selected.packId.startsWith("personal-"))
         return SpeechPlan(i,end,selected,line,scratch())
     }
 

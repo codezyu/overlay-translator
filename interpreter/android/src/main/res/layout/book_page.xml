@@ -19,6 +19,8 @@
         </LinearLayout>
         <LinearLayout android:id="@+id/book_config" style="@style/Section" android:visibility="gone">
             <TextView android:id="@+id/book_title" style="@style/Heading" android:layout_marginTop="6dp" android:maxLines="3" android:ellipsize="end"/>
+            <Button android:id="@+id/book_scope" style="@style/Action.Link" android:layout_width="match_parent"
+                android:layout_height="48dp" android:visibility="gone" android:textColor="#8DECD8"/>
             <RadioGroup android:id="@+id/book_modes" android:layout_width="match_parent" android:layout_height="50dp"
                 android:orientation="horizontal" android:layout_marginTop="8dp">
                 <RadioButton android:id="@+id/book_separate" style="@style/WorkspaceTab" android:text="@string/book_separate"/>

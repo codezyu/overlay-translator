@@ -52,7 +52,7 @@ class SpeechSynthesis(private val app:Context) {
             if (!active()) return@execute
             var duration = 0
             val result = runCatching {
-                val text = book.render(line,pack.id)
+                val text = if (personal) personalReading(line) else book.render(line,pack.id)
                 val identity = localSpeechKey(pack,target.sid,text)
                 cached(identity,out,{ duration=it },particleLimitMs) {
                     if (personal) {

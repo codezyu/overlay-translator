@@ -120,8 +120,11 @@ fun mixedCastVoices(
     manual: Map<Int,RoleVoice>, config: CastConfig, directory: ServiceDirectory,
     detected: Map<Int,VoiceType> = emptyMap()
 ): Map<Int,RoleVoice> {
-    // Personal samples are opt-in, even when an ordinary pack matches the same register.
-    val pool = packs.filter { it.kind != VoicePackKind.ZONOS || it.id == preferred?.packId }
+    // A personal default enables matching other favorites, never unselected extractions.
+    val personalDefault = preferred?.packId?.startsWith("personal-") == true
+    val reserved = manual.filterKeys { it in ids }.values.mapTo(hashSetOf()) { it.packId }
+    val pool = packs.filter { it.kind != VoicePackKind.ZONOS || it.id !in reserved &&
+        (it.id == preferred?.packId || personalDefault && it.personalType != null) }
     val pinned = manual.filter { (id,v) -> id in ids && (directory.accepts(v) ||
         packs.any { it.kind == VoicePackKind.ZONOS && v.validFor(it) }) }
     val cloud = preferred?.let { directory.cloud(it.packId) }

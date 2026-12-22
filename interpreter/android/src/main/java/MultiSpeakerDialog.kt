@@ -452,7 +452,7 @@ class MultiSpeakerDialog(
             orientation = LinearLayout.VERTICAL
             addView(hint)
             if (PersonalVoices.available) addView(TextView(activity).apply {
-                text = "本视频提取的音色可直接选。要用其他视频的音色，请先在「个人音色库」收藏。"
+                text = "本视频提取的音色可直接选。其他视频的音色请先收藏。默认使用个人音色时，自动匹配也会从已收藏的男女声中选择。"
                 textSize = 13f
                 setPadding(dp(24),0,dp(24),dp(10))
             })

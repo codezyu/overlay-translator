@@ -7,7 +7,8 @@ fun backupVoice(preferred:RoleVoice, failed:Set<String>, type:VoiceType?,
     val usable = choices.any {
             preferred.validFor(it) && (allowPersonal || it.kind!=VoicePackKind.ZONOS)
         }
-    if (usable && preferred !in reserved) return preferred
+    val preferredType = choices.firstOrNull(preferred::validFor)?.voiceType()
+    if (usable && preferred !in reserved && (type == null || preferredType == type)) return preferred
     val local = choices.filter { it.kind!=VoicePackKind.ZONOS }
         .sortedWith(compareByDescending<VoicePack> { type!=null && it.voiceType()==type }
             .thenByDescending { it.recommended })

@@ -37,6 +37,13 @@ internal class BookFlow(private val app: Context) {
         private set
     var source: BookSource? = null
         private set
+    private var opened: BookSource? = null
+    val collection get() = opened?.collection?.takeIf { it.complete }
+    fun useCollection(use: Boolean) {
+        if (running) return
+        source = if (use) collection ?: return else opened
+        changed()
+    }
     var link = ""
         private set
     var focus = ""
@@ -102,6 +109,7 @@ internal class BookFlow(private val app: Context) {
     fun prepare(input: String, emphasis: String, budget: ResourceScheduler) {
         if (running) return
         val version = ++epoch
+        opened=null
         source=null
         link=input.trim()
         focus=emphasis
@@ -113,6 +121,7 @@ internal class BookFlow(private val app: Context) {
             main.post {
                 if (epoch != version) return@post
                 result.onSuccess {
+                    opened=it
                     source=it
                     finish("")
                     if (emphasis.isNotBlank() && it.parts.size==1 && settings.options().account!=null) {
@@ -163,7 +172,7 @@ internal class BookFlow(private val app: Context) {
                 }
                 for ((i,part) in video.parts.withIndex()) {
                     checkActive()
-                    val step="P${i+1} / ${video.parts.size}"
+                    val step=(if (video.season>0) "合集 " else "P")+"${i+1} / ${video.parts.size}"
                     phase="$step 提取"
                     report("$step · 读取字幕")
                     val clip=part.clip

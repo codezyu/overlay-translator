@@ -4,7 +4,8 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 internal data class BookPart(val clip: Clip, val name: String)
-internal data class BookSource(val title: String, val parts: List<BookPart>)
+internal data class BookSource(val title: String, val parts: List<BookPart>, val season: Long = 0,
+                               val collection: BookSource? = null, val complete: Boolean = true)
 
 internal fun bookSource(id: String, data: JSONObject): BookSource {
     val title = data.getString("title")
@@ -14,7 +15,7 @@ internal fun bookSource(id: String, data: JSONObject): BookSource {
         val page = pages.getJSONObject(n)
         val label = "P${n+1} · " + page.optString("part").ifBlank { title }
         BookPart(Clip(id,page.getLong("cid"),"P${n+1} · $title",page.optLong("duration")*1000L,data.optString("pic")),label)
-    })
+    },collection=videoCollection(data))
 }
 
 internal enum class BookStyle(val label: String, val guide: String) {
@@ -66,7 +67,7 @@ internal class BookWriter(private val budget: Int, private val generate: (String
         repeat(8) {
             if (textCost(body) <= room) return body
             val smaller = bookChunks(body,room).mapIndexed { i,chunk ->
-                generate(common+"按原顺序浓缩下列材料至原长度四分之一，保留分 P 编号、人物、术语、关键因果和数字。只输出笔记。",
+                generate(common+"按原顺序浓缩下列材料至原长度四分之一，保留集数、分 P 编号、人物、术语、关键因果和数字。只输出笔记。",
                     "资料段 ${i+1}\n$chunk")
             }.joinToString("\n")
             check(textCost(smaller) < textCost(body)) { "材料压缩失败，请换用上下文更大的模型" }

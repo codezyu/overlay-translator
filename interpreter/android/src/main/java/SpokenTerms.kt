@@ -21,6 +21,12 @@ internal fun initialReading(text: String): String {
 
 // Some previously stored readings are already Chinese. Only change an old
 // phonetic rendering if the displayed subtitle actually contained the acronym.
+// Keep initialisms available for the personal model's phoneme tokenizer.
+internal fun personalReading(text: String): String {
+    val compact = compactInitials(percentReading(medicalReading(text)))
+    return aiInitials.replace(compact,"AI")
+}
+
 internal fun playbackTerms(display: String, speech: String): String {
     if (display.none { it in 'a'..'z' || it in 'A'..'Z' }) return speech
     val compact = initialReading(speech)

@@ -74,11 +74,14 @@ internal class QuestionSources(private val host: Activity, private val loginChan
     fun preview(clip: Clip, quote: SourceQuote) {
         if (!clip.allParts) return show(clip,quote)
         val span = quote.part ?: return
-        show(clip.copy(cid=span.cid,title="P${span.number} · "+clip.title.removePrefix("全部 P · ")),quote.local())
+        if (clip.wholeCollection && !Regex("BV[A-Za-z0-9]{10}").matches(span.bvid)) return
+        val target = clip.copy(id=span.bvid.ifBlank { clip.id },cid=span.cid,
+            title="${span.prefix} · "+clip.title.removePrefix("全部 P · "))
+        show(target,quote.local(),if (clip.wholeCollection) span.page else null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun show(clip: Clip?, quote: SourceQuote?) {
+    private fun show(clip: Clip?, quote: SourceQuote?, memberPage: Int? = null) {
         current?.dialog?.dismiss()
         val page = PlayerPage(host,if (clip == null) "登录 B 站" else "原声片段")
         current = page
@@ -106,7 +109,7 @@ internal class QuestionSources(private val host: Activity, private val loginChan
                 return
             }
             hint.text = "正在定位原片…"
-            web.loadUrl("https://player.bilibili.com/player.html?${clip.playerParams}&autoplay=0&danmaku=0&t=${requireNotNull(quote).start/1000}")
+            web.loadUrl("https://player.bilibili.com/player.html?${if (memberPage == null) clip.playerParams else clip.params+"&page="+memberPage}&autoplay=0&danmaku=0&t=${requireNotNull(quote).start/1000}")
         }
         if (clip != null && quote != null) {
             root.addView(page.text(quote.text,17f,"#F5F8FF").apply { setTextIsSelectable(true) })

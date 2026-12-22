@@ -286,7 +286,7 @@ internal class QuestionFlow(private val app: Context) {
             if (stale()) return@execute
             try {
                 if (clip.allParts) {
-                    readParts(PartCatalog.fetch(clip.id),store,app.filesDir,v.extractor,cookie,options,refresh,stale,
+                    readParts(PartCatalog.fetch(clip.id).scopeFor(clip),store,app.filesDir,v.extractor,cookie,options,refresh,stale,
                         { message -> post { v.update(v.s.copy(status=message)) } },
                         { content -> deliver(clip,content,true) })
                     return@execute

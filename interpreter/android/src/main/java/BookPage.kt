@@ -64,6 +64,14 @@ internal class BookPage(private val host: Activity, private val root: View, priv
                 BookStyle.entries.map { it.label+" · "+it.guide }.toTypedArray(),style.ordinal
             ) { d,i -> prefs.edit().putInt("style",i).apply(); configure(); d.dismiss() }.show()
         }
+        view(R.id.book_scope).setOnClickListener {
+            val collection = flow.collection ?: return@setOnClickListener
+            if (flow.source === collection) flow.useCollection(false)
+            else AlertDialog.Builder(host).setTitle(collection.title)
+                .setMessage("共 ${collection.parts.size} 集，时长 ${mediaTime(collection.parts.sumOf { it.clip.durationMs })}。生成时会处理整个合集，可能产生较多识别和模型费用。")
+                .setPositiveButton("选整个合集") { _,_ -> if (flow.collection === collection) flow.useCollection(true) }
+                .setNegativeButton("取消",null).show()
+        }
         view(R.id.book_write).setOnClickListener {
             if (flow.settings.options().account==null) {
                 toast("请先选择文本服务，听书与问答共用模型设置")
@@ -100,12 +108,20 @@ internal class BookPage(private val host: Activity, private val root: View, priv
         for (i in 0 until modes.childCount) modes.getChildAt(i).isEnabled=!flow.running
         val source=flow.source ?: return
         val n=source.parts.size
+        val series = source.season>0
+        val unit = if (series) "集" else "P"
+        label(R.id.book_scope).apply {
+            show(flow.collection != null)
+            isEnabled = !flow.running
+            text = if (series) "切回当前视频" else "选择整个合集 · ${flow.collection?.parts?.size} 集"
+        }
+        label(R.id.book_separate).text = if (series) "每集一篇" else host.getString(R.string.book_separate)
         label(R.id.book_title).text=source.title
         modes.show(n>1)
         val separate=n>1 && modes.checkedRadioButtonId==R.id.book_separate
         label(R.id.book_description).text=when {
-            separate -> "共 $n P · 每 P 一篇，带入前文要点和上篇结尾"
-            n>1 -> "共 $n P · 合并去重，生成一篇完整文章"
+            separate -> "共 $n $unit · 每${unit}一篇，带入前文要点和上篇结尾"
+            n>1 -> "共 $n $unit · 合并去重，生成一篇完整文章"
             else -> "根据完整视频生成一篇文章"
         }+if (flow.focus.isNotEmpty()) "\n参考所选回答，重点以视频原文为准" else ""
         label(R.id.book_style).text=host.getString(R.string.book_length,style.label)

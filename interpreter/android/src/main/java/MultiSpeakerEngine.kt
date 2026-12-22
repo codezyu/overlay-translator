@@ -132,6 +132,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
         val manual = manualVoices()
         val result = VoiceResolver.resolve(ids, installed, preferred, manual, config, services, locks,
             if (PersonalVoices.available) PersonalVoices.records else emptyList())
+        for (id in ids) if (id !in result || id in manual) locks.assigned.remove(id)
         for ((id,voice) in result) if (id !in manual) locks.assigned[id] = voice
         return result
     }

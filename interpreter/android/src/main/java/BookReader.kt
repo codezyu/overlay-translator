@@ -109,7 +109,8 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
         val version=epoch
         val out=File(app.cacheDir,"read-${UUID.randomUUID()}.wav")
         pending=out
-        val line=percentReading(medicalReading(playbackTerms(lines[n],lines[n])))
+        val line=if (localPackId(voice.engine)?.startsWith("personal-")==true) personalReading(lines[n])
+            else percentReading(medicalReading(playbackTerms(lines[n],lines[n])))
         var delivered=false
         fun done(ok:Boolean) {
             if (delivered) return

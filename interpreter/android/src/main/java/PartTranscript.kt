@@ -3,7 +3,9 @@ package app.interpreter.bili
 import android.os.SystemClock
 import java.io.File
 
-internal data class PartSpan(val number: Int, val cid: Long, val offset: Long)
+internal data class PartSpan(val number: Int, val cid: Long, val offset: Long, val bvid: String = "", val page: Int = 1) {
+    val prefix get() = if (bvid.isEmpty()) "P$number" else "第${number}集"
+}
 
 internal fun VideoTranscript.quote(cue: Cue): SourceQuote {
     val index = parts.binarySearchBy(cue.start) { it.offset }
@@ -21,13 +23,14 @@ internal class PartTranscript(private val video: BookSource) {
     fun append(content: VideoTranscript) {
         check(content.complete)
         val part = video.parts[spans.size]
-        spans.add(PartSpan(spans.size+1,part.clip.cid,offset))
+        spans.add(PartSpan(spans.size+1,part.clip.cid,offset,
+            if (video.season>0) part.clip.id else "",part.clip.title.substringBefore(" · ").removePrefix("P").toIntOrNull() ?: 1))
         content.rows.mapTo(rows) { it.copy(start=offset+it.start,end=offset+it.end) }
         remaining -= part.clip.durationMs
         offset += maxOf(1L,part.clip.durationMs,content.duration,content.rows.maxOfOrNull { it.end } ?: 0L)
     }
 
-    fun snapshot() = VideoTranscript(rows.toList(),"分 P 原文 ${spans.size}/${video.parts.size}",
+    fun snapshot() = VideoTranscript(rows.toList(),(if (video.season>0) "合集" else "分 P")+" 原文 ${spans.size}/${video.parts.size}",
         offset,offset+remaining,spans.size == video.parts.size,listOf(0L until offset),spans.toList())
 }
 
@@ -39,7 +42,7 @@ internal fun readParts(video: BookSource, store: ResolvedVideo, files: File, ext
     for ((index,part) in video.parts.withIndex()) {
         if (stale()) return
         val clip = part.clip
-        val step = "P${index+1} / ${video.parts.size}"
+        val step = (if (video.season>0) "合集 " else "P")+"${index+1} / ${video.parts.size}"
         progress("$step · 读取字幕")
         val subs = store.subtitles(clip,cookie,refresh) { !stale() }
         val content = if (subs != null) subtitleTranscript(subs.track,clip.durationMs)
@@ -74,6 +77,6 @@ internal fun combinedSummary(title: String, text: VideoTranscript, question: Str
     }
     val body = text.rows.joinToString("\n") { "${text.quote(it).label}  ${it.text}" }
     val notes = compress(body,room/3)
-    val digest = text.copy(rows=listOf(Cue(0,text.duration,notes)),source="全部 P 分段笔记",parts=emptyList())
+    val digest = text.copy(rows=listOf(Cue(0,text.duration,notes)),source="全片分段笔记",parts=emptyList())
     return QuestionPrompt.make(title,digest,question,history,context,expanded,notes=true)
 }

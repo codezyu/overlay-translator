@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-internal val Clip.questionKey get() = "$id-$cid"
+internal val Clip.questionKey get() = if (wholeCollection) "season-${-cid-1}" else "$id-$cid"
 internal val recentSizes = listOf(3,5,8,10,20,50,100,0)
 internal fun recentLabel(n: Int) = if (n == 0) "不限" else "$n 条"
 internal fun expiredVideos(newestFirst: List<String>, limit: Int, protectedVideos: Set<String>, unread: Set<String> = emptySet()): List<String> {
@@ -36,7 +36,7 @@ internal object QuestionCodec {
     fun encode(turn: QuestionTurn): String {
         val quotes = JSONArray()
         turn.answer.quotes.forEach { quotes.put(JSONArray().put(it.start).put(it.end).put(it.text).apply {
-            it.part?.let { span -> put(span.number).put(span.cid).put(span.offset) }
+            it.part?.let { span -> put(span.number).put(span.cid).put(span.offset).put(span.bvid).put(span.page) }
         }) }
         return JSONObject().put("q",turn.question).put("a",turn.answer.text)
             .put("scope",turn.answer.scope).put("sources",quotes).apply {
@@ -55,7 +55,7 @@ internal object QuestionCodec {
             val end = r.optLong(1,-1)
             if (start < 0 || end <= start) null else SourceQuote(start,end,r.optString(2).take(400),
                 if (r.optInt(3)>0 && r.optLong(4)>0 && r.optLong(5) in 0..start)
-                    PartSpan(r.optInt(3),r.optLong(4),r.optLong(5)) else null)
+                    PartSpan(r.optInt(3),r.optLong(4),r.optLong(5),r.optString(6),r.optInt(7,1)) else null)
         }
         val usage = t.optJSONArray("usage")?.takeIf { it.optInt(0,-1) >= 0 }?.let {
             ModelUsage(it.getInt(0),it.optInt(1,-1),it.optInt(2,-1),it.optInt(3,-1))

@@ -44,6 +44,11 @@ object Bili {
             try { c.getHeaderField("Location") ?: error("短链接未跳转") }
             finally { c.disconnect() }
         }
+        collectionLink(text)?.let { link ->
+            val list = json("$api/x/polymer/web-space/seasons_archives_list?mid=${link.mid}&season_id=${link.season}&page_num=1&page_size=5")
+            val first = list.getJSONArray("archives").optJSONObject(0) ?: error("合集暂无可播放视频")
+            return first.getString("bvid") to 1
+        }
         val id = bv.find(text)?.value ?: error("请粘贴 B 站普通视频链接或 BV 号")
         val p = Regex("""[?&]p=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
         return id to p
