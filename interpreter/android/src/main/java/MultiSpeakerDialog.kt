@@ -181,6 +181,11 @@ class MultiSpeakerDialog(
         settings.gravity = Gravity.START or Gravity.CENTER_VERTICAL
         settings.setPadding(0,0,0,0)
         controls.addView(settings,MATCH_PARENT,WRAP_CONTENT)
+        controls.addView(page.action("男声与女声优先级    ›").apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(0,0,0,0)
+            setOnClickListener { activity.voiceOrderPage(engine) }
+        },MATCH_PARENT,dp(48))
         controls.addView(statusRow)
         speakersTitle.setTypeface(null,Typeface.BOLD)
         speakersTitle.textSize = 17f
@@ -406,7 +411,7 @@ class MultiSpeakerDialog(
         }
     }
 
-    private var voicePicker: AlertDialog? = null
+    private var voicePicker: android.app.Dialog? = null
     private var pickerHint: TextView? = null
     private val previewHint get() = pickerHint ?: auditionHint
 
@@ -443,54 +448,42 @@ class MultiSpeakerDialog(
         val expand = if (groups.any { it.size>1 }) options.size else -1
         if (expand>=0) options.add((if (showAll) "收起其他版本" else "查看其他版本") to null)
         var pending = row.manual
-        val hint = TextView(activity).apply {
-            setPadding(dp(24), dp(8), dp(24), dp(8))
-            textSize = 14f
-            text = row.voice?.let { "当前 · " + engine.voiceLabel(it) } ?: "选择音色后可试听"
+        val picker = ChoicePage(activity,"说话人 ${row.id + 1} · 选择音色",options.map { it.first },initial,
+            if (PersonalVoices.available) "本视频的音色可直接选，其他视频的音色请先收藏。" else null)
+        val dialog = picker.dialog
+        val hint = page.text(row.voice?.let { "当前 · "+engine.voiceLabel(it) } ?: "选择音色后可试听",14f)
+        hint.setPadding(0,dp(10),0,dp(10))
+        picker.footer.addView(hint)
+        val actions = LinearLayout(activity)
+        val preview = page.action("试听").apply {
+            isEnabled = pending != null
+            setOnClickListener { if (!closed) pending?.let { auditionTts(row.copy(voice=it)) } }
         }
-        val details = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(hint)
-            if (PersonalVoices.available) addView(TextView(activity).apply {
-                text = "本视频提取的音色可直接选。其他视频的音色请先收藏。默认使用个人音色时，自动匹配也会从已收藏的男女声中选择。"
-                textSize = 13f
-                setPadding(dp(24),0,dp(24),dp(10))
-            })
+        val confirm = Button(activity,null,0,R.style.Action_Primary).apply {
+            text = "确认使用"
+            isEnabled = initial >= 0
+            setOnClickListener { if (!closed) engine.assignVoice(row.id,pending); dialog.dismiss() }
         }
-        val picker = AlertDialog.Builder(activity)
-            .setTitle("说话人 ${row.id + 1} · 选择音色")
-            .setSingleChoiceItems(options.map { it.first }.toTypedArray(), initial) { dialog, index ->
-                stopPreview()
-                if (index==expand) {
-                    dialog.dismiss()
-                    activity.window.decorView.post { if (!closed) pickVoice(row,!showAll) }
-                    return@setSingleChoiceItems
-                }
-                pending = options[index].second
-                hint.text = if (pending == null) "确认后由系统自动分配" else "确认后固定使用此音色"
-                val alert = dialog as AlertDialog
-                alert.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = pending != null
-                alert.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
-            }
-            .setView(details)
-            .setNeutralButton("试听", null)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确认使用") { _, _ ->
-                if (!closed) engine.assignVoice(row.id, pending)
-            }.create()
-        voicePicker = picker
+        actions.addView(preview,LinearLayout.LayoutParams(0,dp(50),1f))
+        actions.addView(confirm,LinearLayout.LayoutParams(0,dp(50),2f))
+        picker.footer.addView(actions)
+        voicePicker = dialog
         pickerHint = hint
-        picker.setOnDismissListener {
+        dialog.setOnDismissListener {
             stopPreview()
             pickerHint = null
             voicePicker = null
         }
-        picker.show()
-        picker.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = initial >= 0
-        picker.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
-            isEnabled = initial >= 0 && pending != null
-            setOnClickListener {
-                if (!closed) pending?.let { auditionTts(row.copy(voice = it)) }
+        picker.show(false) { index ->
+            stopPreview()
+            if (index==expand) {
+                dialog.dismiss()
+                activity.window.decorView.post { if (!closed) pickVoice(row,!showAll) }
+            } else {
+                pending = options[index].second
+                hint.text = if (pending == null) "按男女声优先级自动匹配" else "确认后固定使用此音色"
+                preview.isEnabled = pending != null
+                confirm.isEnabled = true
             }
         }
     }

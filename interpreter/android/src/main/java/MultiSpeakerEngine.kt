@@ -102,8 +102,27 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     private val downloads = VoicePackDownloads.get(app)
     private var installed = emptyList<VoicePack>()
     private var services = app.servicesOrEmpty()
+    private var priorities = VoicePriorityList.decode(prefs.getString("voice-priority-v1",null))
+    private var choices: Map<VoiceType,List<RoleVoice>>? = null
+    internal fun voiceChoices() = choices ?: VoicePriorityList.candidates(installed,services).also { choices=it }
+    internal fun voiceOrder() = priorities.order
+    internal fun suggestedOrder(type: VoiceType): List<RoleVoice> {
+        val preferred = packId?.let { RoleVoice(it,defaultSid) }
+        val cloud = services.cloud(packId)
+        if (cloud != null) return requireNotNull(cloud.kind.tts).voices.filter { it.gender == type }
+            .map { cloud.role(it) }.sortedByDescending { it == preferred }.take(3)
+        return matchingVoices(installed.filter { it.kind != VoicePackKind.ZONOS ||
+            preferred?.packId?.startsWith("personal-") == true },preferred,type).take(3)
+    }
+    internal fun setVoiceOrder(order: Map<VoiceType,List<RoleVoice>>) {
+        priorities = VoicePriorityList(order.filterValues { it.isNotEmpty() })
+        prefs.edit().putString("voice-priority-v1",priorities.encode()).apply()
+        locks.assigned.clear()
+        notifyListeners()
+    }
     private fun hasVoices() = (PersonalVoices.available && (PersonalVoices.automatic || packId?.startsWith("personal-")==true || manualVoices().values.any { it.packId.startsWith("personal-") })) || installed.isNotEmpty() || services.voices.isNotEmpty()
     fun refreshServices(directory: ServiceDirectory) {
+        choices = null
         services = directory
         setVoice(app.savedVoice())
         statusText = statusForIdle()
@@ -114,6 +133,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     fun defaultVoiceLabel() = voiceLabel(RoleVoice(packId.orEmpty(),defaultSid))
     private val packsChanged: () -> Unit = {
         if (!closed && !downloads.isBusy()) {
+            choices = null
             installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
             statusText = statusForIdle()
             tryPersonal()
@@ -129,7 +149,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     fun roleType(id: Int) = config.type(id) ?: locks.types[id]
     private fun effectiveVoices(ids: List<Int>): Map<Int,RoleVoice> {
         val preferred = packId?.let { RoleVoice(it,defaultSid) }
-        val manual = manualVoices()
+        val manual = priorities.assign(ids,manualVoices(),voiceChoices(),::roleType)
         val result = VoiceResolver.resolve(ids, installed, preferred, manual, config, services, locks,
             if (PersonalVoices.available) PersonalVoices.records else emptyList())
         for (id in ids) if (id !in result || id in manual) locks.assigned.remove(id)
@@ -651,6 +671,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     }
 
     fun refreshPersonal() {
+        choices = null
         installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
         tryPersonal()
         publishControl()

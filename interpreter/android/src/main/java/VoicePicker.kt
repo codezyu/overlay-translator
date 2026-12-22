@@ -1,7 +1,7 @@
 package app.interpreter.bili
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
@@ -38,14 +38,21 @@ class VoicePicker(
     private val voiceButton = content.findViewById<Button>(R.id.choose_voice)
     private val hint = content.findViewById<TextView>(R.id.voice_hint)
     private val preview = content.findViewById<Button>(R.id.preview_voice)
-    private val dialog = AlertDialog.Builder(activity)
-        .setTitle(if (book) "听书音色与试听" else if (enabled) "音色与试听" else "当前只听原声")
-        .setView(content)
-        .apply { if (enabled) setNeutralButton("只听原声") { _,_ -> originalOnly() } }
-        .setNegativeButton("取消", null)
-        .setPositiveButton(if (enabled) "保存" else "使用该音色", null)
-        .create()
-    private var submenu: AlertDialog? = null
+    private val page = PlayerPage(activity,if (book) "听书音色" else "默认配音")
+    private val dialog = page.dialog
+    private var submenu: Dialog? = null
+    private val save = page.end.apply {
+        text = if (enabled) "保存" else "启用"
+        visibility = android.view.View.VISIBLE
+    }
+    init {
+        content.setBackgroundResource(R.drawable.panel)
+        content.setPadding(page.dp(16),page.dp(16),page.dp(16),page.dp(16))
+        page.content.addView(content)
+        if (enabled) page.content.addView(page.action("只听视频原声").apply {
+            setOnClickListener { originalOnly(); dialog.dismiss() }
+        })
+    }
     private var candidate: ChineseSpeech? = null
     private var choice = selection
     @Volatile private var previewId = 0
@@ -59,7 +66,7 @@ class VoicePicker(
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "voice-preview").apply { isDaemon = true }
     }
-    private val save get() = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+
 
     fun show() {
         dialog.setOnDismissListener {
@@ -76,7 +83,7 @@ class VoicePicker(
             worker.shutdown()
             onClose()
         }
-        dialog.show()
+        page.show()
         engineButton.setOnClickListener {
             val localPacks = PersonalVoices.favorites + VoicePackCatalog.packs.filter { store.installedDir(it) != null }
             val ids: List<String?> = services.voices.map { it.engine } + listOf(null) + engines.keys.sortedBy { engines[it] } + localPacks.map { localEngine(it.id) }
@@ -166,19 +173,9 @@ class VoicePicker(
     }
 
     private fun choose(title: String, labels: List<String>, index: Int, hint: String? = null, select: (Int) -> Unit) {
-        submenu = AlertDialog.Builder(activity).setTitle(title)
-            .apply {
-                if (hint != null) setView(TextView(activity).apply {
-                    text = hint
-                    textSize = 13f
-                    val pad = (24 * resources.displayMetrics.density).toInt()
-                    setPadding(pad,pad/3,pad,pad/3)
-                })
-            }
-            .setSingleChoiceItems(labels.toTypedArray(), index) { d, i ->
-                d.dismiss()
-                select(i)
-            }.setNegativeButton("取消", null).show()
+        val picker = ChoicePage(activity,title,labels,index,hint)
+        submenu = picker.dialog
+        picker.show(choose=select)
     }
 
     private fun connect(newChoice: VoiceChoice) {

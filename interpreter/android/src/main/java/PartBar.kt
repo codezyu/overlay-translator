@@ -52,7 +52,7 @@ internal class PartBar(private val host: Activity, private val root: View, priva
     private val auto = root.findViewById<Switch>(R.id.part_next)
     private var bound: Clip? = null
     private var source: BookSource? = null
-    private var dialog: AlertDialog? = null
+    private var dialog: android.app.Dialog? = null
     init {
         if (!questions) {
             val prefs = host.getSharedPreferences("parts",0)
@@ -131,21 +131,22 @@ internal class PartBar(private val host: Activity, private val root: View, priva
             else -> index
         }
         val heading = if (collection) list.title else "选择分 P"
-        dialog = AlertDialog.Builder(host).setTitle(if (list.complete) heading else "$heading · 仅显示可用集")
-            .setSingleChoiceItems(labels.toTypedArray(),current) { d,chosen ->
-                d.dismiss()
-                if (bound != clip) return@setSingleChoiceItems
-                if (combine && chosen == 0) {
-                    if (current == 0) return@setSingleChoiceItems
-                    dialog = AlertDialog.Builder(host).setTitle("合并$scope？")
-                        .setMessage("总时长 ${mediaTime(list.parts.sumOf { it.clip.durationMs })}。优先复用字幕和识别结果，缺少字幕时按当前设置识别，可能消耗流量和云端额度。")
-                        .setPositiveButton("开始提取") { _,_ -> if (bound == clip) select(list.combined()) }
-                        .setNegativeButton("取消",null).show()
-                } else {
-                    continueSeason = list.season
-                    source = list
-                    if (chosen != current) select(list.parts[if (combine) chosen-1 else chosen].clip)
-                }
-            }.setNegativeButton("取消",null).show()
+        val picker = ChoicePage(host,if (collection) "合集选集" else heading,labels,current,
+            if (!list.complete) "$heading · 仅显示可用集" else if (collection) heading else null)
+        dialog = picker.dialog
+        picker.show { chosen ->
+            if (bound != clip) return@show
+            if (combine && chosen == 0) {
+                if (current == 0) return@show
+                dialog = AlertDialog.Builder(host).setTitle("合并$scope？")
+                    .setMessage("总时长 ${mediaTime(list.parts.sumOf { it.clip.durationMs })}。优先复用字幕和识别结果，缺少字幕时按当前设置识别，可能消耗流量和云端额度。")
+                    .setPositiveButton("开始提取") { _,_ -> if (bound == clip) select(list.combined()) }
+                    .setNegativeButton("取消",null).show()
+            } else {
+                continueSeason = list.season
+                source = list
+                if (chosen != current) select(list.parts[if (combine) chosen-1 else chosen].clip)
+            }
+        }
     }
 }
