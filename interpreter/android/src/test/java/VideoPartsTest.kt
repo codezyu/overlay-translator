@@ -21,7 +21,35 @@ class VideoPartsTest {
         end.playing()
         assertFalse(end.consume(true,false))
         assertFalse(end.consume(false,false))
-        assertEquals("bvid=BV1qW4y1a7fU&cid=30&page=2",last.playerParams)
+        assertEquals("bvid=BV1qW4y1a7fU&cid=30&p=2",last.playerParams)
+    }
+
+    @Test fun selectedFifthPageRejectsSecondAndContinuesToSixth() {
+        val id = "BV1mD421V76j"
+        val second = Clip(id,1482872201L,"P2 · 经济学简介",730000)
+        val fifth = Clip(id,1482872236L,"P5 · 宏观经济",824000)
+        val sixth = Clip(id,1482872259L,"P6 · 生产力与增长",512000)
+        val list = BookSource("经济学",listOf(second,fifth,sixth).map { BookPart(it,it.title) })
+        assertTrue(fifth.wrongPart(second.cid,824000,list.parts))
+        assertTrue(fifth.wrongPart(fifth.cid,730400,list.parts))
+        assertFalse(fifth.wrongPart(0L,824300,list.parts))
+        assertTrue(fifth.pageUrl.contains("bvid=$id&p=5&"))
+        assertEquals(sixth,list.nextAfter(fifth))
+    }
+
+    @Test fun boundedAutoplayAndStalledNarration() {
+        val start = AutoStart()
+        assertTrue(start.request(0))
+        assertFalse(start.request(800))
+        assertTrue(start.request(1200))
+        assertTrue(start.request(2400))
+        assertFalse(start.request(3600))
+        assertTrue(start.exhausted(3600))
+        val end = PartEnd()
+        end.playing()
+        assertFalse(end.consume(false,true,50))
+        assertTrue(end.consume(false,true,15050))
+        assertFalse(end.consume(false,false,15051))
     }
 
     @Test fun preloadOnlyNearEndWithKnownDuration() {
@@ -30,7 +58,7 @@ class VideoPartsTest {
         assertFalse(shouldPrepareNext(29999,60000))
         assertTrue(shouldPrepareNext(30000,60000))
         assertFalse(shouldPrepareNext(60000,60000))
-        assertTrue(last.playerUrl.endsWith("cid=30&page=2&autoplay=0&danmaku=0"))
+        assertTrue(last.playerUrl.endsWith("cid=30&p=2&autoplay=0&danmaku=0"))
     }
 
     @Test fun followsPageOrderWithoutWrap() {

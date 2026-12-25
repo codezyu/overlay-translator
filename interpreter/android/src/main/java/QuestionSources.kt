@@ -109,7 +109,7 @@ internal class QuestionSources(private val host: Activity, private val loginChan
                 return
             }
             hint.text = "正在定位原片…"
-            web.loadUrl("https://player.bilibili.com/player.html?${if (memberPage == null) clip.playerParams else clip.params+"&page="+memberPage}&autoplay=0&danmaku=0&t=${requireNotNull(quote).start/1000}")
+            web.loadUrl("https://player.bilibili.com/player.html?${if (memberPage == null) clip.playerParams else clip.params+"&p="+memberPage}&autoplay=0&danmaku=0&t=${requireNotNull(quote).start/1000}")
         }
         if (clip != null && quote != null) {
             root.addView(page.text(quote.text,17f,"#F5F8FF").apply { setTextIsSelectable(true) })

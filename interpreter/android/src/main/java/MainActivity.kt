@@ -192,6 +192,7 @@ class MainActivity : Activity() {
         PartBar(this,findViewById(R.id.player_parts),false) { item -> choosePart(item,false) }
     }
     private var startNext = false
+    private var autoStart = AutoStart()
     private var rewindNext = false
     private var prepared: Pair<Clip,WebView>? = null
     private var partEnd = PartEnd()
@@ -202,7 +203,8 @@ class MainActivity : Activity() {
     }
 
     private fun advancePart(finishing: Boolean): Boolean {
-        if (opening || login || !partEnd.consume(playbackState.userPaused,finishing)) return false
+        if (opening || login || clip?.let(partBar::next) == null ||
+            !partEnd.consume(playbackState.userPaused,finishing,SystemClock.elapsedRealtime())) return false
         val next = clip?.let(partBar::advance) ?: return false
         choosePart(next,true)
         return true
@@ -371,7 +373,7 @@ class MainActivity : Activity() {
             titleView.text = "请在 B 站页面登录，完成后返回播放器"
             web.loadUrl("https://passport.bilibili.com/login")
         }
-        web = configurePlayer(findViewById(R.id.web),false)
+        web = configurePlayer(findViewById(R.id.web))
         action(R.id.back_to_player) {
             CookieManager.getInstance().flush()
             refreshLoginState()
@@ -796,10 +798,11 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configurePlayer(player: WebView, preload: Boolean) = player.apply {
+    private fun configurePlayer(player: WebView) = player.apply {
         settings.javaScriptEnabled=true
         settings.domStorageEnabled=true
-        settings.mediaPlaybackRequiresUserGesture=preload
+        // WebView latches the gesture policy on navigation. The URL disables autoplay.
+        settings.mediaPlaybackRequiresUserGesture=false
         settings.allowFileAccess=false
         settings.allowContentAccess=false
         CookieManager.getInstance().setAcceptCookie(true)
@@ -824,8 +827,7 @@ class MainActivity : Activity() {
         if (prepared?.first != next) discardPrepared()
         if (next == null || prepared != null || !foreground || !stable ||
             !shouldPrepareNext(time,duration)) return
-        // Keep this player detached and gesture-gated until the handoff.
-        val view = configurePlayer(WebView(this),true)
+        val view = configurePlayer(WebView(this))
         prepared = next to view
         view.loadUrl(next.playerUrl)
     }
@@ -839,13 +841,13 @@ class MainActivity : Activity() {
         stage.removeView(old)
         web = view
         view.id = R.id.web
-        view.settings.mediaPlaybackRequiresUserGesture = false
         stage.addView(view,old.layoutParams)
         old.destroy()
         return true
     }
 
-    private fun openPlayer(item:Clip, fresh:Boolean) {
+    private fun openPlayer(item:Clip, fresh:Boolean, byPage:Boolean = false) {
+        autoStart = AutoStart()
         session.invalidate()
         seekControls.reset()
         playerRetry = false
@@ -855,7 +857,7 @@ class MainActivity : Activity() {
         if (!fresh || !startNext || !promotePrepared(item)) {
             discardPrepared()
             web.stopLoading()
-            web.loadUrl(item.playerUrl)
+            web.loadUrl(if (byPage) item.pageUrl else item.playerUrl)
         }
         wakeClock()
         findViewById<Button>(R.id.play).apply { isEnabled = false; text = "加载中" }
@@ -923,8 +925,9 @@ class MainActivity : Activity() {
                 !audio.ended && !catchUp.holding,catchUp.holding,voice,multiSpeaker)
         } else voice.pause()
         audio.play(!catchUp.holding && !audio.ended)
-        if (audio.ended && !(enabledVoice && voice.finishing(time))) {
-            if (advancePart(false)) return
+        if (audio.ended) {
+            val finishing = enabledVoice && voice.finishing(time)
+            if (advancePart(finishing) || finishing) return
             playbackState.abandonBackground()
             backgroundPlayback(false)
         }
@@ -955,7 +958,7 @@ class MainActivity : Activity() {
         override fun run(){
             if (!foreground && backgroundAudio.active) {
                 if (serviceActive) backgroundTick()
-            } else if (voicePicker == null && (foreground || serviceActive)) js(if (rewindNext && startNext) PlayerScript.rewind else ""){ raw ->
+            } else if (!playerRetry && voicePicker == null && (foreground || serviceActive)) js(if (rewindNext && startNext) PlayerScript.rewind else ""){ raw ->
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
@@ -969,9 +972,28 @@ class MainActivity : Activity() {
                     missingPlayer()
                     return@js
                 }
+                val mediaCid = data.optLong("mediaCid")
+                val expected = clip ?: return@js
+                val rawDuration = data.optDouble("d", 0.0)
+                val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
+                if (!data.optBoolean("seekBusy") && expected.wrongPart(mediaCid,durationMs,partBar.siblings())) {
+                    // Never save the other episode's time or feed it to the narrator.
+                    voice.pause()
+                    js("v.pause()")
+                    discardPrepared()
+                    if (!retried) openPlayer(expected,false,byPage=true)
+                    else {
+                        playerRetry = true
+                        startNext = false
+                        backgroundPlayback(false)
+                        playback.text = "视频与字幕分集不一致，已暂停朗读"
+                        findViewById<Button>(R.id.play).apply { isEnabled = true; text = "重载视频" }
+                    }
+                    return@js
+                }
                 rewindNext = false
                 loadStarted = 0L
-                retried = false
+                if (!data.optBoolean("seekBusy")) retried = false
                 playerRetry = false
                 val actual = (data.getDouble("t")*1000).toLong()
                 val ended = data.getBoolean("ended")
@@ -1016,13 +1038,11 @@ class MainActivity : Activity() {
                 }
                 findViewById<View>(R.id.original_video).visibility =
                     if (scriptHold && !allowOriginal) View.VISIBLE else View.GONE
-                val rawDuration = data.optDouble("d", 0.0)
-                val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
                 prepareNext(shownTime,durationMs,running && !dropping && !ended)
                 val clock = mediaTime(shownTime) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
                 val status = if (phase == "暂停" || phase == "播放") clock else "$phase  ·  $clock"
                 seekControls.update(shownTime,durationMs,status)
-                if (scriptHold || data.optBoolean("seekBusy") || !session.scriptReady(script,time,currentOptions.waitAll,allowOriginal)) voice.pause()
+                if (restoring || scriptHold || data.optBoolean("seekBusy") || !session.scriptReady(script,time,currentOptions.waitAll,allowOriginal)) voice.pause()
                 else track?.let {
                     val sync = session.synchronize(it,time,durationMs,videoRate,seekCount,ended,
                         enabledVoice,running,held,voice,multiSpeaker)
@@ -1049,11 +1069,17 @@ class MainActivity : Activity() {
                 }
                 if (running && !ended) partEnd.playing()
                 if (startNext && !data.optBoolean("seekBusy") && !ended && !playbackState.userPaused) {
-                    startNext = false
-                    playbackState.userPlayedInApp(SystemClock.elapsedRealtime())
-                    backgroundPlayback(true)
-                    if (paused) js(PLAY_VIDEO)
-                    return@js
+                    val now = SystemClock.elapsedRealtime()
+                    if (running || scriptHold || held) startNext = false
+                    else if (paused && autoStart.request(now)) {
+                        playbackState.userPlayedInApp(now)
+                        backgroundPlayback(true)
+                        js(PLAY_VIDEO)
+                        return@js
+                    } else if (paused && autoStart.exhausted(now)) {
+                        startNext = false
+                        playback.text = "自动播放未启动，请点播放"
+                    }
                 }
                 val finishing = ended && enabledVoice && voice.finishing(time)
                 if (ended && !restoring && advancePart(finishing)) return@js

@@ -17,7 +17,7 @@ class CollectionTest {
         val a = video.parts.first().clip
         val b = video.nextAfter(a)!!
         val c = video.nextAfter(b)!!
-        assertEquals("bvid=BV1utSFzZEr2&cid=44&page=2",c.playerParams)
+        assertEquals("bvid=BV1utSFzZEr2&cid=44&p=2",c.playerParams)
         assertNull(video.nextAfter(c))
         val member = video.forMember(b.id)!!
         assertEquals(2,member.parts.size)

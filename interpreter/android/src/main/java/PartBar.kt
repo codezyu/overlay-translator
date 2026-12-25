@@ -23,7 +23,7 @@ internal object PartCatalog {
 
 // Only the local questions database uses this ID. Network calls always use a real part.
 internal val Clip.playerParams get() = params + (title.substringBefore(" · ").removePrefix("P")
-    .toIntOrNull()?.takeIf { it > 0 }?.let { "&page=$it" } ?: "")
+    .toIntOrNull()?.takeIf { it > 0 }?.let { "&p=$it" } ?: "")
 
 internal val Clip.playerUrl get() =
     "https://player.bilibili.com/player.html?${playerParams}&autoplay=0&danmaku=0"
@@ -31,11 +31,41 @@ internal val Clip.playerUrl get() =
 internal fun shouldPrepareNext(time: Long, duration: Long) =
     time >= 1000L && duration - time in 1L..30000L
 
+internal fun Clip.wrongPart(cidSeen: Long, duration: Long, siblings: List<BookPart>): Boolean {
+    if (cidSeen > 0 && cidSeen != cid) return true
+    if (durationMs <= 0 || duration <= 0 || kotlin.math.abs(duration-durationMs) < 5000) return false
+    // The URL may still describe the requested part when the actual stream changed.
+    return siblings.any { it.clip.id == id && it.clip.cid != cid && it.clip.durationMs > 0 &&
+        kotlin.math.abs(it.clip.durationMs-duration) <= 1500 }
+}
+
+internal val Clip.pageUrl get() = playerParams.substringAfter("&p=","").toIntOrNull()?.let {
+    "https://player.bilibili.com/player.html?bvid=$id&p=$it&autoplay=0&danmaku=0"
+} ?: playerUrl
+
+internal class AutoStart {
+    private var attempts = 0
+    private var retryAt = 0L
+    fun request(now: Long): Boolean {
+        if (attempts >= 3 || now < retryAt) return false
+        attempts++
+        retryAt = now + 1200
+        return true
+    }
+    fun exhausted(now: Long) = attempts >= 3 && now >= retryAt
+}
+
 internal class PartEnd {
     private var played = false
-    fun playing() { played = true }
-    fun consume(paused: Boolean, finishing: Boolean): Boolean {
-        if (!played || finishing) return false
+    private var waitingSince: Long? = null
+    fun playing() { played = true; waitingSince = null }
+    fun consume(paused: Boolean, finishing: Boolean, now: Long = 0L): Boolean {
+        if (!played) return false
+        if (finishing && !paused) {
+            // A missing final synthesis result must not block the playlist indefinitely.
+            val since = waitingSince ?: now.also { waitingSince = it }
+            if (now - since < 15000L) return false
+        }
         played = false
         return !paused
     }
@@ -73,6 +103,7 @@ internal class PartBar(private val host: Activity, private val root: View, priva
         }
     }
     fun next(clip: Clip) = if (auto.isChecked && bound == clip) following else null
+    fun siblings() = source?.parts.orEmpty()
 
     fun advance(clip: Clip): Clip? {
         val next = next(clip) ?: return null

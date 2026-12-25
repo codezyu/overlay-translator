@@ -49,6 +49,8 @@ object PlayerScript {
                 if(!isNaN(t)&&(Math.abs(v.volume-t)>0.001||v.muted!==(t<=0))){v.volume=t;v.muted=(t<=0)}};
             v.addEventListener('play',()=>{delete v.dataset.scriptHold;delete v.dataset.hold;delete v.dataset.playError;syncVol()});
             v.addEventListener('volumechange',syncVol);
+            v.addEventListener('ended',()=>{v.dataset.finished='1'});
+            for(const event of ['play','seeking'])v.addEventListener(event,()=>{delete v.dataset.finished});
             for(const event of ['seeking','ended'])v.addEventListener(event,()=>{delete v.dataset.scriptHold;delete v.dataset.hold});
             v.addEventListener('seeked',()=>{
                 v.dataset.jumps=String(+v.dataset.jumps+1);
@@ -59,6 +61,19 @@ object PlayerScript {
             const invalid=target>0&&Number.isFinite(v.duration)&&v.duration>0&&target>=v.duration;
             const manual=!!v.dataset.manualSeek;
             const now=performance.now();
+            // A restored media position can change before our seeked listener runs.
+            // Count clock discontinuities too, but never infer a jump from a slow poll.
+            if(!v.seeking && v.readyState>=1 && !v.ended){
+                const last=v.__interpClock;
+                if(last && last.jumps===v.dataset.jumps){
+                    const delta=v.currentTime-last.time;
+                    const elapsed=(now-last.at)/1000;
+                    const limit=elapsed*Math.max(last.rate,v.playbackRate)+1.5;
+                    if(delta < -0.5 || delta > limit)
+                        v.dataset.jumps=String(+v.dataset.jumps+1);
+                }
+                v.__interpClock={time:v.currentTime,at:now,rate:v.playbackRate,jumps:v.dataset.jumps};
+            }
             const attempts=+(v.dataset.restoreAttempts||0);
             const retryDue=!attempts || now-(+v.dataset.restoreAt)>1000;
             if(target>0&&!manual&&!invalid&&!v.ended&&v.readyState>=1&&!v.seeking&&
@@ -68,6 +83,12 @@ object PlayerScript {
                 try{v.currentTime=target}catch(e){}
             }
             $cmd;
-            return JSON.stringify({manualSeek:manual,invalidResume:invalid,seekBusy:v.seeking||v.readyState<1,restoreFailed:attempts>=3&&retryDue,dropped:v.getVideoPlaybackQuality?.().droppedVideoFrames||0,buffering:!v.paused&&!v.seeking&&v.readyState<3,t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended,paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
+            let mediaCid=0;
+            const stream=(v.currentSrc||'').split('?')[0].match(/\/upgcxcode\/\d+\/\d+\/(\d+)\/\1-/);
+            if(stream) mediaCid=Number(stream[1]);
+            if(!mediaCid)try{mediaCid=Number(window.player?.getVideoInfo?.()?.cid)||0}catch(e){}
+            if(!mediaCid)try{mediaCid=Number(new URL(location.href).searchParams.get('cid'))||0}catch(e){}
+            if(v.readyState<1 || v.seeking) mediaCid=0;
+            return JSON.stringify({mediaCid,manualSeek:manual,invalidResume:invalid,seekBusy:v.seeking||v.readyState<1,restoreFailed:attempts>=3&&retryDue,dropped:v.getVideoPlaybackQuality?.().droppedVideoFrames||0,buffering:!v.paused&&!v.seeking&&v.readyState<3,t:v.currentTime,scriptHold:!!v.dataset.scriptHold&&v.paused,held:!!v.dataset.hold&&v.paused,ended:v.ended||(v.paused&&!!v.dataset.finished),paused:v.paused,error:v.paused?v.dataset.playError:'',p:v.paused||v.ended||v.seeking||v.readyState<3,r:v.playbackRate,n:+v.dataset.jumps,a:v.muted?0:v.volume,d:Number.isFinite(v.duration)?v.duration:0})
         })()"""
 }
