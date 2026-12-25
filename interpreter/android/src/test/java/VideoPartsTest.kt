@@ -24,6 +24,15 @@ class VideoPartsTest {
         assertEquals("bvid=BV1qW4y1a7fU&cid=30&page=2",last.playerParams)
     }
 
+    @Test fun preloadOnlyNearEndWithKnownDuration() {
+        assertFalse(shouldPrepareNext(1000,0))
+        assertFalse(shouldPrepareNext(999,6000))
+        assertFalse(shouldPrepareNext(29999,60000))
+        assertTrue(shouldPrepareNext(30000,60000))
+        assertFalse(shouldPrepareNext(60000,60000))
+        assertTrue(last.playerUrl.endsWith("cid=30&page=2&autoplay=0&danmaku=0"))
+    }
+
     @Test fun followsPageOrderWithoutWrap() {
         assertEquals(last,video.nextAfter(first))
         assertNull(video.nextAfter(last))

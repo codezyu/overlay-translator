@@ -2,6 +2,17 @@ package app.interpreter.bili
 
 // Player DOM access stays on the allowlisted Bilibili page.
 object PlayerScript {
+    const val rewind = """
+        if(!manual && !window.__interpGesture){
+            if(v.readyState<1 || v.seeking)return JSON.stringify({rewinding:true});
+            if(v.currentTime>0.1 || v.ended){
+                v.pause();
+                try{v.currentTime=0}catch(e){}
+                return JSON.stringify({rewinding:true});
+            }
+        }
+    """
+
     // Preserve the video's actual state, including a temporary wait for
     // narration. A user pause must survive an explicit seek.
     fun seek(ms: Long, canResume: Boolean): String {

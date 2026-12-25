@@ -25,6 +25,12 @@ internal object PartCatalog {
 internal val Clip.playerParams get() = params + (title.substringBefore(" · ").removePrefix("P")
     .toIntOrNull()?.takeIf { it > 0 }?.let { "&page=$it" } ?: "")
 
+internal val Clip.playerUrl get() =
+    "https://player.bilibili.com/player.html?${playerParams}&autoplay=0&danmaku=0"
+
+internal fun shouldPrepareNext(time: Long, duration: Long) =
+    time >= 1000L && duration - time in 1L..30000L
+
 internal class PartEnd {
     private var played = false
     fun playing() { played = true }
@@ -51,7 +57,12 @@ internal class PartBar(private val host: Activity, private val root: View, priva
     private var continueSeason = 0L
     private val auto = root.findViewById<Switch>(R.id.part_next)
     private var bound: Clip? = null
+    private var following: Clip? = null
     private var source: BookSource? = null
+        set(value) {
+            field = value
+            following = bound?.let { value?.nextAfter(it) }
+        }
     private var dialog: android.app.Dialog? = null
     init {
         if (!questions) {
@@ -61,7 +72,14 @@ internal class PartBar(private val host: Activity, private val root: View, priva
             auto.setOnCheckedChangeListener { _,enabled -> prefs.edit().putBoolean("next",enabled).apply() }
         }
     }
-    fun next(clip: Clip) = if (auto.isChecked && bound == clip) source?.nextAfter(clip) else null
+    fun next(clip: Clip) = if (auto.isChecked && bound == clip) following else null
+
+    fun advance(clip: Clip): Clip? {
+        val next = next(clip) ?: return null
+        // A collection may alternate between single-page and multi-page videos.
+        continueSeason = source?.season ?: 0L
+        return next
+    }
 
     fun bind(clip: Clip?) {
         if (clip == bound) return

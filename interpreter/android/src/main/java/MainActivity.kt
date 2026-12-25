@@ -192,6 +192,8 @@ class MainActivity : Activity() {
         PartBar(this,findViewById(R.id.player_parts),false) { item -> choosePart(item,false) }
     }
     private var startNext = false
+    private var rewindNext = false
+    private var prepared: Pair<Clip,WebView>? = null
     private var partEnd = PartEnd()
 
     private fun choosePart(item: Clip, automatic: Boolean) {
@@ -201,13 +203,15 @@ class MainActivity : Activity() {
 
     private fun advancePart(finishing: Boolean): Boolean {
         if (opening || login || !partEnd.consume(playbackState.userPaused,finishing)) return false
-        val next = clip?.let(partBar::next) ?: return false
+        val next = clip?.let(partBar::advance) ?: return false
         choosePart(next,true)
         return true
     }
 
     private fun resetSession(automatic: Boolean = false) {
         startNext = automatic
+        rewindNext = automatic
+        if (!automatic) discardPrepared()
         partEnd = PartEnd()
         partBar.bind(null)
         saveTime()
@@ -367,27 +371,7 @@ class MainActivity : Activity() {
             titleView.text = "请在 B 站页面登录，完成后返回播放器"
             web.loadUrl("https://passport.bilibili.com/login")
         }
-        web=findViewById<WebView>(R.id.web).apply {
-            settings.javaScriptEnabled=true
-            settings.domStorageEnabled=true
-            settings.mediaPlaybackRequiresUserGesture=false
-            settings.allowFileAccess=false
-            settings.allowContentAccess=false
-            CookieManager.getInstance().setAcceptCookie(true)
-            webViewClient=object: WebViewClient(){
-                override fun onPageFinished(view: WebView, url: String) {
-                    if (login) {
-                        CookieManager.getInstance().flush()
-                        refreshLoginState()
-                    }
-                }
-
-                override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
-                    val host=request.url.host.orEmpty()
-                    return request.url.scheme!="https" || !(host=="bilibili.com" || host.endsWith(".bilibili.com"))
-                }
-            }
-        }
+        web = configurePlayer(findViewById(R.id.web),false)
         action(R.id.back_to_player) {
             CookieManager.getInstance().flush()
             refreshLoginState()
@@ -660,6 +644,7 @@ class MainActivity : Activity() {
                     partBar.bind(it)
                     openPlayer(it,true)
                     if (startNext && !foreground && !playbackState.userPaused && serviceActive) {
+                        rewindNext = false
                         startNext = false
                         val now = SystemClock.elapsedRealtime()
                         playbackState.userPlayedInApp(now)
@@ -803,6 +788,63 @@ class MainActivity : Activity() {
     private var playerRetry = false
     private var loadStarted = 0L
     private var retried = false
+    private fun discardPrepared() {
+        val view = prepared?.second ?: return
+        prepared = null
+        view.stopLoading()
+        view.destroy()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configurePlayer(player: WebView, preload: Boolean) = player.apply {
+        settings.javaScriptEnabled=true
+        settings.domStorageEnabled=true
+        settings.mediaPlaybackRequiresUserGesture=preload
+        settings.allowFileAccess=false
+        settings.allowContentAccess=false
+        CookieManager.getInstance().setAcceptCookie(true)
+        webViewClient=object: WebViewClient(){
+            override fun onPageFinished(view: WebView, url: String) {
+                if (view === web && login) {
+                    CookieManager.getInstance().flush()
+                    refreshLoginState()
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
+                val host=request.url.host.orEmpty()
+                return request.url.scheme!="https" || !(host=="bilibili.com" || host.endsWith(".bilibili.com"))
+            }
+        }
+    }
+
+    private fun prepareNext(time: Long, duration: Long, stable: Boolean) {
+        if (prepared == null && !shouldPrepareNext(time,duration)) return
+        val next = clip?.let(partBar::next)
+        if (prepared?.first != next) discardPrepared()
+        if (next == null || prepared != null || !foreground || !stable ||
+            !shouldPrepareNext(time,duration)) return
+        // Keep this player detached and gesture-gated until the handoff.
+        val view = configurePlayer(WebView(this),true)
+        prepared = next to view
+        view.loadUrl(next.playerUrl)
+    }
+
+    private fun promotePrepared(item: Clip): Boolean {
+        val (expected, view) = prepared ?: return false
+        if (expected != item || !isPlayerPage(view.url)) return false
+        prepared = null
+        val stage = findViewById<FrameLayout>(R.id.stage)
+        val old = web
+        stage.removeView(old)
+        web = view
+        view.id = R.id.web
+        view.settings.mediaPlaybackRequiresUserGesture = false
+        stage.addView(view,old.layoutParams)
+        old.destroy()
+        return true
+    }
+
     private fun openPlayer(item:Clip, fresh:Boolean) {
         session.invalidate()
         seekControls.reset()
@@ -810,9 +852,12 @@ class MainActivity : Activity() {
         retried = !fresh
         loadStarted = SystemClock.elapsedRealtime()
         if (videoMs > 0 && resumePoint.pending == 0L && !mediaEnded) resumePoint = ResumePoint(videoMs)
-        web.stopLoading()
+        if (!fresh || !startNext || !promotePrepared(item)) {
+            discardPrepared()
+            web.stopLoading()
+            web.loadUrl(item.playerUrl)
+        }
         wakeClock()
-        web.loadUrl("https://player.bilibili.com/player.html?${item.playerParams}&autoplay=0&danmaku=0")
         findViewById<Button>(R.id.play).apply { isEnabled = false; text = "加载中" }
         playback.text = if (fresh) "正在加载 B 站视频" else "正在重试加载视频"
     }
@@ -910,7 +955,7 @@ class MainActivity : Activity() {
         override fun run(){
             if (!foreground && backgroundAudio.active) {
                 if (serviceActive) backgroundTick()
-            } else if (voicePicker == null && (foreground || serviceActive)) js(""){ raw ->
+            } else if (voicePicker == null && (foreground || serviceActive)) js(if (rewindNext && startNext) PlayerScript.rewind else ""){ raw ->
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
@@ -920,6 +965,11 @@ class MainActivity : Activity() {
                     voice.pause()
                     return@js
                 }
+                if (data.optBoolean("rewinding")) {
+                    missingPlayer()
+                    return@js
+                }
+                rewindNext = false
                 loadStarted = 0L
                 retried = false
                 playerRetry = false
@@ -968,6 +1018,7 @@ class MainActivity : Activity() {
                     if (scriptHold && !allowOriginal) View.VISIBLE else View.GONE
                 val rawDuration = data.optDouble("d", 0.0)
                 val durationMs = if (rawDuration.isFinite() && rawDuration > 0.0) (rawDuration * 1000).toLong() else 0L
+                prepareNext(shownTime,durationMs,running && !dropping && !ended)
                 val clock = mediaTime(shownTime) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
                 val status = if (phase == "暂停" || phase == "播放") clock else "$phase  ·  $clock"
                 seekControls.update(shownTime,durationMs,status)
@@ -1141,6 +1192,7 @@ class MainActivity : Activity() {
         backgroundAudio.close()
         voice.close()
         timer.removeCallbacksAndMessages(null);worker.shutdownNow();analysisWorker.shutdownNow()
+        discardPrepared()
         web.stopLoading();web.destroy();super.onDestroy()
     }
 
