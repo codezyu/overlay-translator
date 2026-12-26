@@ -3,6 +3,11 @@ package app.interpreter.bili
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.view.*
 import android.widget.*
 
@@ -17,6 +22,9 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
     var displaySpeakers: IntArray? = null
     private val subtitleRows = mutableListOf<TextView>()
     private var scrollTarget: Pair<Int, Boolean>? = null
+    private val hints = host.getSharedPreferences("subtitle-hints",0)
+    private var hinted = hints.getBoolean("speaker",false)
+    private var correction: AlertDialog? = null
     private val subtitlePreDraw = ViewTreeObserver.OnPreDrawListener {
         val pending = scrollTarget
         scrollTarget = null
@@ -38,6 +46,7 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
     }
 
     fun clearSubtitles() {
+        correction?.dismiss()
         subtitleTrack = null
         displaySpeakers = null
         subtitleFirst = 0
@@ -66,35 +75,50 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
             owners[pos] = pos
             val marked = multiSpeaker.marked(t,i)
             var end = minOf(t.sentenceEnd(i,displaySpeakers),subtitleFirst+subtitleRows.lastIndex)
-            for (n in i+1..end) if (multiSpeaker.marked(t,n) != marked) { end = n-1; break }
+            val id = multiSpeaker.speakerAt(i)
+            for (n in i+1..end) {
+                if (multiSpeaker.marked(t,n) != marked || multiSpeaker.speakerAt(n) != id) {
+                    end = n-1
+                    break
+                }
+            }
             through = end
             val text = (i..end).joinToString("") { t.lines[it] }.ifBlank { "…" }
-            if (subtitleRows[pos].text.toString() != text) subtitleRows[pos].text = text
-            val button = (subtitleList.getChildAt(pos) as LinearLayout).getChildAt(1) as TextView
-            val id = multiSpeaker.speakerAt(i)
-            button.visibility = if (id >= 0 && multiSpeaker.config.max > 1) View.VISIBLE else View.GONE
-            if (button.visibility != View.VISIBLE) continue
-            val label = multiSpeaker.speakerLabel(id)
-            val styleKey = Triple(id,marked,label to end)
-            if (button.tag == styleKey) continue
-            button.tag = styleKey
-            button.background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 12f * host.resources.displayMetrics.density
-                setColor(if (marked) UiColors.selected else UiColors.control)
+            val row = subtitleRows[pos]
+            if (id < 0 || multiSpeaker.config.max <= 1) {
+                if (row.movementMethod != null) {
+                    row.movementMethod = null
+                    row.setOnLongClickListener(null)
+                    row.isLongClickable = false
+                    row.isClickable = false
+                }
+                if (row.text.toString() != text) row.text = text
+                continue
             }
-            button.text = label.take(6) + "\n" + if (marked) "↶ 撤销" else "错了"
-            button.contentDescription = if (marked) "撤销角色纠正，$label" else "说话人不是$label，纠正角色"
-            button.setTextColor(if (marked) UiColors.accent else UiColors.muted)
-            button.setOnClickListener {
-                val choices = multiSpeaker.alternatives(id)
-                when {
-                    marked -> multiSpeaker.correct(t,i,end,id,null)
-                    choices.size == 1 -> multiSpeaker.correct(t,i,end,id,choices.single())
-                    choices.isNotEmpty() -> AlertDialog.Builder(host).setTitle("这句话是谁说的？")
-                        .setItems(choices.map { "${it+1} · ${multiSpeaker.speakerLabel(it)}" }.toTypedArray()) { _,n ->
-                            multiSpeaker.correct(t,i,end,id,choices[n])
-                        }.setNegativeButton("取消",null).show()
-                    else -> Toast.makeText(host,"请先在音色与角色中设置其他角色",Toast.LENGTH_SHORT).show()
+            val label = multiSpeaker.speakerLabel(id)
+            val prefix = "$label："
+            val value = prefix + text
+            if (row.text.toString() == value && row.movementMethod != null && row.tag == SpeakerTag(id,end,marked)) continue
+            row.tag = SpeakerTag(id,end,marked)
+            fun select() = chooseSpeaker(t,i,end,id,label,marked)
+            val name = object : ClickableSpan() {
+                override fun updateDrawState(ds: TextPaint) {
+                    ds.color = UiColors.accent
+                    ds.isUnderlineText = false
+                    ds.isFakeBoldText = true
+                }
+                override fun onClick(widget: View) = select()
+            }
+            row.movementMethod = LinkMovementMethod.getInstance()
+            row.text = SpannableString(value).apply {
+                setSpan(name,0,prefix.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            row.setOnLongClickListener { select(); true }
+            if (!hinted) row.post {
+                if (!hinted && row.isShown && row.movementMethod != null && row.getGlobalVisibleRect(android.graphics.Rect())) {
+                    hinted = true
+                    hints.edit().putBoolean("speaker",true).apply()
+                    Toast.makeText(host,"说话人不对？点名字或长按字幕即可更换",Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -104,14 +128,28 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
         }
     }
 
+    private data class SpeakerTag(val id: Int, val end: Int, val marked: Boolean)
+
+    private fun chooseSpeaker(t: Track, start: Int, end: Int, id: Int, label: String, marked: Boolean) {
+        if (correction?.isShowing == true || t !== currentTrack()) return
+        val choices = multiSpeaker.alternatives(id)
+        val names = choices.map(multiSpeaker::speakerLabel).toMutableList()
+        if (marked) names.add("恢复自动识别")
+        if (names.isEmpty()) {
+            Toast.makeText(host,"请先在音色与角色中设置其他角色",Toast.LENGTH_SHORT).show()
+            return
+        }
+        correction = AlertDialog.Builder(host).setTitle("这句话是谁说的？\n当前 · $label")
+            .setItems(names.toTypedArray()) { _,index ->
+                if (t === currentTrack()) multiSpeaker.correct(t,start,end,id,choices.getOrNull(index))
+            }.setNegativeButton("取消",null).show()
+    }
+
     private fun applySubtitleHighlight() {
         for ((pos, row) in subtitleRows.withIndex()) {
             val on = owners.getOrNull(subtitleFocus-subtitleFirst) == pos
             val size = if (on) 21f else 16f
-            if (row.tag != size) {
-                row.tag = size
-                row.textSize = size
-            }
+            row.textSize = size
             row.setTextColor(if (on) UiColors.accent else UiColors.muted)
             row.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
         }
@@ -155,19 +193,8 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
                     setLineSpacing(0f, 1.25f)
                     setPadding(0, pad, 0, pad)
                 }
-                val group = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
-                group.addView(row,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f))
-                val mark = TextView(host).apply {
-                    gravity = Gravity.CENTER
-                    textSize = 12f
-                    minHeight = pad*8
-                    setPadding(0,0,0,0)
-                    isFocusable = true
-                    setBackgroundResource(android.R.drawable.list_selector_background)
-                }
-                group.addView(mark,LinearLayout.LayoutParams(pad*12,LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(pad,pad/2,0,pad/2) })
-                subtitleList.addView(group, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                subtitleList.addView(row,LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT))
                 subtitleRows.add(row)
             }
             subtitleFocus = highlight

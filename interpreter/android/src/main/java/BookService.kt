@@ -22,7 +22,7 @@ class BookService : Service() {
         if (!writing && !speaking) { stopSelf(); return START_NOT_STICKY }
         val open=PendingIntent.getActivity(this,21,Intent(this,MainActivity::class.java).setAction(OPEN_BOOKS),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val note=Notification.Builder(this,"reading").setSmallIcon(android.R.drawable.ic_media_play)
+        val note=Notification.Builder(this,"reading").setSmallIcon(R.drawable.wave)
             .setContentTitle(if (speaking) "听书 · 正在朗读" else "听书 · 正在生成文章")
             .setContentText("点按返回听书").setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
         if (speaking) note.addAction(Notification.Action.Builder(null,"暂停",PendingIntent.getService(

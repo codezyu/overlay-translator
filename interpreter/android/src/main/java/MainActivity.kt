@@ -390,10 +390,10 @@ class MainActivity : Activity() {
                 titleView.text="请选择视频"
             }
         }
-        action(R.id.play) {
+        findViewById<ImageButton>(R.id.play).setOnClickListener {
             if (playerRetry) {
                 clip?.let { openPlayer(it,true) }
-                return@action
+                return@setOnClickListener
             }
             cancelHold()
             if (pauseAction) {
@@ -558,6 +558,20 @@ class MainActivity : Activity() {
         picker.show()
     }
 
+    private fun playControl(label: String, enabled: Boolean) {
+        val control = findViewById<ImageButton>(R.id.play)
+        control.isEnabled = enabled
+        if (control.contentDescription == label) return
+        control.contentDescription = label
+        control.tooltipText = label
+        control.setImageResource(when (label) {
+            "暂停" -> R.drawable.listen_pause
+            "重播", "重载视频" -> R.drawable.listen_replay
+            "加载中" -> R.drawable.listen_wait
+            else -> R.drawable.listen_play
+        })
+    }
+
     private fun resizeStage() {
         val stage = findViewById<View>(R.id.stage)
         if (stage.width == 0) return
@@ -603,7 +617,7 @@ class MainActivity : Activity() {
         updateOpenButton()
         titleView.visibility = View.VISIBLE
         pauseAction = false
-        findViewById<Button>(R.id.play).apply { isEnabled = false; this.text = "播放" }
+        playControl("播放",false)
         getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
         playerRetry = false
         web.stopLoading()
@@ -866,7 +880,7 @@ class MainActivity : Activity() {
             web.loadUrl(if (byPage) item.pageUrl else item.playerUrl)
         }
         wakeClock()
-        findViewById<Button>(R.id.play).apply { isEnabled = false; text = "加载中" }
+        playControl("加载中",false)
         playback.text = if (fresh) "正在加载 B 站视频" else "正在重试加载视频"
     }
 
@@ -881,8 +895,8 @@ class MainActivity : Activity() {
         } else {
             playerRetry = true
             startNext = false
-            findViewById<Button>(R.id.play).apply { isEnabled = true; text = "重载视频" }
-            playback.text = "播放器未载入，点左侧重试"
+            playControl("重载视频",true)
+            playback.text = "播放器未载入，点中间按钮重试"
         }
     }
 
@@ -993,7 +1007,7 @@ class MainActivity : Activity() {
                         startNext = false
                         backgroundPlayback(false)
                         playback.text = "视频与字幕分集不一致，已暂停朗读"
-                        findViewById<Button>(R.id.play).apply { isEnabled = true; text = "重载视频" }
+                        playControl("重载视频",true)
                     }
                     return@js
                 }
@@ -1039,10 +1053,7 @@ class MainActivity : Activity() {
                 playerPhase = phase
                 pauseAction = !ended && (!data.getBoolean("paused") || scriptHold || held)
                 val label = if (ended) "重播" else if (pauseAction) "暂停" else if (shownTime > 0) "继续播放" else "播放"
-                findViewById<Button>(R.id.play).apply {
-                    isEnabled = true
-                    if (text != label) text = label
-                }
+                playControl(label,true)
                 findViewById<View>(R.id.original_video).visibility =
                     if (scriptHold && !allowOriginal) View.VISIBLE else View.GONE
                 prepareNext(shownTime,durationMs,running && !dropping && !ended)
@@ -1060,7 +1071,6 @@ class MainActivity : Activity() {
                         VideoAction.NONE -> Unit
                     }
                     val pos=if(i<0)"间隔" else "第 ${i+1} 条"
-                    val speaker = multiSpeaker.speakerAt(i)
                     val mood = when (it.readings.getOrNull(i)?.tone) {
                         "question" -> " · 疑问"
                         "excited" -> " · 兴奋"
@@ -1069,8 +1079,7 @@ class MainActivity : Activity() {
                         "emphasis" -> " · 强调"
                         else -> ""
                     }
-                    val description="${it.language} · 共 ${it.bounds.size/2} 条 · $pos$mood" +
-                        if (speaker >= 0) " · ${multiSpeaker.speakerLabel(speaker)}" else ""
+                    val description="${it.language} · 共 ${it.bounds.size/2} 条 · $pos$mood"
                     if (caption.text != description) caption.text = description
                     subtitles.updateSubtitles(it, i)
                 }

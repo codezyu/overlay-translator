@@ -111,7 +111,7 @@ class PlaybackService : Service() {
                 Intent(context, PlaybackService::class.java).setAction(action),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             return Notification.Builder(context, CHANNEL)
-                .setSmallIcon(if (playing) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
+                .setSmallIcon(R.drawable.wave)
                 .setContentTitle(if (playing) "同传 · 正在播放" else "同传 · 已暂停")
                 .setContentText("点按返回播放器")
                 .setContentIntent(openPlayer(context))

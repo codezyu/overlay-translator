@@ -56,7 +56,7 @@ internal class QuestionNotifications(private val app: Context) {
     fun result(session: String, title: String, detail: String, turn: Int = 0) {
         if (!manager.areNotificationsEnabled()) return
         val notification = Notification.Builder(app,RESULTS)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.wave)
             .setContentTitle(title).setContentText(detail)
             .setStyle(Notification.BigTextStyle().bigText(detail))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -93,7 +93,7 @@ class QuestionService : Service() {
     }
     internal fun refresh() {
         val builder = Notification.Builder(this,WORK)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.wave)
             .setContentTitle("视频问答").setContentText(summary.ifBlank { "正在收尾" })
             .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(destination())
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)

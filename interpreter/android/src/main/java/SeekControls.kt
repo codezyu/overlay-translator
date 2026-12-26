@@ -35,8 +35,8 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
     private val label = host.findViewById<TextView>(R.id.playback)
     private val target = host.findViewById<View>(R.id.jump_time)
     private val hint = host.findViewById<View>(R.id.jump_hint)
-    private val back = host.findViewById<Button>(R.id.skip_back)
-    private val forward = host.findViewById<Button>(R.id.skip_forward)
+    private val back = host.findViewById<View>(R.id.skip_back)
+    private val forward = host.findViewById<View>(R.id.skip_forward)
     private val preview = SeekPreview()
     private var duration = 0L
     private var position = 0L
@@ -73,6 +73,8 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
         duration = 0
         position = 0
         preview.finish(true,0)
+        back.alpha = 0.3f
+        forward.alpha = 0.3f
         back.isEnabled = false
         forward.isEnabled = false
         bar.isEnabled = false
@@ -93,6 +95,8 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
         val available = duration > 0
         back.isEnabled = available && position > 0
         forward.isEnabled = available && position < duration-1
+        back.alpha = if (back.isEnabled) 1f else 0.3f
+        forward.alpha = if (forward.isEnabled) 1f else 0.3f
         bar.isEnabled = available
         target.isEnabled = available
         val max = lastSeekSecond(duration)
