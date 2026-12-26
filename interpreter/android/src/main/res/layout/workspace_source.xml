@@ -1,0 +1,21 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <LinearLayout android:id="@+id/empty" style="@style/Line" android:orientation="vertical" android:layout_marginTop="20dp">
+        <TextView android:id="@+id/source_title" style="@style/Intro" android:text="今天想听什么？"/>
+        <TextView android:id="@+id/source_hint" style="@style/Line" android:layout_marginTop="8dp" android:text="粘贴视频链接，或从 B 站分享给同传。"/>
+    </LinearLayout>
+    <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="12dp">
+        <FrameLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
+            android:background="@drawable/panel">
+            <EditText android:id="@+id/link" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:background="@null" android:paddingHorizontal="16dp" android:hint="@string/video_link_hint"
+                android:textColorHint="?attr/uiMuted" android:textSize="15sp" android:singleLine="true" android:saveEnabled="false"
+                android:inputType="textNoSuggestions" android:importantForAutofill="no" android:imeOptions="actionGo"/>
+            <ImageButton android:id="@+id/clear_link" android:layout_width="48dp" android:layout_height="48dp"
+                android:layout_gravity="end|center_vertical" android:src="@android:drawable/ic_menu_close_clear_cancel"
+                android:tint="?attr/uiMuted" android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/clear_video_link" android:visibility="gone"/>
+        </FrameLayout>
+        <Button android:id="@+id/load" style="@style/Action.Primary" android:layout_width="96dp" android:layout_weight="0" android:layout_marginStart="8dp" android:text="打开视频" android:enabled="false"/>
+    </LinearLayout>
+    <include layout="@layout/library_actions"/>
+</merge>

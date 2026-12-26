@@ -4,12 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.*
-import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 
@@ -21,7 +18,7 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     private fun view(id:Int)=root.findViewById<View>(id)
     private fun label(id:Int)=root.findViewById<TextView>(id)
     private fun View.show(value:Boolean) { visibility=if (value) View.VISIBLE else View.GONE }
-    private val link=root.findViewById<EditText>(R.id.book_link)
+    private val link=root.findViewById<EditText>(R.id.link)
     private val modes=root.findViewById<RadioGroup>(R.id.book_modes)
     private val shelf=root.findViewById<LinearLayout>(R.id.book_list)
     private val prefs=flow.prefs
@@ -31,15 +28,6 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     private var picker:VoicePicker?=null
     private var detail:PlayerPage?=null
     private var progress: ArticleProgress? = null
-    private var creating: Boolean? = null
-    private fun editor(show: Boolean) {
-        view(R.id.book_editor).show(show)
-        label(R.id.book_create).text = if (show) "收起" else "＋ 新建"
-        if (!show && link.hasFocus()) {
-            link.clearFocus()
-            host.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
-        }
-    }
     private var rows:List<Article>?=null
     private val buttons=mutableMapOf<String,Button>()
     private val listener:()->Unit={ render() }
@@ -48,26 +36,17 @@ internal class BookPage(private val host: Activity, private val root: View, priv
 
     init {
         library.bind(root,"听书") { receive(it,"") }
-        view(R.id.book_create).setOnClickListener {
-            creating = view(R.id.book_editor).visibility != View.VISIBLE
-            editor(creating == true)
-        }
+        label(R.id.source_title).setText(R.string.book_intro)
+        label(R.id.source_hint).setText(R.string.book_help)
+        label(R.id.load).setText(R.string.book_resolve)
+        bindVideoLink(link,view(R.id.clear_link),root.findViewById(R.id.load)) { configure() }
         link.setText(flow.link)
         modes.check(if (prefs.getBoolean("separate",true)) R.id.book_separate else R.id.book_combined)
         modes.setOnCheckedChangeListener { _,id ->
             prefs.edit().putBoolean("separate",id==R.id.book_separate).apply()
             configure()
         }
-        link.addTextChangedListener(object: TextWatcher {
-            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {}
-            override fun afterTextChanged(s:Editable?) { configure() }
-        })
-        link.setOnEditorActionListener { _,action,_ ->
-            if (action==EditorInfo.IME_ACTION_GO) { view(R.id.book_resolve).performClick(); true } else false
-        }
-        view(R.id.book_resolve).setOnClickListener { receive(link.text.toString(),"") }
-        view(R.id.book_setup).setOnClickListener { host.questionSettings(flow.settings,manage) { render() } }
+        view(R.id.load).setOnClickListener { receive(link.text.toString(),"") }
         view(R.id.book_prompt).setOnClickListener {
             edit("写作提示词",guide,BOOK_GUIDE) { prefs.edit().putString("guide",it).apply() }
         }
@@ -86,8 +65,8 @@ internal class BookPage(private val host: Activity, private val root: View, priv
         }
         view(R.id.book_write).setOnClickListener {
             if (flow.settings.options().account==null) {
-                toast("请先选择文本服务，听书与问答共用模型设置")
-                view(R.id.book_setup).performClick()
+                toast("请先在「问答与听书设置」选择文本服务")
+                host.questionSettings(flow.settings,manage) { render() }
             } else flow.start(modes.checkedRadioButtonId==R.id.book_separate && flow.source!!.parts.size>1,style,guide,budget)
         }
         view(R.id.book_cancel).setOnClickListener { flow.cancel() }
@@ -101,8 +80,6 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     fun receive(input:String, emphasis:String) {
         if (input.isBlank()) return
         if (flow.running) { toast("有文章正在处理，请等待或先取消"); return }
-        creating=true
-        editor(true)
         link.setText(input.trim())
         link.clearFocus()
         host.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
@@ -113,8 +90,9 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     private fun configure() {
         val ready=activeInput && flow.source!=null
         view(R.id.book_config).show(ready)
-        view(R.id.book_resolve).isEnabled=!flow.running && link.text.isNotBlank()
+        view(R.id.load).isEnabled=!flow.running && link.text.isNotBlank()
         link.isEnabled=!flow.running
+        view(R.id.clear_link).isEnabled=!flow.running
         view(R.id.book_cancel).show(flow.running)
         view(R.id.book_write).isEnabled=!flow.running
         view(R.id.book_style).isEnabled=!flow.running
@@ -233,7 +211,6 @@ internal class BookPage(private val host: Activity, private val root: View, priv
 
     fun render() {
         if (root.visibility!=View.VISIBLE) return
-        editor(creating ?: (flow.articles.isEmpty() || flow.running))
         configure()
         if (lastVoice==reader.choice()) return renderShelf()
         val choice=reader.choice()

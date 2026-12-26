@@ -13,6 +13,8 @@
                 <RadioButton android:id="@+id/tab_books" style="@style/MainTab" android:text="@string/tab_books"/>
             </RadioGroup>
         </app.interpreter.bili.WorkspaceStrip>
+        <Button android:id="@+id/toggle_settings" style="@style/Action.Link" android:text="设置"
+            android:layout_marginStart="6dp" android:textColor="?attr/uiAccent"/>
     </LinearLayout>
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <include layout="@layout/player"/>
@@ -20,5 +22,6 @@
             android:layout_width="match_parent" android:layout_height="match_parent"/>
         <ViewStub android:id="@+id/question_stub" android:layout="@layout/question_page"
             android:layout_width="match_parent" android:layout_height="match_parent"/>
+        <include layout="@layout/app_settings"/>
     </FrameLayout>
 </LinearLayout>

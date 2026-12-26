@@ -1,38 +1,14 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/question_page" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:paddingHorizontal="16dp" android:focusableInTouchMode="true">
+    android:paddingHorizontal="18dp" android:focusableInTouchMode="true">
     <ScrollView android:id="@+id/question_home" android:layout_width="match_parent" android:layout_height="match_parent"
         android:fillViewport="true" android:scrollbars="none">
         <LinearLayout style="@style/Line" android:orientation="vertical" android:paddingBottom="24dp">
-            <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="12dp">
-                <TextView style="@style/Intro" android:layout_width="0dp" android:layout_weight="1" android:text="视频问答"/>
-                <Button android:id="@+id/question_setup" style="@style/Action.Link" android:text="@string/question_settings" android:textColor="?attr/uiAccent"/>
-            </LinearLayout>
+            <include layout="@layout/workspace_source"/>
             <LinearLayout android:id="@+id/current_question" style="@style/Section" android:visibility="gone">
                 <TextView style="@style/Line" android:text="当前听译" android:textColor="?attr/uiAccent" android:textStyle="bold" android:layout_marginTop="8dp"/>
                 <TextView android:id="@+id/current_question_title" style="@style/Heading" android:textSize="19sp" android:maxLines="2" android:ellipsize="end" android:layout_marginVertical="10dp"/>
                 <Button android:id="@+id/question_use_clip" style="@style/Action.Primary" android:layout_width="match_parent" android:layout_weight="0" android:text="针对这一集提问"/>
-            </LinearLayout>
-            <TextView android:id="@+id/question_help" style="@style/Line" android:text="@string/question_help" android:layout_marginTop="10dp"/>
-            <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="12dp">
-                <FrameLayout android:layout_width="0dp" android:layout_height="52dp" android:layout_weight="1"
-                    android:background="@drawable/panel">
-                    <EditText android:id="@+id/question_link" android:layout_width="match_parent" android:layout_height="match_parent"
-                        android:background="@null" android:paddingHorizontal="14dp" android:hint="@string/video_link_hint"
-                        android:textColorHint="?attr/uiMuted" android:textSize="15sp" android:singleLine="true" android:saveEnabled="false"
-                        android:inputType="textNoSuggestions" android:importantForAutofill="no" android:imeOptions="actionGo"/>
-                    <ImageButton android:id="@+id/question_clear_link" android:layout_width="48dp" android:layout_height="48dp"
-                        android:layout_gravity="end|center_vertical" android:src="@android:drawable/ic_menu_close_clear_cancel"
-                        android:tint="?attr/uiMuted" android:background="?android:attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/clear_video_link" android:visibility="gone"/>
-                </FrameLayout>
-                <Button android:id="@+id/question_extract" style="@style/Action.Primary" android:layout_width="96dp"
-                    android:layout_weight="0" android:layout_marginStart="8dp" android:text="@string/question_extract" android:enabled="false"/>
-            </LinearLayout>
-            <LinearLayout style="@style/Line" android:gravity="center_vertical">
-                <include layout="@layout/library_actions"/>
-                <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-                <Button android:id="@+id/question_login" style="@style/Action.Link"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/question_tasks" style="@style/Line" android:orientation="vertical"
                 android:visibility="gone" android:layout_marginTop="16dp"/>
@@ -44,6 +20,7 @@
             </LinearLayout>
             <LinearLayout android:id="@+id/question_recent" style="@style/Line" android:orientation="vertical"/>
             <LinearLayout style="@style/Section">
+                <Button android:id="@+id/question_login" style="@style/Action.Row"/>
                 <TextView android:id="@+id/question_service" style="@style/Line" android:textSize="13sp"
                     android:layout_marginTop="14dp" android:gravity="start"/>
                 <Switch android:id="@+id/question_alerts" style="@style/Line"

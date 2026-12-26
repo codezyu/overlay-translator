@@ -43,7 +43,7 @@ internal class QuestionPage(
         }
     }
     private var lastRevision = -1L
-    private val link = root.findViewById<EditText>(R.id.question_link)
+    private val link = root.findViewById<EditText>(R.id.link)
     private val draft = root.findViewById<EditText>(R.id.question_input)
     private val messages = root.findViewById<ListView>(R.id.question_messages)
     private val picker = ConversationPicker(host)
@@ -75,11 +75,13 @@ internal class QuestionPage(
     init {
         flow.observe(observer)
         messages.adapter = adapter
-        bindVideoLink(link,view(R.id.question_clear_link),button(R.id.question_extract)) {
-            button(R.id.question_extract).isEnabled = link.text.isNotBlank()
+        bindVideoLink(link,view(R.id.clear_link),button(R.id.load)) {
+            button(R.id.load).isEnabled = link.text.isNotBlank()
         }
-        on(R.id.question_extract) { open(link.text.toString()) }
-        on(R.id.question_setup) { setup() }
+        on(R.id.load) { open(link.text.toString()) }
+        label(R.id.source_title).setText(R.string.question_intro)
+        label(R.id.source_hint).text="粘贴视频链接，提问或生成总结。"
+        button(R.id.load).setText(R.string.question_extract)
         root.findViewById<android.widget.Switch>(R.id.question_alerts).apply {
             isChecked = flow.settings.completionAlerts
             setOnCheckedChangeListener { _, enabled ->
@@ -167,7 +169,6 @@ internal class QuestionPage(
             val current = currentVideo()
             view(R.id.current_question).show(current!=null)
             label(R.id.current_question_title).text=current?.second?.title.orEmpty()
-            label(R.id.question_help).text=if (current!=null) "也可以换一个视频" else "粘贴链接，提取字幕后就能提问或生成总结。"
             val cookie = CookieManager.getInstance().getCookie("https://www.bilibili.com")
             val logged = cookie?.split(';')?.any { it.trim().startsWith("SESSDATA=") &&
                 it.substringAfter('=').isNotBlank() } == true
@@ -176,7 +177,7 @@ internal class QuestionPage(
         }
         val conf = flow.settings.options()
         val info = when {
-            conf.account == null -> "提问前请在「问答设置」中选择文本服务"
+            conf.account == null -> "提问前请在「设置 → 问答与听书设置」中选择文本服务"
             conf.service == TextService.GO -> "${conf.model}  ·  推理强度 ${effortNames[conf.effort] ?: "默认"}" +
                 if (conf.model == QUICK_FLASH || conf.context.window >= 1_000_000) "\n${conf.context.label}" else ""
             else -> conf.model
@@ -335,7 +336,7 @@ internal class QuestionPage(
         }.show()
     }
 
-    private fun setup() {
+    fun setup() {
         val before = flow.settings.read()
         host.questionSettings(flow.settings,manage) {
             val now = flow.settings.read()

@@ -17,10 +17,8 @@ internal class ListeningLayout(
     private fun view(id: Int) = host.findViewById<View>(id)
     private fun button(id: Int) = host.findViewById<Button>(id)
     private val scroll = host.findViewById<ScrollView>(R.id.listening_scroll)
-    private val settings = view(R.id.controls)
     private val source = view(R.id.source_panel)
     private val change = button(R.id.change_source)
-    private val configure = button(R.id.toggle_settings)
     private val picture = button(R.id.toggle_picture)
     private val frame = view(R.id.picture_frame)
     private val prefs = host.getSharedPreferences("history",Context.MODE_PRIVATE)
@@ -33,11 +31,10 @@ internal class ListeningLayout(
     private var retry = false
 
     init {
-        change.setOnClickListener { panels(false,source.visibility != View.VISIBLE) }
-        configure.setOnClickListener { panels(settings.visibility != View.VISIBLE,false) }
+        change.setOnClickListener { panels(source.visibility != View.VISIBLE) }
         picture.setOnClickListener {
             expanded = !expanded
-            panels(false,false)
+            panels(false)
         }
         scroll.addOnLayoutChangeListener { _,_,top,_,bottom,_,oldTop,_,oldBottom ->
             if (bottom-top != oldBottom-oldTop) fitText()
@@ -52,17 +49,23 @@ internal class ListeningLayout(
         val list = host.findViewById<LinearLayout>(R.id.recent_items)
         list.removeAllViews()
         val items = libraryItems(history.list(),null).take(3)
-        view(R.id.recent_section).visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        val ui = QuestionViews(host)
+        if (items.isEmpty()) list.addView(ui.label("打开视频后，可以从这里继续收听。",14,UiColors.muted))
         for (item in items) {
             val entry = item.history ?: continue
             val ms = history.position(entry.bvid,entry.cid)
-            val progress = if (ms > 0) " · " + mediaTime(ms) else ""
-            list.addView(Button(host,null,0,R.style.Action_Row).apply {
-                text = listOf(item.part + progress,item.name).filter { it.isNotBlank() }.joinToString("　")
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
+            val detail = listOf(item.part,if (ms > 0) "上次听到 " + mediaTime(ms) else "从头收听")
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            list.addView(LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ui.card(UiColors.panel)
+                setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(12))
+                addView(ui.label(item.name,16).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                addView(ui.label(detail,13,UiColors.muted).apply { setPadding(0,ui.dp(5),0,0) })
                 setOnClickListener { open(item.link) }
-            },LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
+            },LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = ui.dp(8)
+            })
         }
     }
 
@@ -70,10 +73,10 @@ internal class ListeningLayout(
         playingPage = visible && !signingIn
         login = signingIn
         retry = false
-        view(R.id.listening_tools).visibility = if (login) View.GONE else View.VISIBLE
+        view(R.id.listening_tools).visibility = if (playingPage) View.VISIBLE else View.GONE
         view(R.id.listening_body).visibility = if (playingPage) View.VISIBLE else View.GONE
         picture.visibility = if (playingPage) View.VISIBLE else View.GONE
-        panels(false,false)
+        panels(false)
     }
 
     fun offerRetry() {
@@ -84,25 +87,23 @@ internal class ListeningLayout(
     fun showPicture() {
         if (playingPage && !expanded) {
             expanded = true
-            panels(false,false)
+            panels(false)
         }
     }
 
     fun back(): Boolean {
-        if (settings.visibility != View.VISIBLE && !(playingPage && source.visibility == View.VISIBLE)) return false
-        panels(false,false)
+        if (!playingPage || source.visibility != View.VISIBLE) return false
+        panels(false)
         return true
     }
 
-    private fun panels(options: Boolean, swap: Boolean) {
-        val showSource = !login && !options && (!playingPage || swap)
+    private fun panels(swap: Boolean) {
+        val showSource = !login && (!playingPage || swap)
         if (!showSource) view(R.id.link).clearFocus()
-        settings.visibility = if (options) View.VISIBLE else View.GONE
         source.visibility = if (showSource) View.VISIBLE else View.GONE
         if (showSource) recent()
-        change.visibility = if (playingPage && !options) View.VISIBLE else View.GONE
+        change.visibility = if (playingPage) View.VISIBLE else View.GONE
         change.text = if (showSource) "收起" else if (retry) "打开重试" else "换内容"
-        configure.text = if (options) "收起设置" else "设置"
         picture.text = if (expanded) "收起画面" else "看画面"
         // Keep the same WebView and video clock when the user folds the picture.
         val show = login || expanded

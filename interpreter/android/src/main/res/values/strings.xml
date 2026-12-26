@@ -39,8 +39,8 @@
     <string name="video_favorites">收藏夹</string>
     <string name="tab_books">听书</string>
     <string name="book_setup">模型设置</string>
-    <string name="book_intro">把视频写成有声文章</string>
-    <string name="book_help">从字幕或原声提炼观点，重新组织成适合听的中文文章。</string>
+    <string name="book_intro">想把哪段视频变成听书？</string>
+    <string name="book_help">粘贴视频链接，生成可朗读的中文文章。</string>
     <string name="book_resolve">读取视频</string>
     <string name="book_separate">分 P 总结</string>
     <string name="book_combined">全部总结</string>

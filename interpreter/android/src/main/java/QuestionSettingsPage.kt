@@ -11,7 +11,7 @@ import android.widget.LinearLayout
 import android.widget.Toast
 
 internal fun Activity.questionSettings(prefs: QuestionPreferences, manage: () -> Unit, changed: () -> Unit) {
-    val page = PlayerPage(this,"问答设置")
+    val page = PlayerPage(this,"问答与听书设置")
     val root = page.content
     val directory = prefs.directory()
     var draft = prefs.read(directory)

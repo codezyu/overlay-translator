@@ -54,7 +54,7 @@ class MainActivity : Activity() {
         val link = input.text.toString().trim()
         val state = if (scriptRetry.available(generation,link,reloadNeeded)) OpenState.RETRY_SCRIPT
             else openState(link, opening, openedLink, failedLink, reloadNeeded)
-        findViewById<Button>(R.id.load).apply {
+        findViewById<View>(R.id.screen).findViewById<Button>(R.id.load).apply {
             text = state.label
             isEnabled = state.enabled
         }
@@ -303,7 +303,7 @@ class MainActivity : Activity() {
             }
             i
         }
-        input = findViewById(R.id.link)
+        input = findViewById<View>(R.id.screen).findViewById(R.id.link)
         titleView = findViewById(R.id.video_title)
         playback = findViewById(R.id.playback)
         listening = ListeningLayout(this,history) { input.setText(it); load() }
@@ -318,7 +318,8 @@ class MainActivity : Activity() {
             }
         }
         updateSummary()
-        bindVideoLink(input,findViewById(R.id.clear_link),findViewById(R.id.load),::updateOpenButton)
+        val playerRoot = findViewById<View>(R.id.screen)
+        bindVideoLink(input,playerRoot.findViewById(R.id.clear_link),playerRoot.findViewById(R.id.load),::updateOpenButton)
         fun action(id: Int, click: () -> Unit) {
             findViewById<Button>(id).setOnClickListener { click() }
         }
@@ -361,7 +362,7 @@ class MainActivity : Activity() {
             if (scriptWaiting) js("if(v.dataset.scriptHold){delete v.dataset.scriptHold;v.play().catch(e=>v.dataset.playError=e.name)}")
             scriptWaiting = false
         }
-        action(R.id.load) { load() }
+        playerRoot.findViewById<Button>(R.id.load).setOnClickListener { load() }
         action(R.id.refresh_link) {
             if (openedLink.isNotBlank()) {
                 input.setText(openedLink)
@@ -374,7 +375,10 @@ class MainActivity : Activity() {
             runtimePage = RuntimePage(this,::runtimeSnapshot) { runtimePage = null }.also { it.show() }
         }
         action(R.id.packs) { showVoicePacks() }
+        action(R.id.model_settings) { tabs.modelSettings() }
         action(R.id.login) {
+            tabs.closeSettings()
+            findViewById<RadioGroup>(R.id.workspace).check(R.id.tab_interpret)
             resetSession()
             generation++
             track = null
@@ -1148,6 +1152,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     @Deprecated("Legacy back dispatch")
     override fun onBackPressed() {
+        if (tabs.closeSettings()) return
         if (findViewById<View>(R.id.screen).visibility == View.VISIBLE && listening.back()) return
         if (!tabs.back()) super.onBackPressed()
     }
