@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    private lateinit var updates: ReleaseUpdates
     private lateinit var tabs: ToolTabs
     private lateinit var web: WebView
     private lateinit var input: EditText
@@ -286,7 +287,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         PersonalVoices.init(this)
         setContentView(R.layout.home)
-        bindReleaseLink()
+        updates = ReleaseUpdates(this)
         bindAppearance { clip != null || opening || login }
         options = runCatching { settingsStore.read() }.getOrElse {
             Toast.makeText(this,"无法读取原配置，已停用云端，请重新设置",Toast.LENGTH_LONG).show()
@@ -1165,6 +1166,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        updates.resume()
         tabs.resume()
         runtimePage?.resume()
         playbackState.enterForeground()
@@ -1182,6 +1184,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        updates.pause()
         tabs.pause()
         runtimePage?.pause()
         saveTime()
