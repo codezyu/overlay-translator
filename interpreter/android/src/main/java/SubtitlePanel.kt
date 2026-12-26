@@ -80,11 +80,11 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
             button.tag = styleKey
             button.background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 12f * host.resources.displayMetrics.density
-                setColor(if (marked) 0xFF1B423E.toInt() else 0xFF263247.toInt())
+                setColor(if (marked) UiColors.selected else UiColors.control)
             }
             button.text = label.take(6) + "\n" + if (marked) "↶ 撤销" else "错了"
             button.contentDescription = if (marked) "撤销角色纠正，$label" else "说话人不是$label，纠正角色"
-            button.setTextColor(if (marked) 0xFF6DE3C5.toInt() else 0xFFB9CBE4.toInt())
+            button.setTextColor(if (marked) UiColors.accent else UiColors.muted)
             button.setOnClickListener {
                 val choices = multiSpeaker.alternatives(id)
                 when {
@@ -107,7 +107,7 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
     private fun applySubtitleHighlight() {
         for ((pos, row) in subtitleRows.withIndex()) {
             val on = owners.getOrNull(subtitleFocus-subtitleFirst) == pos
-            row.setTextColor(if (on) 0xFF6DE3C5.toInt() else 0xFFB3C0D4.toInt())
+            row.setTextColor(if (on) UiColors.accent else UiColors.muted)
             row.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
         }
     }

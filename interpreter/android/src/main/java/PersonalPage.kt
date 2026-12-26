@@ -59,7 +59,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
         val state = downloads.state(model)
         val root = page.content
         root.removeAllViews()
-        root.addView(page.text("ZONOS3-Mini  ·  本机合成",18f,"#F5F8FF"))
+        root.addView(page.text("ZONOS3-Mini  ·  本机合成",18f,UiColors.ink))
         root.addView(page.text("仅使用已获授权的声音。样本和声纹保存在本机，需要支持 WebGPU 的系统 WebView。",14f))
         when {
             state.downloading -> row(root,"已下载 ${state.done*100/state.total} % · 取消" to { downloads.cancel(model) })
@@ -108,7 +108,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
             }
         }
         if (lib.records.isNotEmpty()) {
-            root.addView(page.text("在其他视频中给角色选用这个音色，请先点「收藏」。",14f,"#76E4C9"))
+            root.addView(page.text("在其他视频中给角色选用这个音色，请先点「收藏」。",14f,UiColors.accent))
             root.addView(page.text("评分参考时长、有效人声占比和音量变化，不能判断音色相似度或完全排除配乐。",13f))
         }
         if (lib.records.isEmpty()) root.addView(page.text("\n暂无个人音色",16f))
@@ -116,17 +116,17 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
         for (section in listOf("我的收藏","视频角色","本地导入")) {
             val list = groups.filter { it.first().section == section }
             if (list.isEmpty()) continue
-            root.addView(page.text("\n$section",18f,"#F5F8FF"))
+            root.addView(page.text("\n$section",18f,UiColors.ink))
             for (versions in list) {
                 val key = versions.first().owner.removeSuffix(":deep")
                 for (v in if (key in expanded) versions else versions.take(1)) {
                     val card = LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
-                        setBackgroundColor(0xff1c2534.toInt())
+                        setBackgroundColor(UiColors.panel)
                         setPadding(page.dp(12),page.dp(12),page.dp(12),0)
                     }
                     root.addView(card,LinearLayout.LayoutParams(-1,-2).apply { topMargin = page.dp(12) })
-                    card.addView(page.text(VoiceDisplay.title(v,v.id==current() || engine.inUse(v))+"  ·  "+(v.type?.title ?: "未分类"),16f,"#F5F8FF"))
+                    card.addView(page.text(VoiceDisplay.title(v,v.id==current() || engine.inUse(v))+"  ·  "+(v.type?.title ?: "未分类"),16f,UiColors.ink))
                     card.addView(page.text("%.1f 秒  ·  %s".format(v.seconds,v.source),13f).apply { maxLines = 2 })
                     val score = v.quality?.let { "样本评分 ${qualityPoints(it)}/100" } ?: "评分中"
                     val state = when {
@@ -135,7 +135,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                         lib.available && lib.automatic && lib.deep -> "  ·  可自动更新"
                         else -> "  ·  已暂停更新"
                     }
-                    card.addView(page.text(score+state,13f,"#A8BFFF"))
+                    card.addView(page.text(score+state,13f,UiColors.info))
                     fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
                     val isDefault = current()==v.id || localPackId(savedVoice().engine)==v.id
                     val defaultAction:Pair<String,()->Unit> = if (isDefault) "取消默认" to {

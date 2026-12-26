@@ -3,7 +3,7 @@
     android:focusableInTouchMode="true">
     <LinearLayout style="@style/Line" android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingBottom="36dp">
         <LinearLayout style="@style/Line" android:gravity="center_vertical">
-            <Button android:id="@+id/book_setup" style="@style/Action.Link" android:text="@string/book_setup" android:textColor="#6DE3C5"/>
+            <Button android:id="@+id/book_setup" style="@style/Action.Link" android:text="@string/book_setup" android:textColor="?attr/uiAccent"/>
             <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
             <include layout="@layout/library_actions"/>
         </LinearLayout>
@@ -20,7 +20,7 @@
         <LinearLayout android:id="@+id/book_config" style="@style/Section" android:visibility="gone">
             <TextView android:id="@+id/book_title" style="@style/Heading" android:layout_marginTop="6dp" android:maxLines="3" android:ellipsize="end"/>
             <Button android:id="@+id/book_scope" style="@style/Action.Link" android:layout_width="match_parent"
-                android:layout_height="48dp" android:visibility="gone" android:textColor="#8DECD8"/>
+                android:layout_height="48dp" android:visibility="gone" android:textColor="?attr/uiAccent"/>
             <RadioGroup android:id="@+id/book_modes" android:layout_width="match_parent" android:layout_height="50dp"
                 android:orientation="horizontal" android:layout_marginTop="8dp">
                 <RadioButton android:id="@+id/book_separate" style="@style/WorkspaceTab" android:text="@string/book_separate"/>
@@ -36,10 +36,10 @@
         </LinearLayout>
         <LinearLayout style="@style/Line" android:gravity="center_vertical">
             <TextView android:id="@+id/book_status" style="@style/Line" android:layout_width="0dp" android:layout_weight="1"
-                android:paddingVertical="8dp" android:textColor="#9FDCCF"/>
-            <Button android:id="@+id/book_cancel" style="@style/Action.Link" android:text="@string/book_stop" android:textColor="#FFB7B3"/>
+                android:paddingVertical="8dp" android:textColor="?attr/uiAccent"/>
+            <Button android:id="@+id/book_cancel" style="@style/Action.Link" android:text="@string/book_stop" android:textColor="?attr/uiError"/>
         </LinearLayout>
-        <Button android:id="@+id/book_voice" style="@style/Action.Row" android:textColor="#9CC9FF" android:maxLines="2"/>
+        <Button android:id="@+id/book_voice" style="@style/Action.Row" android:textColor="?attr/uiInfo" android:maxLines="2"/>
         <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="12dp">
             <TextView style="@style/Heading" android:layout_width="0dp" android:layout_weight="1" android:text="@string/book_shelf" android:textSize="19sp"/>
             <Switch android:id="@+id/book_autoplay" android:layout_width="wrap_content" android:layout_height="48dp"

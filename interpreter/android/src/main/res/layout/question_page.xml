@@ -6,7 +6,7 @@
         <LinearLayout style="@style/Line" android:orientation="vertical" android:paddingBottom="24dp">
             <LinearLayout style="@style/Line" android:gravity="center_vertical">
                 <Button android:id="@+id/question_setup" style="@style/Action.Link"
-                    android:text="@string/question_settings" android:textColor="#6DE3C5"/>
+                    android:text="@string/question_settings" android:textColor="?attr/uiAccent"/>
                 <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
                 <include layout="@layout/library_actions"/>
                 <Button android:id="@+id/question_login" style="@style/Action.Link"/>
@@ -22,11 +22,11 @@
                     android:background="@drawable/panel">
                     <EditText android:id="@+id/question_link" android:layout_width="match_parent" android:layout_height="match_parent"
                         android:background="@null" android:paddingHorizontal="14dp" android:hint="@string/video_link_hint"
-                        android:textColorHint="#9FACBF" android:textSize="15sp" android:singleLine="true" android:saveEnabled="false"
+                        android:textColorHint="?attr/uiMuted" android:textSize="15sp" android:singleLine="true" android:saveEnabled="false"
                         android:inputType="textNoSuggestions" android:importantForAutofill="no" android:imeOptions="actionGo"/>
                     <ImageButton android:id="@+id/question_clear_link" android:layout_width="48dp" android:layout_height="48dp"
                         android:layout_gravity="end|center_vertical" android:src="@android:drawable/ic_menu_close_clear_cancel"
-                        android:tint="#BBC9D4" android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:tint="?attr/uiMuted" android:background="?android:attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/clear_video_link" android:visibility="gone"/>
                 </FrameLayout>
                 <Button android:id="@+id/question_extract" style="@style/Action.Primary" android:layout_width="96dp"
@@ -37,15 +37,15 @@
             <TextView android:id="@+id/question_service" style="@style/Line" android:textSize="13sp"
                 android:layout_marginTop="14dp" android:gravity="center"/>
             <Switch android:id="@+id/question_alerts" style="@style/Line"
-                android:minHeight="48dp" android:text="@string/question_alerts" android:textColor="#C7D9E9"
+                android:minHeight="48dp" android:text="@string/question_alerts" android:textColor="?attr/uiInk"
                 android:textSize="14sp" android:gravity="center_vertical" android:switchPadding="12dp"/>
             <LinearLayout android:id="@+id/question_tasks" style="@style/Line" android:orientation="vertical"
                 android:visibility="gone" android:layout_marginTop="16dp"/>
             <LinearLayout android:id="@+id/question_recent_title" style="@style/Line" android:gravity="center_vertical"
                 android:layout_marginTop="20dp" android:layout_marginBottom="6dp">
                 <TextView style="@style/Heading" android:text="@string/question_recent" android:layout_width="0dp" android:layout_weight="1"/>
-                <Button android:id="@+id/question_count" style="@style/Action.Link" android:textColor="#ACCBFF"/>
-                <Button android:id="@+id/question_all" style="@style/Action.Link" android:text="@string/question_all" android:textColor="#6DE3C5"/>
+                <Button android:id="@+id/question_count" style="@style/Action.Link" android:textColor="?attr/uiInfo"/>
+                <Button android:id="@+id/question_all" style="@style/Action.Link" android:text="@string/question_all" android:textColor="?attr/uiAccent"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/question_recent" style="@style/Line" android:orientation="vertical"/>
         </LinearLayout>
@@ -54,11 +54,11 @@
         android:layout_width="match_parent" android:layout_height="match_parent" android:paddingBottom="8dp">
         <LinearLayout style="@style/Line" android:gravity="center_vertical">
             <Button android:id="@+id/question_change" style="@style/Action.Link" android:text="@string/question_change"
-                android:paddingStart="0dp" android:paddingEnd="12dp" android:textColor="#6DE3C5"/>
+                android:paddingStart="0dp" android:paddingEnd="12dp" android:textColor="?attr/uiAccent"/>
             <TextView android:id="@+id/question_title" style="@style/Heading" android:layout_width="0dp"
                 android:layout_weight="1" android:textSize="15sp" android:ellipsize="end" android:maxLines="1"/>
             <Button android:id="@+id/question_star" style="@style/Action.Link" android:layout_width="48dp" android:layout_height="48dp" android:textSize="24sp" android:padding="0dp" android:visibility="gone"/>
-            <Button android:id="@+id/question_book" style="@style/Action.Link" android:text="@string/book_from_qa" android:textColor="#8DECD8"/>
+            <Button android:id="@+id/question_book" style="@style/Action.Link" android:text="@string/book_from_qa" android:textColor="?attr/uiAccent"/>
             <Button android:id="@+id/question_menu" style="@style/Action.Link" android:text="@string/question_menu"/>
         </LinearLayout>
         <include android:id="@+id/question_parts" layout="@layout/part_bar"/>
@@ -67,15 +67,15 @@
             <TextView android:id="@+id/question_status" style="@style/Line" android:textSize="13sp" android:layout_width="0dp"
                 android:layout_weight="1" android:paddingVertical="8dp" android:minHeight="48dp" android:gravity="center_vertical"/>
             <Button android:id="@+id/question_source" style="@style/Action.Link" android:text="@string/question_source"
-                android:textColor="#6DE3C5" android:visibility="gone"/>
+                android:textColor="?attr/uiAccent" android:visibility="gone"/>
             <Button android:id="@+id/question_retry" style="@style/Action.Link" android:visibility="gone"/>
         </LinearLayout>
         <LinearLayout android:id="@+id/question_chat_bar" style="@style/Line" android:gravity="center_vertical">
             <Button android:id="@+id/question_switch" style="@style/Action.Link"
                 android:layout_width="0dp" android:layout_weight="1" android:gravity="start|center_vertical"
-                android:textColor="#C5D9F5" android:ellipsize="end" android:maxLines="1" android:drawableEnd="@drawable/next_row"/>
+                android:textColor="?attr/uiInk" android:ellipsize="end" android:maxLines="1" android:drawableEnd="@drawable/next_row"/>
             <Button android:id="@+id/question_new" style="@style/Action.Link" android:text="@string/question_new"
-                android:layout_marginStart="12dp" android:textColor="#6DE3C5"/>
+                android:layout_marginStart="12dp" android:textColor="?attr/uiAccent"/>
         </LinearLayout>
         <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
             <LinearLayout android:id="@+id/question_intro" android:layout_width="match_parent" android:layout_height="match_parent"
@@ -90,15 +90,15 @@
         <LinearLayout android:id="@+id/question_notice" style="@style/Line" android:gravity="center_vertical" android:visibility="gone">
             <TextView android:id="@+id/question_thinking" style="@style/Line" android:textSize="13sp" android:layout_width="0dp"
                 android:layout_weight="1" android:paddingVertical="8dp"/>
-            <Button android:id="@+id/question_reask" style="@style/Action.Link" android:textColor="#6DE3C5"/>
+            <Button android:id="@+id/question_reask" style="@style/Action.Link" android:textColor="?attr/uiAccent"/>
         </LinearLayout>
         <HorizontalScrollView android:id="@+id/question_suggestions" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:scrollbars="none" android:layout_marginBottom="4dp">
             <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content">
-                <Button android:id="@+id/question_auto_summary" style="@style/Action.Link" android:text="@string/question_auto_summary" android:textColor="#6DE3C5"/>
-                <Button android:id="@+id/question_summary" style="@style/Action.Link" android:text="@string/question_summarize" android:textColor="#ACCBFF"/>
-                <Button android:id="@+id/question_chapters" style="@style/Action.Link" android:text="@string/question_chapters" android:textColor="#ACCBFF"/>
-                <Button android:id="@+id/question_examples" style="@style/Action.Link" android:text="@string/question_examples" android:textColor="#ACCBFF"/>
+                <Button android:id="@+id/question_auto_summary" style="@style/Action.Link" android:text="@string/question_auto_summary" android:textColor="?attr/uiAccent"/>
+                <Button android:id="@+id/question_summary" style="@style/Action.Link" android:text="@string/question_summarize" android:textColor="?attr/uiInfo"/>
+                <Button android:id="@+id/question_chapters" style="@style/Action.Link" android:text="@string/question_chapters" android:textColor="?attr/uiInfo"/>
+                <Button android:id="@+id/question_examples" style="@style/Action.Link" android:text="@string/question_examples" android:textColor="?attr/uiInfo"/>
             </LinearLayout>
         </HorizontalScrollView>
         <LinearLayout style="@style/Line" android:gravity="center_vertical" android:background="@drawable/panel" android:padding="5dp">
@@ -106,7 +106,7 @@
                 android:paddingHorizontal="2dp" android:textSize="13sp" android:saveEnabled="false"/>
             <EditText android:id="@+id/question_input" android:layout_width="0dp" android:layout_height="wrap_content"
                 android:layout_weight="1" android:background="@null" android:paddingHorizontal="10dp" android:paddingVertical="10dp"
-                android:minHeight="48dp" android:hint="@string/question_hint" android:textColorHint="#9FACBF"
+                android:minHeight="48dp" android:hint="@string/question_hint" android:textColorHint="?attr/uiMuted"
                 android:textSize="16sp" android:maxLines="4" android:saveEnabled="false"
                 android:inputType="textCapSentences|textMultiLine" android:importantForAutofill="no" android:imeOptions="actionSend"/>
             <Button android:id="@+id/question_send" style="@style/Action.Primary" android:layout_width="72dp"

@@ -66,7 +66,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
             setPadding(dp(16),dp(16),dp(16),dp(14))
         }
         content.addView(group,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(14) })
-        group.addView(page.text(title,17f,"#F5F8FF").apply { setTypeface(null,Typeface.BOLD) })
+        group.addView(page.text(title,17f,UiColors.ink).apply { setTypeface(null,Typeface.BOLD) })
         group.addView(page.text(note,13f).apply { setPadding(0,dp(6),0,dp(8)) })
     }
     fun label(value: String) = page.text(value,13f).apply {
@@ -107,7 +107,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val quick = CheckBox(this).apply {
         this.text = "快速配音"
         isChecked = old.quickDubbing
-        setTextColor(android.graphics.Color.parseColor("#F5F8FF"))
+        setTextColor(UiColors.ink)
         minHeight = dp(48)
         group.addView(this,MATCH_PARENT,WRAP_CONTENT)
     }
@@ -336,7 +336,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
         else "修改后重新打开当前视频生效。")
     val dialog = page.dialog
     content.addView(page.action("恢复任务默认值").apply {
-        setTextColor(android.graphics.Color.parseColor("#B3C0D4"))
+        setTextColor(UiColors.muted)
         setOnClickListener {
             AlertDialog.Builder(this@dubbingSettings).setMessage("重置字幕任务选项？服务配置、密钥、提示词和下载内容都会保留。")
                 .setNegativeButton("取消",null).setPositiveButton("重置") { _, _ ->

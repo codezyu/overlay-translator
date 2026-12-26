@@ -1,8 +1,8 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content" android:layout_height="48dp" android:gravity="center_vertical">
     <Button android:id="@+id/library_saved" style="@style/Action.Link"
-        android:text="@string/video_favorites" android:textColor="#FFD373"/>
-    <View android:layout_width="1dp" android:layout_height="14dp" android:background="#384254"/>
+        android:text="@string/video_favorites" android:textColor="?attr/uiWarning"/>
+    <View android:layout_width="1dp" android:layout_height="14dp" android:background="?attr/uiLine"/>
     <Button android:id="@+id/library_history" style="@style/Action.Link"
-        android:text="@string/question_history" android:textColor="#D2DFF2"/>
+        android:text="@string/question_history" android:textColor="?attr/uiInk"/>
 </LinearLayout>

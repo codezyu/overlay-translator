@@ -50,31 +50,31 @@ class VoicePackDialog(
             val title = TextView(activity).apply {
                 text = pack.displayTitle
                 textSize = 16f
-                setTextColor(Color.parseColor("#EFF4FF"))
+                setTextColor(UiColors.ink)
                 setPadding(0, dp(16), 0, 0)
             }
             val unit = if (pack.voices.isNotEmpty()) "${pack.voices.size} 个音色" else "${pack.speakers} 个说话人"
             val description = TextView(activity).apply {
                 text = "${pack.summary}\n${formatBytes(pack.bytes)} · $unit · ${pack.license}"
                 textSize = 13f
-                setTextColor(Color.parseColor("#B3C0D4"))
+                setTextColor(UiColors.muted)
                 setLineSpacing(dp(2).toFloat(), 1f)
             }
             val status = TextView(activity).apply {
                 textSize = 13f
-                setTextColor(Color.parseColor("#6DE3C5"))
+                setTextColor(UiColors.accent)
                 setPadding(0, dp(4), 0, dp(4))
             }
             val buttons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             val action = Button(activity).apply {
                 setAllCaps(false)
-                setTextColor(Color.parseColor("#EFF4FF"))
+                setTextColor(UiColors.ink)
                 setBackgroundColor(Color.TRANSPARENT)
             }
             val remove = Button(activity).apply {
                 setAllCaps(false)
                 text = "删除"
-                setTextColor(Color.parseColor("#FF8A8A"))
+                setTextColor(UiColors.error)
                 setBackgroundColor(Color.TRANSPARENT)
             }
             buttons.addView(action, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))

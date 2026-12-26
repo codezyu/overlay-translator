@@ -28,7 +28,7 @@ internal fun Activity.voiceOrderPage(engine: MultiSpeakerEngine) {
             layout.addView(group,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin=page.dp(16) })
             val header = LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
             group.addView(header)
-            header.addView(page.text(type.title + if (type in custom) " · 自定义" else " · 自动",17f,"#F5F8FF").apply {
+            header.addView(page.text(type.title + if (type in custom) " · 自定义" else " · 自动",17f,UiColors.ink).apply {
                 setTypeface(null,Typeface.BOLD)
             },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             val choices = available[type].orEmpty().filterNot { it in voices }
@@ -49,9 +49,9 @@ internal fun Activity.voiceOrderPage(engine: MultiSpeakerEngine) {
             for ((index,voice) in voices.withIndex()) {
                 val row = LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
                 group.addView(row,MATCH_PARENT,WRAP_CONTENT)
-                row.addView(page.text((index+1).toString(),16f,if (index==0) "#77E7CD" else "#A9BAD0"),page.dp(24),WRAP_CONTENT)
+                row.addView(page.text((index+1).toString(),16f,if (index==0) UiColors.accent else UiColors.muted),page.dp(24),WRAP_CONTENT)
                 val name = engine.voiceLabel(voice)
-                row.addView(page.text(name,14f,"#E6ECF7").apply { setPadding(0,page.dp(10),0,page.dp(10)) },
+                row.addView(page.text(name,14f,UiColors.ink).apply { setPadding(0,page.dp(10),0,page.dp(10)) },
                     LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
                 fun action(symbol: String,label: String,enabled: Boolean,run: ()->Unit) {
                     row.addView(page.action(symbol).apply {

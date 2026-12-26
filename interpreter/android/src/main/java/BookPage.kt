@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.graphics.Color
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -173,7 +172,7 @@ internal class BookPage(private val host: Activity, private val root: View, priv
         detailId=item.id
         page.dialog.setOnDismissListener { detail=null; detailId=null }
         page.end.apply { show(true); text=playText(item); setOnClickListener { play(item) } }
-        page.content.addView(page.text(item.title,20f,"#F3F6FC"))
+        page.content.addView(page.text(item.title,20f,UiColors.ink))
         page.content.addView(LinearLayout(host).apply {
             addView(page.action("复制").apply { setOnClickListener {
                 host.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(item.title,item.body))
@@ -183,7 +182,7 @@ internal class BookPage(private val host: Activity, private val root: View, priv
             } })
             addView(page.action("从头听").apply { setOnClickListener { reader.reset(item.id); play(item) } })
             addView(page.action("删除").apply {
-                setTextColor(Color.parseColor("#FFAFA7"))
+                setTextColor(UiColors.error)
                 setOnClickListener {
                     AlertDialog.Builder(host).setTitle("删除这篇文章？").setMessage("原视频、问答和其他文章都会保留。")
                         .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
@@ -199,7 +198,7 @@ internal class BookPage(private val host: Activity, private val root: View, priv
                 else { page.dialog.dismiss(); receive(item.source,"") }
             }
         })
-        page.content.addView(page.text(item.body,18f,"#DEE7F6").apply {
+        page.content.addView(page.text(item.body,18f,UiColors.ink).apply {
             setTextIsSelectable(true); setLineSpacing(ui.dp(8).toFloat(),1f)
         })
         page.show()
@@ -224,21 +223,21 @@ internal class BookPage(private val host: Activity, private val root: View, priv
             rows=flow.articles
             shelf.removeAllViews()
             buttons.clear()
-            if (flow.articles.isEmpty()) shelf.addView(ui.label("文章生成后会保存在这里，点标题可阅读、编辑和复制。",14,"#A8BBD1"))
+            if (flow.articles.isEmpty()) shelf.addView(ui.label("文章生成后会保存在这里，点标题可阅读、编辑和复制。",14,UiColors.muted))
             for (item in flow.articles) {
                 val row=LinearLayout(host).apply {
                     gravity=Gravity.CENTER_VERTICAL
-                    background=ui.card("#1C2838")
+                    background=ui.card(UiColors.panel)
                     setPadding(ui.dp(14),ui.dp(12),ui.dp(4),ui.dp(12))
                     setOnClickListener { showArticle(item) }
                 }
                 row.addView(LinearLayout(host).apply {
                     orientation=LinearLayout.VERTICAL
                     addView(ui.label(item.title,16).apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
-                    addView(ui.label("${item.body.length} 字 · 约 ${maxOf(1,item.body.length/250)} 分钟",13,"#9FB3CB"))
+                    addView(ui.label("${item.body.length} 字 · 约 ${maxOf(1,item.body.length/250)} 分钟",13,UiColors.muted))
                 },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
                 val button=Button(host,null,0,R.style.Action_Link).apply {
-                    setTextColor(Color.parseColor("#8DECD8")); setOnClickListener { play(item) }
+                    setTextColor(UiColors.accent); setOnClickListener { play(item) }
                 }
                 buttons[item.id]=button
                 row.addView(button,ui.dp(68),ui.dp(48))

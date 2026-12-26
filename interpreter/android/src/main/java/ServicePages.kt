@@ -2,7 +2,6 @@ package app.interpreter.bili
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.Color
 import android.graphics.Typeface
 import android.text.InputType
 import android.view.Gravity
@@ -20,7 +19,7 @@ fun Activity.serviceSettings(store: DubbingPreferences, changed: () -> Unit) {
         val root = page.content
         root.removeAllViews()
         fun heading(text: String) {
-            root.addView(page.text(text,16f,"#F5F8FF").apply {
+            root.addView(page.text(text,16f,UiColors.ink).apply {
                 setTypeface(null,Typeface.BOLD)
                 setPadding(0,page.dp(22),0,page.dp(8))
             })
@@ -47,14 +46,14 @@ fun Activity.serviceSettings(store: DubbingPreferences, changed: () -> Unit) {
                 setOnClickListener { open(c.kind,c) }
             }
             val first = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            first.addView(page.text(c.name,16f,"#F5F8FF").apply { setTypeface(null,Typeface.BOLD) },
+            first.addView(page.text(c.name,16f,UiColors.ink).apply { setTypeface(null,Typeface.BOLD) },
                 LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             val info = when {
                 c.problem() != null -> "待补全"
                 selected -> "已选用"
                 else -> "已保存"
             }
-            first.addView(page.text("$info   ›",13f,if (selected) "#6DE3C5" else "#AEBED2"))
+            first.addView(page.text("$info   ›",13f,if (selected) UiColors.accent else UiColors.muted))
             box.addView(first)
             val detail = if (c.kind.text != null) c.model else
                 c.kind.tts?.model.orEmpty() + if (c.canRecognize) " · ASR" else ""
@@ -100,7 +99,7 @@ private fun Activity.editService(
         root.addView(box,MATCH_PARENT,WRAP_CONTENT)
         return box
     }
-    root.addView(page.text(kind.title,21f,"#F5F8FF").apply { setTypeface(null,Typeface.BOLD) })
+    root.addView(page.text(kind.title,21f,UiColors.ink).apply { setTypeface(null,Typeface.BOLD) })
     val note = when (kind) {
         ServiceKind.GO -> "用于翻译、断句、语气、纠错和说话人分析。每份配置可使用独立密钥和默认文本模型。"
         ServiceKind.CUSTOM -> "兼容 OpenAI 的文本对话接口。更换地址后请重新输入密钥。"
@@ -175,7 +174,7 @@ private fun Activity.editService(
     }
     if (old != null) {
         root.addView(page.action("删除这份配置").apply {
-            setTextColor(Color.parseColor("#FF9E98"))
+            setTextColor(UiColors.error)
             setOnClickListener {
                 if (store.read().routes.references(old.id) || old.engine != null && savedVoice().engine == old.engine)
                     return@setOnClickListener toast("这份配置已选用，请先更换任务配置或默认音色")

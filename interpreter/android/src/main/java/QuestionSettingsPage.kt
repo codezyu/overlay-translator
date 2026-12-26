@@ -19,7 +19,7 @@ internal fun Activity.questionSettings(prefs: QuestionPreferences, manage: () ->
     val downloads = SpeakerModelDownloads.get(this)
     val picker = GoPicker(page)
     fun section(text: String) {
-        root.addView(page.text(text,17f,"#F5F8FF").apply {
+        root.addView(page.text(text,17f,UiColors.ink).apply {
             setTypeface(null,Typeface.BOLD)
             setPadding(0,page.dp(20),0,page.dp(6))
         })

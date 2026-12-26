@@ -2,7 +2,6 @@ package app.interpreter.bili
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.Color
 import android.text.InputFilter
 import android.text.TextUtils
 import android.view.Gravity
@@ -26,11 +25,11 @@ internal class ConversationPicker(private val host: Activity) {
             remove: () -> Unit): View = with(ui) {
         val row = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = card(if (selected) "#1C3939" else "#1B2331")
+            background = card(if (selected) UiColors.selected else UiColors.panel)
             setPadding(dp(14),dp(12),dp(6),dp(12))
         }
         if (r.unread) row.addView(View(context).apply {
-            background = card("#52E2AB",5)
+            background = card(UiColors.accent,5)
             contentDescription = "未读"
             setOnClickListener { open() }
         },LinearLayout.LayoutParams(dp(9),dp(9)).apply { marginEnd=dp(9) })
@@ -46,7 +45,7 @@ internal class ConversationPicker(private val host: Activity) {
                 selected -> "当前对话  ·  ${r.count} 轮"
                 else -> "${r.count} 轮问答"
             }
-            addView(label(detail,13,if (selected) "#6DE3C5" else "#B2C5DE").apply {
+            addView(label(detail,13,if (selected) UiColors.accent else UiColors.muted).apply {
                 maxLines=1
                 ellipsize=TextUtils.TruncateAt.END
                 setPadding(0,dp(5),0,0)
@@ -57,7 +56,7 @@ internal class ConversationPicker(private val host: Activity) {
         row.addView(Button(host,null,0,R.style.Action_Link).apply {
             text = "删除"
             contentDescription = if (video) "删除此视频的全部问答" else "删除对话 ${r.title}"
-            setTextColor(Color.parseColor("#F1ABA9"))
+            setTextColor(UiColors.error)
             setOnClickListener { remove() }
         },WRAP_CONTENT,dp(48))
         row

@@ -1,7 +1,6 @@
 package app.interpreter.bili
 
 import android.app.Activity
-import android.graphics.Color
 import android.view.View
 import android.widget.Button
 import android.widget.Toast
@@ -37,7 +36,7 @@ internal class VideoFavorites(private val host: Activity) {
             val saved = prefs.contains(item.first)
             button.text = if (saved) "★" else "☆"
             button.contentDescription = if (saved) "取消收藏视频" else "收藏视频"
-            button.setTextColor(Color.parseColor(if (saved) "#FFD373" else "#B4C5DB"))
+            button.setTextColor(if (saved) UiColors.warning else UiColors.muted)
         }
     }
 

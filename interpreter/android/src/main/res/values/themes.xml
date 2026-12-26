@@ -1,0 +1,120 @@
+<resources>
+    <attr name="uiCanvas" format="color"/>
+    <attr name="uiPanel" format="color"/>
+    <attr name="uiControl" format="color"/>
+    <attr name="uiSelected" format="color"/>
+    <attr name="uiLine" format="color"/>
+    <attr name="uiAccent" format="color"/>
+    <attr name="uiOnAccent" format="color"/>
+    <attr name="uiInk" format="color"/>
+    <attr name="uiWarning" format="color"/>
+    <attr name="uiError" format="color"/>
+    <attr name="uiInfo" format="color"/>
+    <attr name="uiViolet" format="color"/>
+    <attr name="uiMuted" format="color"/>
+
+    <style name="VoiceApricot" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="uiCanvas">#FFF9F0</item>
+        <item name="uiPanel">#FFFFFF</item>
+        <item name="uiControl">#F6EDE3</item>
+        <item name="uiSelected">#F9DFCB</item>
+        <item name="uiLine">#DCC8B9</item>
+        <item name="uiAccent">#AE4015</item>
+        <item name="uiOnAccent">#FFFFFF</item>
+        <item name="uiInk">#34261F</item>
+        <item name="uiWarning">#905405</item>
+        <item name="uiError">#B3262E</item>
+        <item name="uiInfo">#365E91</item>
+        <item name="uiViolet">#775198</item>
+        <item name="uiMuted">#736253</item>
+        <item name="android:windowBackground">?attr/uiCanvas</item>
+        <item name="android:colorAccent">?attr/uiAccent</item>
+        <item name="android:textColorPrimary">?attr/uiInk</item>
+        <item name="android:textColorSecondary">?attr/uiMuted</item>
+        <item name="android:statusBarColor">?attr/uiCanvas</item>
+        <item name="android:navigationBarColor">?attr/uiCanvas</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+    <style name="VoiceIndigo" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="uiCanvas">#F5F7FE</item>
+        <item name="uiPanel">#FFFFFF</item>
+        <item name="uiControl">#E9EDFA</item>
+        <item name="uiSelected">#DFE5FD</item>
+        <item name="uiLine">#C4CDE6</item>
+        <item name="uiAccent">#4359BF</item>
+        <item name="uiOnAccent">#FFFFFF</item>
+        <item name="uiInk">#182341</item>
+        <item name="uiWarning">#935008</item>
+        <item name="uiError">#B3262E</item>
+        <item name="uiInfo">#17648B</item>
+        <item name="uiViolet">#793DA1</item>
+        <item name="uiMuted">#56617D</item>
+        <item name="android:windowBackground">?attr/uiCanvas</item>
+        <item name="android:colorAccent">?attr/uiAccent</item>
+        <item name="android:textColorPrimary">?attr/uiInk</item>
+        <item name="android:textColorSecondary">?attr/uiMuted</item>
+        <item name="android:statusBarColor">?attr/uiCanvas</item>
+        <item name="android:navigationBarColor">?attr/uiCanvas</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+    <style name="VoiceBerry" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="uiCanvas">#FFF6F8</item>
+        <item name="uiPanel">#FFFFFF</item>
+        <item name="uiControl">#F6EAF0</item>
+        <item name="uiSelected">#F5DDE6</item>
+        <item name="uiLine">#DEC6D0</item>
+        <item name="uiAccent">#9B345A</item>
+        <item name="uiOnAccent">#FFFFFF</item>
+        <item name="uiInk">#3B2330</item>
+        <item name="uiWarning">#8B5105</item>
+        <item name="uiError">#B3262E</item>
+        <item name="uiInfo">#365E91</item>
+        <item name="uiViolet">#775198</item>
+        <item name="uiMuted">#745766</item>
+        <item name="android:windowBackground">?attr/uiCanvas</item>
+        <item name="android:colorAccent">?attr/uiAccent</item>
+        <item name="android:textColorPrimary">?attr/uiInk</item>
+        <item name="android:textColorSecondary">?attr/uiMuted</item>
+        <item name="android:statusBarColor">?attr/uiCanvas</item>
+        <item name="android:navigationBarColor">?attr/uiCanvas</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+    <style name="VoiceAmber" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="uiCanvas">#17191E</item>
+        <item name="uiPanel">#21242B</item>
+        <item name="uiControl">#30343D</item>
+        <item name="uiSelected">#433429</item>
+        <item name="uiLine">#484C55</item>
+        <item name="uiAccent">#F6BC69</item>
+        <item name="uiOnAccent">#17191E</item>
+        <item name="uiInk">#F6F1E9</item>
+        <item name="uiWarning">#FFD695</item>
+        <item name="uiError">#FFA59B</item>
+        <item name="uiInfo">#ACCBFF</item>
+        <item name="uiViolet">#E0B5FD</item>
+        <item name="uiMuted">#B9B6B2</item>
+        <item name="android:windowBackground">?attr/uiCanvas</item>
+        <item name="android:colorAccent">?attr/uiAccent</item>
+        <item name="android:textColorPrimary">?attr/uiInk</item>
+        <item name="android:textColorSecondary">?attr/uiMuted</item>
+        <item name="android:statusBarColor">?attr/uiCanvas</item>
+        <item name="android:navigationBarColor">?attr/uiCanvas</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="VoiceTheme" parent="VoiceApricot"/>
+</resources>

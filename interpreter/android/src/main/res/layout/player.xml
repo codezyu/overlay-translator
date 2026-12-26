@@ -4,7 +4,7 @@
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingBottom="16dp">
         <LinearLayout style="@style/Line" android:gravity="center_vertical">
-            <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status" android:textColor="#6DE3C5"/>
+            <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status" android:textColor="?attr/uiAccent"/>
             <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
             <include layout="@layout/library_actions"/>
             <Button android:id="@+id/login" style="@style/Action.Link" android:text="登录 B 站"/>
@@ -18,11 +18,11 @@
                 android:background="@drawable/panel">
                 <EditText android:id="@+id/link" android:layout_width="match_parent" android:layout_height="match_parent"
                     android:background="@null" android:paddingHorizontal="16dp" android:hint="@string/video_link_hint"
-                    android:textColorHint="#9FACBF" android:textSize="15sp" android:singleLine="true"
+                    android:textColorHint="?attr/uiMuted" android:textSize="15sp" android:singleLine="true"
                     android:inputType="textNoSuggestions" android:importantForAutofill="no" android:imeOptions="actionGo"/>
                 <ImageButton android:id="@+id/clear_link" android:layout_width="48dp" android:layout_height="48dp"
                     android:layout_gravity="end|center_vertical" android:src="@android:drawable/ic_menu_close_clear_cancel"
-                    android:tint="#BBC9D4" android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:tint="?attr/uiMuted" android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/clear_video_link" android:visibility="gone"/>
             </FrameLayout>
             <Button android:id="@+id/load" style="@style/Action.Primary" android:layout_width="94dp" android:layout_weight="0" android:layout_marginStart="8dp" android:text="打开视频" android:enabled="false"/>
@@ -52,13 +52,13 @@
                         android:layout_marginStart="8dp" android:background="?android:attr/selectableItemBackground"
                         android:focusable="true" android:clickable="true">
                         <TextView android:id="@+id/playback" style="@style/Line" android:layout_width="0dp"
-                            android:layout_weight="1" android:gravity="end" android:textColor="#E2EBF7" android:textSize="14sp"/>
+                            android:layout_weight="1" android:gravity="end" android:textColor="?attr/uiInk" android:textSize="14sp"/>
                         <TextView android:id="@+id/jump_hint" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:paddingHorizontal="10dp" android:text="@string/jump_time" android:textColor="#6DE3C5" android:textStyle="bold"/>
+                            android:paddingHorizontal="10dp" android:text="@string/jump_time" android:textColor="?attr/uiAccent" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
                 <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="4dp">
-                    <TextView android:id="@+id/analysis_state" style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:textColor="#9FACBF" android:textSize="13sp"/>
+                    <TextView android:id="@+id/analysis_state" style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:textColor="?attr/uiMuted" android:textSize="13sp"/>
                     <Button android:id="@+id/refresh_link" style="@style/Action.Link" android:layout_width="wrap_content" android:layout_weight="0" android:text="重新解析" android:textSize="13sp"/>
                 </LinearLayout>
                 <Button android:id="@+id/original_video" style="@style/Action.Row" android:text="不等配音，继续看原视频" android:visibility="gone"/>
@@ -70,8 +70,8 @@
             <LinearLayout style="@style/Section">
                 <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="音色与试听"/>
                 <Button android:id="@+id/personal_library" style="@style/Action.Row" android:text="个人音色库 · 原声提取"/>
-                <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="#A8B5C7" android:textSize="13sp"/>
-                <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_marginTop="8dp" android:textColor="#EFF4FF" android:text="视频原声"/>
+                <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="?attr/uiMuted" android:textSize="13sp"/>
+                <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_marginTop="8dp" android:textColor="?attr/uiInk" android:text="视频原声"/>
                 <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="6dp">
                     <Button android:id="@+id/volume_down" style="@style/Action" android:layout_width="48dp" android:layout_weight="0" android:text="−" android:textSize="22sp" android:contentDescription="原声降低一个百分点"/>
                     <SeekBar android:id="@+id/volume" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:contentDescription="视频原声音量" android:saveEnabled="false"/>
@@ -80,6 +80,9 @@
             </LinearLayout>
             <TextView style="@style/Heading" android:layout_marginTop="24dp" android:text="配音设置"/>
             <LinearLayout style="@style/Section" android:layout_marginTop="10dp">
+                <Button android:id="@+id/appearance" style="@style/Action.Row" android:text="外观主题"/>
+                <TextView android:id="@+id/appearance_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp" android:saveEnabled="false"/>
+                <View style="@style/Divider"/>
                 <Button android:id="@+id/service_settings" style="@style/Action.Row" android:text="服务配置"/>
                 <TextView android:id="@+id/service_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
                 <View style="@style/Divider"/>
@@ -87,7 +90,7 @@
                 <TextView android:id="@+id/setup_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
                 <View style="@style/Divider"/>
                 <Button android:id="@+id/multi_speaker" style="@style/Action.Row" android:text="多人配音"/>
-                <TextView android:id="@+id/multi_state" style="@style/Line" android:layout_marginBottom="6dp" android:textColor="#9FACBF" android:textSize="12sp" android:text="多人配音"/>
+                <TextView android:id="@+id/multi_state" style="@style/Line" android:layout_marginBottom="6dp" android:textColor="?attr/uiMuted" android:textSize="12sp" android:text="多人配音"/>
                 <View style="@style/Divider"/>
                 <Button android:id="@+id/packs" style="@style/Action.Row" android:text="下载与管理音色包"/>
             </LinearLayout>

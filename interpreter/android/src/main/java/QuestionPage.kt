@@ -2,7 +2,6 @@ package app.interpreter.bili
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.Color
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
@@ -229,8 +228,8 @@ internal class QuestionPage(
             if (text == label) return@apply
             text = label
             contentDescription = if (expanded) "可扩展，点击改为仅视频" else "仅视频，点击允许模型扩展回答"
-            background = ui.card(if (expanded) "#254940" else "#29374D",12)
-            setTextColor(Color.parseColor(if (expanded) "#9CFFE5" else "#C4D8FA"))
+            background = ui.card(if (expanded) UiColors.selected else UiColors.control,12)
+            setTextColor(if (expanded) UiColors.accent else UiColors.info)
         }
     }
 
@@ -390,7 +389,7 @@ internal class QuestionPage(
         label(R.id.question_title).text = s.clip?.title ?: if (s.extracting) "正在打开视频…" else "暂未打开视频"
         label(R.id.question_status).apply {
             text = s.sourceLine
-            setTextColor(Color.parseColor(if (s.inputInterrupted) "#FFD598" else "#C3D3E7"))
+            setTextColor(if (s.inputInterrupted) UiColors.warning else UiColors.muted)
         }
         button(R.id.question_source).show(s.ready)
         button(R.id.question_retry).apply {
@@ -445,19 +444,19 @@ internal class QuestionPage(
         list.removeAllViews()
         list.show(tasks.isNotEmpty())
         if (tasks.isEmpty()) return
-        list.addView(ui.label("后台任务 · ${tasks.size}",16,"#8DECD8"))
+        list.addView(ui.label("后台任务 · ${tasks.size}",16,UiColors.accent))
         for (task in tasks) {
             val row = LinearLayout(host).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                background = ui.card("#1B2D38")
+                background = ui.card(UiColors.panel)
                 setPadding(ui.dp(14),ui.dp(8),ui.dp(6),ui.dp(8))
                 addView(LinearLayout(host).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(ui.label(task.title,15).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END })
-                    addView(ui.label(task.detail,13,"#8DECD8").apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
+                    addView(ui.label(task.detail,13,UiColors.accent).apply { maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END })
                 },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
-                addView(ui.label("取消",14,"#FFBDAD").apply {
+                addView(ui.label("取消",14,UiColors.error).apply {
                     gravity = android.view.Gravity.CENTER
                     contentDescription = "取消" + (if (task.session == null) "提取" else "回答") + " · " + task.title
                     setOnClickListener { flow.cancelTask(task) }

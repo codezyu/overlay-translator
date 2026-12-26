@@ -1,4 +1,4 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_enabled="false" android:color="#A3AFBF"/>
-    <item android:color="#092B25"/>
+    <item android:state_enabled="false" android:color="?attr/uiMuted"/>
+    <item android:color="?attr/uiOnAccent"/>
 </selector>

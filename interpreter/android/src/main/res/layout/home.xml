@@ -15,7 +15,7 @@
         </app.interpreter.bili.WorkspaceStrip>
         <Button android:id="@+id/release_link" style="@style/Action.Link"
             android:layout_width="48dp" android:layout_height="48dp" android:layout_marginStart="4dp"
-            android:paddingHorizontal="0dp" android:text="@string/release_link" android:textColor="#8DECD8"
+            android:paddingHorizontal="0dp" android:text="@string/release_link" android:textColor="?attr/uiAccent"
             android:contentDescription="@string/release_description"/>
     </LinearLayout>
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">

@@ -2,7 +2,6 @@ package app.interpreter.bili
 
 import android.app.AlertDialog
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableStringBuilder
@@ -42,15 +41,15 @@ private fun formattedAnswer(value: String): CharSequence {
 
 internal class QuestionViews(val context: Context) {
     fun dp(n: Int) = (n*context.resources.displayMetrics.density+.5f).toInt()
-    fun label(value: String, size: Int, color: String = "#EDF4FF") = TextView(context).apply {
+    fun label(value: String, size: Int, color: Int = UiColors.ink) = TextView(context).apply {
         text = value
         textSize = size.toFloat()
-        setTextColor(Color.parseColor(color))
+        setTextColor(color)
         setLineSpacing(dp(4).toFloat(),1f)
     }
-    fun card(fill: String, corner: Int = 16) = GradientDrawable().apply {
+    fun card(fill: Int, corner: Int = 16) = GradientDrawable().apply {
         cornerRadius = dp(corner).toFloat()
-        setColor(Color.parseColor(fill))
+        setColor(fill)
     }
 }
 
@@ -82,8 +81,8 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
         row.removeAllViews()
         val turn = getItem(position)
         if (position%2 == 0) {
-            val bubble = label(turn?.question ?: pending,16,"#DCFDF4").apply {
-                background = card("#1C4842")
+            val bubble = label(turn?.question ?: pending,16,UiColors.ink).apply {
+                background = card(UiColors.selected)
                 setPadding(dp(14),dp(11),dp(14),dp(11))
                 maxWidth = (parent.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)*87/100
                 setTextIsSelectable(true)
@@ -93,10 +92,10 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
             val answer = requireNotNull(turn).answer
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = card("#1B2331")
+                background = card(UiColors.panel)
                 setPadding(dp(14),dp(14),dp(14),dp(11))
             }
-            fun section(title: String, value: String, color: String) {
+            fun section(title: String, value: String, color: Int) {
                 if (value.isBlank()) return
                 if (answer.extension.isNotEmpty()) card.addView(label(title,13,color).apply {
                     setPadding(0,if (card.childCount>0) dp(14) else 0,0,dp(5))
@@ -108,22 +107,22 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
                     setTextIsSelectable(true)
                 })
             }
-            section("视频内容",answer.text,"#8DECD8")
-            section("模型补充 · 视频外知识",answer.extension,"#FFD598")
+            section("视频内容",answer.text,UiColors.accent)
+            section("模型补充 · 视频外知识",answer.extension,UiColors.warning)
             val origin = when {
                 answer.text.isEmpty() -> "仅模型补充"
                 answer.quotes.isEmpty() -> "未提供可定位的出处"
                 else -> "视频内容出处"
             }
             val footer = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            footer.addView(label("$origin  ·  ${answer.scope}",12,"#AABAD0").apply {
+            footer.addView(label("$origin  ·  ${answer.scope}",12,UiColors.muted).apply {
                 setPadding(0,dp(7),0,dp(5))
             },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             footer.addView(Button(context,null,0,R.style.Action_Link).apply {
                 text = "复制"
                 contentDescription = "复制这条回答"
                 textSize = 13f
-                setTextColor(Color.parseColor("#8DECD8"))
+                setTextColor(UiColors.accent)
                 setOnClickListener {
                     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("视频问答",formattedAnswer(answer.copyText()).toString()))
@@ -136,7 +135,7 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
                     text = "用量"
                     contentDescription = "查看本次回答用量与缓存命中"
                     textSize = 13f
-                    setTextColor(Color.parseColor("#A9C9F9"))
+                    setTextColor(UiColors.info)
                     setOnClickListener {
                         val stats = buildList {
                             add("输入   ${u.input} token")
@@ -153,7 +152,7 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
             card.addView(footer,MATCH_PARENT,WRAP_CONTENT)
             card.addView(Button(context,null,0,R.style.Action_Link).apply {
                 setText(R.string.book_from_qa)
-                setTextColor(Color.parseColor("#FFD373"))
+                setTextColor(UiColors.warning)
                 setOnClickListener { book(answer.copyText()) }
             },WRAP_CONTENT,dp(48))
             if (answer.quotes.isNotEmpty()) {
@@ -162,9 +161,9 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
                     links.addView(Button(context,null,0,R.style.Action_Link).apply {
                         text = quote.label
                         contentDescription = "回看原声 $text"
-                        setTextColor(Color.parseColor("#8DECD8"))
+                        setTextColor(UiColors.accent)
                         setTypeface(null,Typeface.BOLD)
-                        background = card("#243B40",13)
+                        background = card(UiColors.selected,13)
                         setOnClickListener { source(quote) }
                     },LinearLayout.LayoutParams(WRAP_CONTENT,dp(48)).apply { marginEnd = dp(6) })
                 }

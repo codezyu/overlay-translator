@@ -3,7 +3,6 @@ package app.interpreter.bili
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
-import android.graphics.Color
 import android.os.Build
 import android.text.Editable
 import android.text.InputType
@@ -118,7 +117,7 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
         val info = TextView(host).apply {
             text = host.getString(R.string.jump_length,mediaTime(position),mediaTime(duration))
             textSize = 14f
-            setTextColor(Color.parseColor("#B3C0D4"))
+            setTextColor(UiColors.muted)
         }
         content.addView(info)
         val row = LinearLayout(host).apply {
@@ -163,7 +162,7 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
             val ms = parseSeekTime(field.text.toString())
             val valid = ms != null && ms in 0 until duration
             ok.isEnabled = valid
-            feedback.setTextColor(Color.parseColor(if (valid) "#72E2C9" else if (field.text.isBlank()) "#B3C0D4" else "#FFD598"))
+            feedback.setTextColor(if (valid) UiColors.accent else if (field.text.isBlank()) UiColors.muted else UiColors.warning)
             feedback.text = when {
                 field.text.isBlank() -> "可输入分:秒、时:分:秒，或直接输入总秒数"
                 ms == null -> "请检查格式。秒数和小时后的分钟数都要小于 60"

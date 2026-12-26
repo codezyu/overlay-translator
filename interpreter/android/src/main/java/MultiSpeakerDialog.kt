@@ -57,55 +57,55 @@ class MultiSpeakerDialog(
 
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
 
-    private fun label(text: String, size: Float, color: String, top: Int = 0, bottom: Int = 0) =
+    private fun label(text: String, size: Float, color: Int, top: Int = 0, bottom: Int = 0) =
         TextView(activity).apply {
             this.text = text
             textSize = size
-            setTextColor(Color.parseColor(color))
+            setTextColor(color)
             setPadding(0, dp(top), 0, dp(bottom))
         }
 
-    private fun actionButton(text: String, color: String = "#EFF4FF") =
+    private fun actionButton(text: String, color: Int = UiColors.ink) =
         Button(activity).apply {
             this.text = text
             setAllCaps(false)
             textSize = 14f
-            setTextColor(Color.parseColor(color))
+            setTextColor(color)
             setBackgroundColor(Color.TRANSPARENT)
             setMinimumHeight(dp(40))
             setMinimumWidth(0)
             setPadding(dp(8), 0, dp(8), 0)
         }
 
-    private val settings = actionButton("说话人设置","#6DE3C5")
-    private val statusView = label("", 14f, "#EFF4FF")
-    private val retryButton = actionButton("重试", "#6DE3C5")
+    private val settings = actionButton("说话人设置",UiColors.accent)
+    private val statusView = label("", 14f, UiColors.ink)
+    private val retryButton = actionButton("重试", UiColors.accent)
     private val enableSwitch = Switch(activity).apply {
         text = "启用多人配音"
         textSize = 15f
-        setTextColor(Color.parseColor("#EFF4FF"))
+        setTextColor(UiColors.ink)
         setMinimumHeight(dp(48))
     }
-    private val activeVoice = label("",14f,"#6DE3C5",6,6)
+    private val activeVoice = label("",14f,UiColors.accent,6,6)
     private val outputChanged:(PlayingVoice?)->Unit = { playing ->
         activeVoice.text = playing?.let {
             val who = it.role?.let(engine::speakerLabel) ?: "当前配音"
             "$who · "+it.describe(engine::voiceLabel)
         } ?: "等待下一句"
     }
-    private val packHint = label("", 13f, "#B3C0D4", top = 4, bottom = 4)
-    private val modelsTitle = label("识别模型（独立于音色包，共约 ${formatBytes(SpeakerModelCatalog.totalBytes)}）", 13f, "#9FACBF", top = 12, bottom = 2)
+    private val packHint = label("", 13f, UiColors.muted, top = 4, bottom = 4)
+    private val modelsTitle = label("识别模型（独立于音色包，共约 ${formatBytes(SpeakerModelCatalog.totalBytes)}）", 13f, UiColors.muted, top = 12, bottom = 2)
     private val modelsBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val modelsAction = actionButton("全部下载")
-    private val speakersTitle = label("已识别说话人", 14f, "#EFF4FF", top = 12, bottom = 4)
+    private val speakersTitle = label("已识别说话人", 14f, UiColors.ink, top = 12, bottom = 4)
     private val speakersBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    private val auditionHint = label("", 13f, "#B3C0D4", top = 6)
+    private val auditionHint = label("", 13f, UiColors.muted, top = 6)
 
     private val page = PlayerPage(activity,"多人配音")
     private val content = page.content
     private val dialog = page.dialog
-    private fun rounded(color: String, radius: Int = 12) = GradientDrawable().apply {
-        setColor(Color.parseColor(color))
+    private fun rounded(color: Int, radius: Int = 12) = GradientDrawable().apply {
+        setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
     private fun panel() = LinearLayout(activity).apply {
@@ -172,7 +172,7 @@ class MultiSpeakerDialog(
         val controls = panel()
         content.addView(controls)
         statusView.textSize = 12f
-        statusView.setTextColor(Color.parseColor("#9FACBF"))
+        statusView.setTextColor(UiColors.muted)
         enableSwitch.setOnCheckedChangeListener { _, checked ->
             if (!settingSwitch) engine.setEnabled(checked)
         }
@@ -213,9 +213,9 @@ class MultiSpeakerDialog(
         modelsBox.removeAllViews()
         modelRows.clear()
         for (model in SpeakerModelCatalog.models) {
-            val title = label(model.title, 14f, "#EFF4FF", top = 6)
-            val desc = label("${model.summary} · ${formatBytes(model.bytes)}", 12f, "#9FACBF")
-            val status = label("", 12f, "#6DE3C5", top = 2, bottom = 2)
+            val title = label(model.title, 14f, UiColors.ink, top = 6)
+            val desc = label("${model.summary} · ${formatBytes(model.bytes)}", 12f, UiColors.muted)
+            val status = label("", 12f, UiColors.accent, top = 2, bottom = 2)
             val button = actionButton("下载")
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             val textBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -323,30 +323,30 @@ class MultiSpeakerDialog(
     private fun buildSpeakers(state: MultiSpeakerState) {
         speakersBox.removeAllViews()
         if (state.speakers.isEmpty()) {
-            speakersBox.addView(label("尚未识别到说话人。开始播放后会自动分析当前视频里的说话人。", 13f, "#9FACBF"))
+            speakersBox.addView(label("尚未识别到说话人。开始播放后会自动分析当前视频里的说话人。", 13f, UiColors.muted))
             return
         }
         for (row in state.speakers) {
             val box = panel()
             val top = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-            val tint = listOf("#76E4C9","#A8BFFF","#FFCA96","#E0B5FD")[row.id % 4]
+            val tint = listOf(UiColors.accent,UiColors.info,UiColors.warning,UiColors.violet)[row.id % 4]
             top.addView(label((row.id+1).toString().padStart(2,'0'),15f,tint).apply {
                 gravity = Gravity.CENTER
-                background = rounded("#293648")
+                background = rounded(UiColors.control)
                 setTypeface(null,Typeface.BOLD)
             },dp(42),dp(42))
             val info = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12),0,0,0)
             }
-            info.addView(label(engine.speakerLabel(row.id),17f,"#F3F6FC").apply { setTypeface(null,Typeface.BOLD) })
+            info.addView(label(engine.speakerLabel(row.id),17f,UiColors.ink).apply { setTypeface(null,Typeface.BOLD) })
             val mode = if (row.manual == row.voice && row.manual != null) "手动选音" else "自动选音"
             val type = if (row.manual == row.voice && row.manual != null) null else engine.roleType(row.id)?.title
-            info.addView(label(listOfNotNull("${row.lineCount} 句",type,mode).joinToString(" · "),12f,"#A7B6CD",4))
+            info.addView(label(listOfNotNull("${row.lineCount} 句",type,mode).joinToString(" · "),12f,UiColors.muted,4))
             top.addView(info,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             val others = state.speakers.filter { it.id != row.id }
             if (others.isNotEmpty() && engine.config.types.isEmpty()) {
-                top.addView(actionButton("⋯","#ACBDD6").apply {
+                top.addView(actionButton("⋯",UiColors.muted).apply {
                     contentDescription = "合并角色"
                     setOnClickListener {
                         AlertDialog.Builder(activity).setTitle("本次播放 · 将${engine.speakerLabel(row.id)}合并到")
@@ -356,15 +356,15 @@ class MultiSpeakerDialog(
                 },dp(48),dp(44))
             }
             box.addView(top)
-            box.addView(label("身份  " + engine.identity(row.id),14f,"#CDDAEC",10,0).apply {
+            box.addView(label("身份  " + engine.identity(row.id),14f,UiColors.ink,10,0).apply {
                 setLineSpacing(dp(3).toFloat(),1f)
             })
             engine.extractionStatus(row.id).takeIf { it.isNotEmpty() }?.let {
-                box.addView(label(it,13f,"#A8BFFF",6))
+                box.addView(label(it,13f,UiColors.info,6))
             }
             val pick = actionButton((row.voice?.let(engine::voiceLabel) ?: "默认 · "+engine.defaultVoiceLabel()) + "   ›").apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                background = rounded("#111B29")
+                background = rounded(UiColors.canvas)
                 setPadding(dp(12),dp(10),dp(12),dp(10))
                 isEnabled = state.canUse
                 contentDescription = "选择模型与音色，$text"
@@ -384,10 +384,10 @@ class MultiSpeakerDialog(
             }
             box.addView(match)
             if (row.warning.isNotEmpty() || row.manual != null && row.manual != row.voice)
-                box.addView(label(row.warning.ifEmpty { "原音色不可用，暂用自动分配" },12f,"#FFCA96",6))
+                box.addView(label(row.warning.ifEmpty { "原音色不可用，暂用自动分配" },12f,UiColors.warning,6))
             val buttons = LinearLayout(activity)
-            val raw = actionButton("试听原声").apply { background = rounded("#293648") }
-            val tts = actionButton(if (CloudProvider.from(row.voice?.packId) != null) "云端试听" else "试听配音",tint).apply { background = rounded("#293648") }
+            val raw = actionButton("试听原声").apply { background = rounded(UiColors.control) }
+            val tts = actionButton(if (CloudProvider.from(row.voice?.packId) != null) "云端试听" else "试听配音",tint).apply { background = rounded(UiColors.control) }
             raw.isEnabled = row.hasSample
             raw.alpha = if (row.hasSample) 1f else 0.4f
             tts.isEnabled = row.voice != null

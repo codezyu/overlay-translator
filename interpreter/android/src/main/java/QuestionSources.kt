@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -49,13 +48,13 @@ internal class QuestionSources(private val host: Activity, private val loginChan
                 override fun getItem(position: Int) = rows[position]
                 override fun getItemId(position: Int) = position.toLong()
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                    val row = (convertView as? TextView) ?: page.text("",15f,"#E1EAF8").apply {
+                    val row = (convertView as? TextView) ?: page.text("",15f,UiColors.ink).apply {
                         setPadding(page.dp(5),page.dp(16),page.dp(5),page.dp(16))
                     }
                     val cue = rows[position]
                     val time = text.quote(cue).label
                     row.text = android.text.SpannableString("$time   ${cue.text}").apply {
-                        setSpan(android.text.style.ForegroundColorSpan(Color.parseColor("#6DE3C5")),0,time.length,0)
+                        setSpan(android.text.style.ForegroundColorSpan(UiColors.accent),0,time.length,0)
                     }
                     return row
                 }
@@ -112,7 +111,7 @@ internal class QuestionSources(private val host: Activity, private val loginChan
             web.loadUrl("https://player.bilibili.com/player.html?${if (memberPage == null) clip.playerParams else clip.params+"&p="+memberPage}&autoplay=0&danmaku=0&t=${requireNotNull(quote).start/1000}")
         }
         if (clip != null && quote != null) {
-            root.addView(page.text(quote.text,17f,"#F5F8FF").apply { setTextIsSelectable(true) })
+            root.addView(page.text(quote.text,17f,UiColors.ink).apply { setTextIsSelectable(true) })
             root.addView(page.text(clip.title,13f).apply { setPadding(0,page.dp(16),0,0) })
             var attempt = 0
             fun locate(reload: Boolean) {

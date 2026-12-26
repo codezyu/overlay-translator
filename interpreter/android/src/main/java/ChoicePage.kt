@@ -15,8 +15,8 @@ import android.widget.*
 
 internal fun PlayerPage.tile(selected: Boolean = false) = GradientDrawable().apply {
     cornerRadius = dp(15).toFloat()
-    setColor(Color.parseColor(if (selected) "#173934" else "#1B2331"))
-    if (selected) setStroke(dp(1),Color.parseColor("#429A89"))
+    setColor(if (selected) UiColors.selected else UiColors.panel)
+    if (selected) setStroke(dp(1),UiColors.accent)
 }
 
 // One searchable, recycled list for catalogues, episode selection and role voices.
@@ -41,7 +41,7 @@ internal class ChoicePage(host: Activity, title: String, private val labels: Lis
                 setPadding(page.dp(16),page.dp(13),page.dp(16),page.dp(13))
             }).apply {
                 text = if (active) "✓   "+labels[index] else labels[index]
-                setTextColor(Color.parseColor(if (active) "#91F1D9" else "#E5EBF6"))
+                setTextColor(if (active) UiColors.accent else UiColors.ink)
                 setTypeface(null,if (active) Typeface.BOLD else Typeface.NORMAL)
                 background = page.tile(active)
                 isSelected = active
@@ -60,8 +60,8 @@ internal class ChoicePage(host: Activity, title: String, private val labels: Lis
                 setSingleLine()
                 textSize = 15f
                 background = page.tile()
-                setTextColor(Color.WHITE)
-                setHintTextColor(Color.parseColor("#A6B4C8"))
+                setTextColor(UiColors.ink)
+                setHintTextColor(UiColors.muted)
                 setPadding(page.dp(14),0,page.dp(14),0)
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?,start: Int,count: Int,after: Int) {}

@@ -87,7 +87,7 @@ internal class VideoLibrary(private val host: Activity, private val history: Vid
             list.emptyView = empty
             page.end.apply {
                 text = "清空"
-                setTextColor(Color.parseColor("#F6AFA9"))
+                setTextColor(UiColors.error)
                 setOnClickListener {
                     AlertDialog.Builder(host).setTitle("清空播放历史？")
                         .setMessage("播放进度也会清除。收藏、问答、配音脚本和模型会保留。")
@@ -107,8 +107,8 @@ internal class VideoLibrary(private val host: Activity, private val history: Vid
             status.text = if (rows.isEmpty()) "" else "${rows.size} 个视频    ·    在${workspace}中打开"
             empty.removeAllViews()
             if (rows.isEmpty()) {
-                empty.addView(page.text(if (saved) "☆" else "▷",42f,if (saved) "#FFD373" else "#6DE3C5"))
-                empty.addView(page.text(if (saved) "还没有收藏" else "还没有播放历史",19f,"#F3F6FC").apply {
+                empty.addView(page.text(if (saved) "☆" else "▷",42f,if (saved) UiColors.warning else UiColors.accent))
+                empty.addView(page.text(if (saved) "还没有收藏" else "还没有播放历史",19f,UiColors.ink).apply {
                     setPadding(0,dp(14),0,dp(6))
                 })
                 empty.addView(page.text(if (saved) "点视频标题旁的星标，两边都能找到。" else "同传打开过的视频会显示在这里。",14f))
@@ -148,7 +148,7 @@ internal class VideoLibrary(private val host: Activity, private val history: Vid
             val info = LinearLayout(host).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12),0,0,0)
-                addView(page.text(item.name,15f,"#F3F6FC").apply {
+                addView(page.text(item.name,15f,UiColors.ink).apply {
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                     setTypeface(null,Typeface.BOLD)
@@ -160,7 +160,7 @@ internal class VideoLibrary(private val host: Activity, private val history: Vid
                     else -> item.link.substringAfter("/video/").substringBefore('?')
                 }
                 addView(page.text(listOf(item.part,detail).filter { it.isNotEmpty() }.joinToString("  ·  "),12f,
-                    if (position > 0) "#81E4CE" else "#ABBDD4").apply {
+                    if (position > 0) UiColors.accent else UiColors.muted).apply {
                     maxLines=1
                     ellipsize=TextUtils.TruncateAt.END
                     setPadding(0,dp(5),0,0)
@@ -169,7 +169,7 @@ internal class VideoLibrary(private val host: Activity, private val history: Vid
             card.addView(info,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             card.addView(page.action(if (saved) "★" else "⋮").apply {
                 textSize = if (saved) 21f else 25f
-                setTextColor(Color.parseColor(if (saved || starred) "#FFD373" else "#A9BED4"))
+                setTextColor(if (saved || starred) UiColors.warning else UiColors.muted)
                 contentDescription = if (saved) "取消收藏 ${item.name}" else "管理记录 ${item.name}"
                 setOnClickListener { anchor ->
                     fun toggle() { favorites.toggle(item.link to item.title); refresh() }

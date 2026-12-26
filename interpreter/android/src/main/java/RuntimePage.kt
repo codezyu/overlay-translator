@@ -1,7 +1,6 @@
 package app.interpreter.bili
 
 import android.app.Activity
-import android.graphics.Color
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.Gravity
@@ -40,11 +39,11 @@ internal fun DubbingOptions.runtimeRoute(chinese: Boolean = false): String {
     return parts.joinToString("\n")
 }
 
-private const val WHITE = "#F4F7FD"
-private const val MUTED = "#AABAD0"
-private const val MINT = "#72E4C6"
-private const val AMBER = "#FFCB83"
-private const val BLUE = "#98C3FF"
+private val WHITE get() = UiColors.ink
+private val MUTED get() = UiColors.muted
+private val MINT get() = UiColors.accent
+private val AMBER get() = UiColors.warning
+private val BLUE get() = UiColors.info
 
 private fun TextView.update(value: String) {
     if (text.toString() != value) text = value
@@ -76,12 +75,12 @@ internal class RuntimePage(private val host: Activity, private val read: (Long) 
         setPadding(dp(16),dp(13),dp(16),dp(13))
         content.addView(this,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin = dp(12) })
     }
-    private fun LinearLayout.label(value: String,size: Float=13f,color: String=MUTED,bold: Boolean=false) =
+    private fun LinearLayout.label(value: String,size: Float=13f,color: Int=MUTED,bold: Boolean=false) =
         page.text(value,size,color).also {
             if (bold) it.setTypeface(null,Typeface.BOLD)
             addView(it,MATCH_PARENT,WRAP_CONTENT)
         }
-    private fun LinearLayout.row(title: String, accent: String=WHITE): TextView {
+    private fun LinearLayout.row(title: String, accent: Int=WHITE): TextView {
         val row = group(true)
         addView(row,MATCH_PARENT,WRAP_CONTENT)
         row.minimumHeight = dp(34)
@@ -164,7 +163,7 @@ internal class RuntimePage(private val host: Activity, private val read: (Long) 
         val m = s.metrics
         val speech = s.speech
         phase.update(s.phase)
-        phase.setTextColor(Color.parseColor(if (s.phase.startsWith("等待") || s.problem != null || s.videoBusy) AMBER else MINT))
+        phase.setTextColor(if (s.phase.startsWith("等待") || s.problem != null || s.videoBusy) AMBER else MINT)
         timeline.update(if (!s.loaded) "—" else mediaTime(s.position)+" / "+mediaTime(s.duration)+"  ·  "+decimal(s.speed,2)+"×")
         script.update(if (s.slots > 0) "${s.completed} / ${s.slots} 段" else if (s.loaded) "无需分批或准备中" else "—")
         bar.visibility = if (s.slots > 0) View.VISIBLE else View.GONE
@@ -188,7 +187,7 @@ internal class RuntimePage(private val host: Activity, private val read: (Long) 
         last.update(previous?.let { it.coverage()+" · "+it.duration(now) } ?: "—")
         val ratio = (m.output.recent ?: previous)?.throughput(s.speed)
         pace.update(if (ratio == null) "—" else decimal(ratio,2)+"×  ·  "+if (ratio >= 1) "跟得上" else "低于播放速度")
-        pace.setTextColor(Color.parseColor(if (ratio == null) MUTED else if (ratio >= 1) MINT else AMBER))
+        pace.setTextColor(if (ratio == null) MUTED else if (ratio >= 1) MINT else AMBER)
         tokens.note(previous?.usage?.takeIf { it.output >= 0 && !previous.failed }?.let {
             "上次输出 ${it.output} token" + if (it.reasoning >= 0) "，其中推理 ${it.reasoning}" else ""
         })

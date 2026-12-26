@@ -1,10 +1,10 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     style="@style/Line" android:gravity="center_vertical" android:visibility="gone">
     <Button android:id="@+id/part_pick" style="@style/Action.Link" android:layout_width="0dp"
-        android:layout_weight="1" android:gravity="start|center_vertical" android:textColor="#8DECD8"
+        android:layout_weight="1" android:gravity="start|center_vertical" android:textColor="?attr/uiAccent"
         android:ellipsize="end" android:maxLines="1" android:layout_height="48dp"/>
     <Button android:id="@+id/season_pick" style="@style/Action.Link" android:layout_width="wrap_content"
-        android:layout_height="48dp" android:visibility="gone" android:textColor="#8DECD8"/>
+        android:layout_height="48dp" android:visibility="gone" android:textColor="?attr/uiAccent"/>
     <Switch android:id="@+id/part_next" android:layout_width="wrap_content" android:layout_height="48dp"
-        android:textColor="#BBC9D4" android:textSize="14sp" android:saveEnabled="false" android:visibility="gone"/>
+        android:textColor="?attr/uiMuted" android:textSize="14sp" android:saveEnabled="false" android:visibility="gone"/>
 </LinearLayout>

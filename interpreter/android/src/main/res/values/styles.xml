@@ -1,12 +1,4 @@
 <resources>
-    <style name="VoiceTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#10141D</item>
-        <item name="android:colorAccent">#6DE3C5</item>
-        <item name="android:textColorPrimary">#F5F8FF</item>
-        <item name="android:statusBarColor">#10141D</item>
-        <item name="android:navigationBarColor">#10141D</item>
-        <item name="android:fontFamily">sans</item>
-    </style>
     <style name="WorkspaceTab">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_weight">1</item>
@@ -23,7 +15,7 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:textSize">14sp</item>
-        <item name="android:textColor">#B3C0D4</item>
+        <item name="android:textColor">?attr/uiMuted</item>
         <item name="android:lineSpacingExtra">3dp</item>
     </style>
     <style name="Action" parent="@android:style/Widget.Material.Button.Borderless">
@@ -35,7 +27,7 @@
         <item name="android:paddingHorizontal">8dp</item>
         <item name="android:background">@drawable/button</item>
         <item name="android:textSize">15sp</item>
-        <item name="android:textColor">#EFF4FF</item>
+        <item name="android:textColor">?attr/uiInk</item>
         <item name="android:textAllCaps">false</item>
     </style>
     <style name="Action.Primary">
@@ -44,14 +36,14 @@
         <item name="android:textStyle">bold</item>
     </style>
     <style name="Heading" parent="Line">
-        <item name="android:textColor">#F3F6FC</item><item name="android:textSize">17sp</item><item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/uiInk</item><item name="android:textSize">17sp</item><item name="android:textStyle">bold</item>
     </style>
     <style name="Section" parent="Line">
         <item name="android:orientation">vertical</item><item name="android:background">@drawable/panel</item>
         <item name="android:paddingHorizontal">16dp</item><item name="android:paddingVertical">8dp</item><item name="android:layout_marginTop">18dp</item>
     </style>
     <style name="Divider" parent="Line">
-        <item name="android:layout_height">1dp</item><item name="android:background">#303A4B</item>
+        <item name="android:layout_height">1dp</item><item name="android:background">?attr/uiLine</item>
     </style>
     <style name="Action.Link">
         <item name="android:layout_width">wrap_content</item><item name="android:layout_weight">0</item>
