@@ -5,6 +5,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BookWritingTest {
+    private fun parts(n:Int, season:Long=0) = BookSource("课程",List(n) {
+        BookPart(Clip("BV1mD421V76j",it+1L,"课程"),"P${it+1} · 第${it+1}讲")
+    },season)
+
+    private fun transcript(text:String,complete:Boolean=true) = VideoTranscript(
+        if (text.isEmpty()) emptyList() else listOf(Cue(0,5000,text)),
+        "原声识别",5000,5000,complete,emptyList())
+
+    @Test fun silentFinalPartDoesNotDiscardPrevious36() {
+        val combined = CombinedBookText(parts(37))
+        repeat(36) { combined.append(it,transcript("正文${it+1}")) }
+        combined.append(36,transcript(""))
+        val material = combined.material()
+        assertTrue(material.startsWith("P1 · 第1讲"))
+        assertTrue(material.endsWith("正文36\n\n"))
+        assertFalse(material.contains("P37"))
+        assertEquals("已跳过无文字内容的 P37",combined.notice())
+    }
+
+    @Test fun emptyEpisodesPreserveOriginalNumbering() {
+        val combined = CombinedBookText(parts(4,123))
+        listOf("","甲","  ","乙").forEachIndexed { i,text -> combined.append(i,transcript(text)) }
+        assertEquals("P2 · 第2讲\n甲\n\nP4 · 第4讲\n乙\n\n",combined.material())
+        assertEquals("已跳过无文字内容的 第1集、第3集",combined.notice())
+    }
+
+    @Test fun noWritingFromEmptyOrIncompleteTranscripts() {
+        val combined = CombinedBookText(parts(2))
+        assertEquals("",combined.notice())
+        combined.append(0,transcript(""))
+        combined.append(1,transcript(""))
+        assertThrows(IllegalStateException::class.java) { combined.material() }
+        assertThrows(IllegalStateException::class.java) { combined.append(0,transcript("",false)) }
+        assertThrows(IllegalStateException::class.java) { combined.append(1,transcript("部分",false)) }
+    }
+
     @Test fun tabSwipeIgnoresTapsAndVerticalDrags() {
         assertEquals(1,workspaceStep(-60f,10f))
         assertEquals(-1,workspaceStep(50f,6f))

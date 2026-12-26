@@ -162,7 +162,7 @@ internal class BookFlow(private val app: Context) {
             var phase = "准备"
             try {
                 val writer = options.writer(series,::stale)
-                val all=StringBuilder()
+                val all=CombinedBookText(video)
                 var previous=""
                 val hint = if (emphasis.isBlank()) "" else "\n参考这条问答来确定重点，事实请以视频为准：\n"+emphasis.take(2400)
                 fun publish(title:String,body:String,part:Int) {
@@ -189,9 +189,12 @@ internal class BookFlow(private val app: Context) {
                         }.get()
                     }
                     checkActive()
+                    if (!separate) {
+                        all.append(i,transcript)
+                        continue
+                    }
                     check(transcript.complete && transcript.rows.isNotEmpty()) { "没有可用于写作的文字" }
                     val text=part.name+"\n"+transcript.rows.joinToString("\n") { it.text }
-                    if (!separate) { all.append(text).append("\n\n"); continue }
                     phase="$step 写作"
                     report("$step · 撰写文章")
                     val title = if (video.parts.size==1) video.title else part.name
@@ -205,10 +208,12 @@ internal class BookFlow(private val app: Context) {
                 }
                 if (!separate) {
                     phase="合并写作"
-                    report("正在整理全片，撰写文章…")
-                    publish(video.title,writer.write(video.title,all.toString()+hint,"",style,guide),1)
+                    val material = all.material()
+                    report("正在整理全片，撰写文章…" + all.notice())
+                    publish(video.title,writer.write(video.title,material+hint,"",style,guide),1)
                 }
-                main.post { if (!stale()) finish("已生成 ${if(separate) video.parts.size else 1} 篇，点文章开始听书") }
+                val notice = all.notice().let { if (it.isEmpty()) "" else "\n$it" }
+                main.post { if (!stale()) finish("已生成 ${if(separate) video.parts.size else 1} 篇，点文章开始听书$notice") }
             } catch (e: Exception) {
                 val cause = (e.cause as? Exception) ?: e
                 main.post { if (!stale()) finish("$phase 未完成 · "+analysisFailure(cause)) }

@@ -18,6 +18,30 @@ internal fun bookSource(id: String, data: JSONObject): BookSource {
     },collection=videoCollection(data))
 }
 
+// A complete but silent part is not a failed transcription. Preserve the original numbering.
+internal class CombinedBookText(private val source: BookSource) {
+    private val text = StringBuilder()
+    private val skipped = mutableListOf<String>()
+
+    fun append(index: Int, transcript: VideoTranscript) {
+        check(transcript.complete) { "文字提取未完成" }
+        if (transcript.rows.none { it.text.isNotBlank() }) {
+            skipped.add(if (source.season > 0) "第${index+1}集" else "P${index+1}")
+            return
+        }
+        text.appendLine(source.parts[index].name)
+        for (row in transcript.rows) text.appendLine(row.text)
+        text.appendLine()
+    }
+
+    fun notice() = if (skipped.isEmpty()) "" else "已跳过无文字内容的 " + skipped.joinToString("、")
+
+    fun material(): String {
+        check(text.isNotEmpty()) { "没有可用于写作的文字" }
+        return text.toString()
+    }
+}
+
 internal enum class BookStyle(val label: String, val guide: String) {
     SHORT("精简","提炼最重要的观点和例子，约一千字。"),
     DEEP("深度","解释观点背后的原因、证据和关键例子，让不看视频的人也能听懂，约三千字。"),
