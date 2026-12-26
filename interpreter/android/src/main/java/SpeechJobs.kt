@@ -5,7 +5,8 @@ import java.io.File
 internal data class SpeechJob(
     val index: Int, val file: File, val voice: RoleVoice, val started: Long,
     val tried: Set<String> = emptySet(), var durationMs: Int = 0,
-    val rendered: RoleVoice = voice, val fallbackReason: String? = null, val particleLimitMs: Int = 0
+    val rendered: RoleVoice = voice, val fallbackReason: String? = null, val particleLimitMs: Int = 0,
+    val attemptedVoices: Set<RoleVoice> = emptySet()
 )
 
 // Only the playback thread replaces this small immutable map. Workers can

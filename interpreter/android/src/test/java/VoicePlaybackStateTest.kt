@@ -28,7 +28,7 @@ class VoicePlaybackStateTest {
         state.publish(null)
         state.remove(watch)
         state.publish(v)
-        assertEquals(listOf("回退到默认 · melo-zh-en","默认音色 · melo-zh-en",null),calls)
+        assertEquals(listOf("回退到候补 · melo-zh-en","自动配音 · melo-zh-en",null),calls)
     }
     @Test fun cachedSpellingAndLearnedPronunciationWorkWithBilingualEngines() {
         assertEquals("用苹果手机16拍摄",mixedReading("用iPhone16拍摄"){null})

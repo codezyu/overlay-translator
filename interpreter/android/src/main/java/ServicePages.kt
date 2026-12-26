@@ -177,7 +177,7 @@ private fun Activity.editService(
             setTextColor(UiColors.error)
             setOnClickListener {
                 if (store.read().routes.references(old.id) || old.engine != null && savedVoice().engine == old.engine)
-                    return@setOnClickListener toast("这份配置已选用，请先更换任务配置或默认音色")
+                    return@setOnClickListener toast("这份配置已选用，请先更换任务配置或自动配音")
                 AlertDialog.Builder(this@editService).setTitle("删除「${old.name}」？")
                     .setMessage("密钥会一并移除。使用此配置的角色将恢复自动选音。")
                     .setPositiveButton("删除") { _,_ ->

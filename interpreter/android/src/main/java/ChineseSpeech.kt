@@ -14,6 +14,14 @@ fun Context.savedVoice(): VoiceChoice = voicePrefs().let {
     VoiceChoice(it.getString("engine", null), it.getString("voice", null))
 }
 
+// The book service is lazy and may start only after the video settings have migrated.
+internal fun Context.preserveBookVoice() {
+    val books = getSharedPreferences("book-reader",0)
+    if (books.getBoolean("chosen",false)) return
+    val old = savedVoice()
+    books.edit().putBoolean("chosen",true).putString("engine",old.engine).putString("name",old.name).apply()
+}
+
 fun Context.saveVoice(choice: VoiceChoice) {
     voicePrefs().edit().putString("engine", choice.engine).putString("voice", choice.name).apply()
 }

@@ -38,17 +38,18 @@ class VoicePicker(
     private val voiceButton = content.findViewById<Button>(R.id.choose_voice)
     private val hint = content.findViewById<TextView>(R.id.voice_hint)
     private val preview = content.findViewById<Button>(R.id.preview_voice)
-    private val page = PlayerPage(activity,if (book) "听书音色" else "默认配音")
+    private val page = PlayerPage(activity,if (book) "听书音色" else "音色试听")
     private val dialog = page.dialog
     private var submenu: Dialog? = null
     private val save = page.end.apply {
-        text = if (enabled) "保存" else "启用"
+        text = if (book) "保存" else if (enabled) "应用" else "启用"
         visibility = android.view.View.VISIBLE
     }
     init {
         content.setBackgroundResource(R.drawable.panel)
         content.setPadding(page.dp(16),page.dp(16),page.dp(16),page.dp(16))
         page.content.addView(content)
+        if (!book) page.content.addView(page.text("应用后，已标注性别的音色会移到对应优先级首位。系统语音只在没有匹配音色时使用。",14f))
         if (enabled) page.content.addView(page.action("只听视频原声").apply {
             setOnClickListener { originalOnly(); dialog.dismiss() }
         })

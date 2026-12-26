@@ -102,7 +102,7 @@ class VoicePackDialog(
                     "下载中 $percent%（${formatBytes(state.done)} / ${formatBytes(state.total)}）"
                 }
                 state.notice != null -> state.notice
-                installed -> "已下载 · ${formatBytes(pack.bytes)} · 点右侧使用"
+                installed -> "已下载 · ${formatBytes(pack.bytes)} · 选择后移到对应优先级首位"
                 else -> "未下载 · ${formatBytes(pack.bytes)}"
             }
             when {
@@ -114,7 +114,7 @@ class VoicePackDialog(
                     row.action.text = when {
                         pack.voices.isNotEmpty() -> "选择音色"
                         pack.speakers > 1 -> "选择说话人"
-                        else -> "使用"
+                        else -> "设为首选"
                     }
                     row.action.isEnabled = true
                 }

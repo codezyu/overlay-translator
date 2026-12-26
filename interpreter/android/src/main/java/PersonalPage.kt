@@ -76,7 +76,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                     setPadding(0,page.dp(16),0,page.dp(12))
                     setOnCheckedChangeListener { _,on -> lib.automatic = on; engine.refreshPersonal(); draw() }
                 })
-                root.addView(page.text("需要开启多人配音和本地声纹分析。提取或收藏不会自动换声。",14f))
+                root.addView(page.text("需要开启音色与角色和本地声纹分析。提取或收藏不会自动换声。",14f))
                 run {
                     root.addView(Switch(this).apply {
                         text = "自动生成并更新增强版"
@@ -97,7 +97,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                         type = "audio/*"; addCategory(Intent.CATEGORY_OPENABLE)
                     },IMPORT_VOICE)
                 },"删除引擎" to {
-                    if (current()?.startsWith("personal-")==true) notice("请先切换默认音色")
+                    if (current()?.startsWith("personal-")==true) notice("请先切换自动配音")
                     else if (downloads.isBusy()) notice("请等待其他下载完成")
                     else confirm("删除引擎并关闭自动提取？保留音色，重新下载后可用。") {
                         lib.automatic = false
@@ -138,17 +138,25 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                     card.addView(page.text(score+state,13f,UiColors.info))
                     fun save(new:PersonalVoice) { lib.save(new); engine.refreshPersonal() }
                     val isDefault = current()==v.id || localPackId(savedVoice().engine)==v.id
-                    val defaultAction:Pair<String,()->Unit> = if (isDefault) "取消默认" to {
+                    val defaultAction:Pair<String,()->Unit> = if (isDefault) "解除旧绑定" to {
                         player.stop()
                         val store = VoicePackStore(this)
                         val installed = VoicePackCatalog.packs.filter { store.installedDir(it)!=null }
                         val next = backupVoice(RoleVoice(v.id,0),setOf(v.id),v.type,installed,false)
                         val label = next?.label() ?: "系统中文语音"
                         replaceDefault(next) {
-                            notice("默认音色已切换到$label，原音色已保留")
+                            notice("自动配音已切换到$label，原音色已保留")
                             if (page.dialog.isShowing) draw()
                         }
-                    } else "设为默认" to { player.stop(); select(v.pack()); page.dialog.dismiss() }
+                    } else "加入优先级" to {
+                        if (v.type == null) notice("请先标注男声或女声")
+                        else {
+                            player.stop()
+                            if (!v.favorite) save(v.copy(favorite=true))
+                            select(v.pack())
+                            page.dialog.dismiss()
+                        }
+                    }
                     if (lib.available) row(card,"原声" to { player.play(lib.file(v.id,"wav")) },
                         "中文试听" to { player.preview(v) },defaultAction)
                     else if (isDefault) row(card,"试听原声" to { player.play(lib.file(v.id,"wav")) },defaultAction)
@@ -156,7 +164,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                     val collect = (if (v.favorite) "取消收藏" else "收藏") to {
                         save(v.copy(favorite=!v.favorite))
                         if (v.favorite) notice("已取消收藏，保留样本和原有选音")
-                        else notice("已收藏，可在其他视频的「多人配音」中选用")
+                        else notice("已收藏，可在其他视频的「音色与角色」中选用")
                     }
                     if (v == versions.first() && versions.size>1) {
                         row(card,collect,(if (key in expanded) "收起版本" else "查看版本 (${versions.size})") to {
@@ -178,7 +186,7 @@ fun Activity.personalPage(engine:MultiSpeakerEngine, current:()->String?,
                         }.show()
                         Unit
                     },"删除" to {
-                        if (current()==v.id || localPackId(savedVoice().engine)==v.id) notice("请先点「取消默认」，再删除音色")
+                        if (current()==v.id || localPackId(savedVoice().engine)==v.id) notice("请先点「解除旧绑定」，再删除音色")
                         else confirm("删除「${v.name}」的样本和声纹？使用它的角色将回退到可用音色。") {
                             lib.delete(v); engine.refreshPersonal()
                         }

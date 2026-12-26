@@ -13,10 +13,10 @@ data class PlayingVoice(val index:Int,val role:Int?,val requested:RoleVoice,val 
                         val assigned:Boolean=false,val reason:String?=null) {
     fun describe(label:(RoleVoice)->String):String {
         val source = when {
-            requested!=rendered && rendered==default -> "回退到默认"
+            requested!=rendered && rendered==default -> "回退到候补"
             requested!=rendered -> "备用音色"
-            assigned && rendered==default -> "角色音色（与默认相同）"
-            rendered==default -> "默认音色"
+            assigned && rendered==default -> "角色音色"
+            rendered==default -> "自动配音"
             else -> "角色音色"
         }
         return listOfNotNull(reason.takeIf { requested!=rendered },source,label(rendered)).joinToString(" · ")

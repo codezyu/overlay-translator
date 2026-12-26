@@ -244,7 +244,7 @@ fun Activity.dubbingSettings(old: DubbingOptions, save: (DubbingOptions) -> Unit
     val toneField = field("语气模型 ID · 可选",old.toneModel)
     val tonePicker = picker.button(group,toneField)
 
-    goSection("说话人分析","仅在「多人配音」启用 AI 时使用。人物数量和角色模型可在说话人设置中调整。")
+    goSection("说话人分析","仅在「音色与角色」启用 AI 时使用。人物数量和角色模型可在说话人设置中调整。")
     val castGo = goSelector(PromptTask.CAST)
 
     fun visible(on: Boolean, vararg views: View) {

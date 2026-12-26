@@ -41,8 +41,8 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
     private var voice=VoiceChoice()
     private var nextArticle: ((Article)->Article?)?=null
     private var current: Article?=null
-    fun choice(): VoiceChoice = if (!prefs.getBoolean("chosen",false)) app.savedVoice()
-        else VoiceChoice(prefs.getString("engine",null),prefs.getString("name",null))
+    init { app.preserveBookVoice() }
+    fun choice(): VoiceChoice = VoiceChoice(prefs.getString("engine",null),prefs.getString("name",null))
     fun choose(value:VoiceChoice) {
         pause()
         prefs.edit().putBoolean("chosen",true).putString("engine",value.engine).putString("name",value.name).apply()

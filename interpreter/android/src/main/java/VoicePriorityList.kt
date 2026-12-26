@@ -28,6 +28,21 @@ internal class VoicePriorityList(val order: Map<VoiceType,List<RoleVoice>> = emp
         return result
     }
 
+    // Only explicitly selected voices can introduce a paid service or a personal sample.
+    fun routes(available: Map<VoiceType,List<RoleVoice>>, automatic: Map<VoiceType,List<RoleVoice>>,
+               preference: VoiceType?): VoiceRoutes {
+        val chosen = VoiceType.entries.associateWith { type ->
+            order[type].orEmpty().filter { it in available[type].orEmpty() }
+        }
+        val ranked = VoiceType.entries.associateWith { type ->
+            (chosen.getValue(type) + automatic[type].orEmpty().filter { it in available[type].orEmpty() }).distinct()
+        }
+        val unknown = if (preference == null)
+            (chosen.values.flatten() + ranked.values.flatten()).distinct()
+        else (ranked.getValue(preference) + ranked.filterKeys { it != preference }.values.flatten()).distinct()
+        return VoiceRoutes(ranked,unknown,chosen.values.flatten().toSet())
+    }
+
     companion object {
         fun decode(json: String?) = runCatching {
             val data = JSONObject(json ?: "{}")
@@ -45,7 +60,10 @@ internal class VoicePriorityList(val order: Map<VoiceType,List<RoleVoice>> = emp
                 buildList {
                     for (pack in installed) {
                         if (pack.voices.isEmpty()) {
-                            if (pack.voiceType() == type) add(RoleVoice(pack.id,pack.defaultSid()))
+                            if (pack.voiceType() == type) {
+                                add(RoleVoice(pack.id,pack.defaultSid()))
+                                for (sid in 0 until pack.speakers) add(RoleVoice(pack.id,sid))
+                            }
                         } else for (v in pack.voices) {
                             if (v.language == "zh" && (v.gender == VoiceGender.MALE) == (type == VoiceType.M))
                                 add(RoleVoice(pack.id,v.sid))
@@ -57,5 +75,30 @@ internal class VoicePriorityList(val order: Map<VoiceType,List<RoleVoice>> = emp
                     }
                 }.distinct()
             }
+    }
+}
+
+internal data class VoiceRoutes(
+    val ranked: Map<VoiceType,List<RoleVoice>>, val unknown: List<RoleVoice>, val explicit: Set<RoleVoice>
+) {
+    fun allocate(ids: List<Int>, pins: Map<Int,RoleVoice>, type: (Int)->VoiceType?): Map<Int,RoleVoice> {
+        val result = pins.filterKeys { it in ids }.toMutableMap()
+        // Reserve known voices before assigning unclassified speakers.
+        for (id in ids.sorted().sortedBy { type(it) == null }) {
+            if (id in result) continue
+            val pool = ranked[type(id)].orEmpty().ifEmpty { unknown }
+            val first = pool.minByOrNull { v -> result.values.count { it == v } } ?: continue
+            result[id] = first
+        }
+        return result
+    }
+
+    fun next(requested: RoleVoice, tried: Set<RoleVoice>, reserved: Set<RoleVoice>): RoleVoice? {
+        val pool = ranked.values.firstOrNull { requested in it } ?: unknown
+        // An automatic pool can contain hundreds of SIDs backed by one broken model.
+        val available = pool.filter { v ->
+            v !in tried && (v in explicit || tried.none { it.packId == v.packId })
+        }
+        return available.firstOrNull { it !in reserved } ?: available.firstOrNull()
     }
 }

@@ -16,7 +16,12 @@
                     <Button android:id="@+id/login" style="@style/Action.Link" android:text="登录 B 站" android:textColor="?attr/uiAccent"/>
                 </LinearLayout>
                 <LinearLayout style="@style/Section">
-                    <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="音色与试听"/>
+                    <Switch android:id="@+id/narrate_switch" style="@style/Line" android:minHeight="48dp"
+                        android:text="中文配音" android:textColor="?attr/uiInk" android:textSize="16sp" android:saveEnabled="false"/>
+                    <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="男声与女声优先级"/>
+                    <Button android:id="@+id/multi_speaker" style="@style/Action.Row" android:text="音色与角色"/>
+                    <TextView android:id="@+id/multi_state" style="@style/Line" android:layout_marginBottom="6dp" android:textColor="?attr/uiMuted" android:textSize="12sp" android:text="音色与角色"/>
+                    <Button android:id="@+id/voice_preview" style="@style/Action.Row" android:text="音色试听"/>
                     <Button android:id="@+id/personal_library" style="@style/Action.Row" android:text="个人音色库 · 原声提取"/>
                     <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="?attr/uiMuted" android:textSize="13sp"/>
                     <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_marginTop="8dp" android:textColor="?attr/uiInk" android:text="视频原声"/>
@@ -36,9 +41,6 @@
                     <View style="@style/Divider"/>
                     <Button android:id="@+id/ai_settings" style="@style/Action.Row" android:text="字幕与翻译选项"/>
                     <TextView android:id="@+id/setup_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
-                    <View style="@style/Divider"/>
-                    <Button android:id="@+id/multi_speaker" style="@style/Action.Row" android:text="多人配音"/>
-                    <TextView android:id="@+id/multi_state" style="@style/Line" android:layout_marginBottom="6dp" android:textColor="?attr/uiMuted" android:textSize="12sp" android:text="多人配音"/>
                     <View style="@style/Divider"/>
                     <Button android:id="@+id/packs" style="@style/Action.Row" android:text="下载与管理音色包"/>
                 </LinearLayout>

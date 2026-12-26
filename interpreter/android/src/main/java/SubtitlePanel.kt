@@ -94,7 +94,7 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
                         .setItems(choices.map { "${it+1} · ${multiSpeaker.speakerLabel(it)}" }.toTypedArray()) { _,n ->
                             multiSpeaker.correct(t,i,end,id,choices[n])
                         }.setNegativeButton("取消",null).show()
-                    else -> Toast.makeText(host,"请先在多人配音中设置其他角色",Toast.LENGTH_SHORT).show()
+                    else -> Toast.makeText(host,"请先在音色与角色中设置其他角色",Toast.LENGTH_SHORT).show()
                 }
             }
         }

@@ -133,7 +133,7 @@ internal class SpeakerAnalysisWorker(
                 }
                 val paths = store.paths()
                 if (paths == null) {
-                    report(c.sessionId, "多人配音需要下载识别模型", null)
+                    report(c.sessionId, "音色与角色需要下载识别模型", null)
                     awaitChange(c)
                     continue
                 }

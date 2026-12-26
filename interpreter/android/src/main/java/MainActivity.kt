@@ -250,7 +250,7 @@ class MainActivity : Activity() {
         }
         if (!::multiState.isInitialized) return
         multiState.text = multiStateText(state)
-        multiButton.text = if (state.speakers.isNotEmpty()) "多人配音 · ${state.speakers.size} 位说话人" else "多人配音"
+        multiButton.text = if (state.speakers.isNotEmpty()) "音色与角色 · ${state.speakers.size} 位说话人" else "音色与角色"
     }
 
     private fun multiStateText(state: MultiSpeakerState): String {
@@ -273,7 +273,7 @@ class MainActivity : Activity() {
         }
         val plan = multiSpeaker.plan()
         subtitles.displaySpeakers = plan.speakerIds
-        voice.setSpeakerPlan(t, plan.speakerIds, plan.voices)
+        voice.setSpeakerPlan(t, plan.speakerIds, plan.voices, multiSpeaker.routes())
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -416,26 +416,13 @@ class MainActivity : Activity() {
             if (backgroundAudio.active) backgroundAudio.setVolume(volume) else js("")
         }
         enabledVoice = playerPrefs.getBoolean("auto-narrate",true)
-        selectedVoice = savedVoice()
         val voiceState=findViewById<TextView>(R.id.voice_state)
-        val voiceButton = findViewById<Button>(R.id.voice_options)
         multiSpeaker = MultiSpeakerEngine(this,worker,budget) { id -> voice.retrySelection(id) }
+        selectedVoice = savedVoice()
         subtitles = SubtitlePanel(this,multiSpeaker) { track }
         multiSpeaker.addListener(multiListener)
         voice = Narrator(this,budget, { choice ->
             selectedVoice = choice
-            val packId = localPackId(choice.engine)
-            val label = if (packId != null) {
-                val pack = VoicePackCatalog.byId(packId)
-                val sid = choice.name?.toIntOrNull() ?: 0
-                val title = pack?.displayTitle ?: packId
-                val detail = pack?.voiceLabel(sid)
-                    ?: if ((pack?.speakers ?: 1) > 1) "说话人 ${sid + 1}" else null
-                if (detail != null) "$title · $detail" else title
-            } else if (CloudProvider.from(choice.engine) != null) {
-                RoleVoice(choice.engine.orEmpty(),choice.name?.toIntOrNull() ?: 0).cloudLabel(servicesOrEmpty()) ?: "云端配音"
-            } else choice.name ?: "默认中文"
-            voiceButton.text = "默认音色  ·  $label"
             multiSpeaker.setVoice(choice)
             applySpeakerPlan()
         }) { voiceState.text = it }
@@ -451,11 +438,14 @@ class MainActivity : Activity() {
                     ready()
                 }
             }) {
-                setVoiceEnabled(true)
-                voice.useLocal(it,0)
+                promoteVoice(RoleVoice(it.id,0))
             }
         }
-        action(R.id.voice_options) { chooseVoice() }
+        action(R.id.voice_options) { voiceOrderPage(multiSpeaker) }
+        action(R.id.voice_preview) { chooseVoice() }
+        findViewById<Switch>(R.id.narrate_switch).setOnCheckedChangeListener { _,enabled ->
+            setVoiceEnabled(enabled)
+        }
         multiButton.setOnClickListener {
             if (multiDialog == null) {
                 multiDialog = MultiSpeakerDialog(this, multiSpeaker,voice.output) { multiDialog = null }.also { it.show() }
@@ -503,8 +493,7 @@ class MainActivity : Activity() {
     private fun updateVoiceMode() {
         multiSpeaker.setAutoVoice(enabledVoice)
         findViewById<TextView>(R.id.voice_state).visibility = if (enabledVoice) View.VISIBLE else View.GONE
-        findViewById<Button>(R.id.voice_options).text =
-            if (enabledVoice) "音色与试听" else "音色与试听  ·  只听原声"
+        findViewById<Switch>(R.id.narrate_switch).isChecked = enabledVoice
     }
 
     private fun setVoiceEnabled(enabled: Boolean) {
@@ -512,7 +501,10 @@ class MainActivity : Activity() {
         enabledVoice = enabled
         playerPrefs.edit().putBoolean("auto-narrate",enabled).apply()
         updateVoiceMode()
-        if (!enabled) {
+        if (enabled) {
+            voice.start(selectedVoice,clip!=null)
+            applySpeakerPlan()
+        } else {
             voice.disableVoice()
             if (catchUp.holding) resumeHeldVideo()
             cancelHold()
@@ -526,10 +518,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun promoteVoice(v: RoleVoice) {
+        if (multiSpeaker.prefer(v)) {
+            setVoiceEnabled(true)
+            Toast.makeText(this,"已移到对应音色列表首位",Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this,"此音色没有可用的性别标记，可在角色列表中单独指定",Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun showVoicePacks() {
         VoicePackDialog(this) { pack, sid ->
-            setVoiceEnabled(true)
-            voice.useLocal(pack, sid)
+            promoteVoice(RoleVoice(pack.id,sid))
         }.show()
     }
 
@@ -542,11 +542,9 @@ class MainActivity : Activity() {
             setVoiceEnabled(true)
             voice.use(choice, speech)
         }, { pack, sid ->
-            setVoiceEnabled(true)
-            voice.useLocal(pack, sid)
+            promoteVoice(RoleVoice(pack.id,sid))
         }, { choice ->
-            setVoiceEnabled(true)
-            voice.useCloud(choice)
+            promoteVoice(RoleVoice(requireNotNull(choice.engine),requireNotNull(choice.name).toInt()))
         }) {
             voicePicker = null
             if (pickerSession == generation && !isFinishing && !isDestroyed) {

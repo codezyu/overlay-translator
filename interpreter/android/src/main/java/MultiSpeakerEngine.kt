@@ -106,22 +106,38 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     private var choices: Map<VoiceType,List<RoleVoice>>? = null
     internal fun voiceChoices() = choices ?: VoicePriorityList.candidates(installed,services).also { choices=it }
     internal fun voiceOrder() = priorities.order
-    internal fun suggestedOrder(type: VoiceType): List<RoleVoice> {
-        val preferred = packId?.let { RoleVoice(it,defaultSid) }
-        val cloud = services.cloud(packId)
-        if (cloud != null) return requireNotNull(cloud.kind.tts).voices.filter { it.gender == type }
-            .map { cloud.role(it) }.sortedByDescending { it == preferred }.take(3)
-        return matchingVoices(installed.filter { it.kind != VoicePackKind.ZONOS ||
-            preferred?.packId?.startsWith("personal-") == true },preferred,type).take(3)
+    internal var unknownPreference = VoiceType.entries.find { it.name == prefs.getString("unknown-register",null) }
+        private set
+
+    private fun automatic(type: VoiceType): List<RoleVoice> {
+        val local = installed.filter { it.kind != VoicePackKind.ZONOS }
+        val allowed = voiceChoices()[type].orEmpty()
+        return (matchingVoices(local,null,type) + allowed.filter { v -> local.any(v::validFor) })
+            .distinct().filter { it in allowed }
     }
-    internal fun setVoiceOrder(order: Map<VoiceType,List<RoleVoice>>) {
+    internal fun suggestedOrder(type: VoiceType) = automatic(type).take(3)
+    private var cachedRoutes: VoiceRoutes? = null
+    internal fun routes() = cachedRoutes ?: priorities.routes(
+        voiceChoices(),VoiceType.entries.associateWith(::automatic),unknownPreference
+    ).also { cachedRoutes = it }
+
+    internal fun prefer(voice: RoleVoice): Boolean {
+        val type = voiceChoices().entries.firstOrNull { voice in it.value }?.key ?: return false
+        setVoiceOrder(priorities.order + (type to (listOf(voice)+priorities.order[type].orEmpty()).distinct()))
+        return true
+    }
+
+    internal fun setVoiceOrder(order: Map<VoiceType,List<RoleVoice>>, unknown: VoiceType? = unknownPreference) {
+        cachedRoutes = null
+        unknownPreference = unknown
         priorities = VoicePriorityList(order.filterValues { it.isNotEmpty() })
-        prefs.edit().putString("voice-priority-v1",priorities.encode()).apply()
+        prefs.edit().putString("voice-priority-v1",priorities.encode()).putString("unknown-register",unknown?.name).apply()
         locks.assigned.clear()
         notifyListeners()
     }
     private fun hasVoices() = (PersonalVoices.available && (PersonalVoices.automatic || packId?.startsWith("personal-")==true || manualVoices().values.any { it.packId.startsWith("personal-") })) || installed.isNotEmpty() || services.voices.isNotEmpty()
     fun refreshServices(directory: ServiceDirectory) {
+        cachedRoutes = null
         choices = null
         services = directory
         setVoice(app.savedVoice())
@@ -130,9 +146,10 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     }
     fun availableClouds() = services.voices
     fun voiceLabel(v: RoleVoice) = v.playbackLabel(services)
-    fun defaultVoiceLabel() = voiceLabel(RoleVoice(packId.orEmpty(),defaultSid))
+    fun defaultVoiceLabel() = routes().unknown.firstOrNull()?.let(::voiceLabel) ?: "系统中文语音"
     private val packsChanged: () -> Unit = {
         if (!closed && !downloads.isBusy()) {
+            cachedRoutes = null
             choices = null
             installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
             statusText = statusForIdle()
@@ -149,7 +166,10 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     fun roleType(id: Int) = config.type(id) ?: locks.types[id]
     private fun effectiveVoices(ids: List<Int>): Map<Int,RoleVoice> {
         val preferred = packId?.let { RoleVoice(it,defaultSid) }
-        val manual = priorities.assign(ids,manualVoices(),voiceChoices(),::roleType)
+        val pins = manualVoices().filterValues { voice ->
+            services.accepts(voice) || availablePacks().any(voice::validFor)
+        }
+        val manual = routes().allocate(ids,pins,::roleType)
         val result = VoiceResolver.resolve(ids, installed, preferred, manual, config, services, locks,
             if (PersonalVoices.available) PersonalVoices.records else emptyList())
         for (id in ids) if (id !in result || id in manual) locks.assigned.remove(id)
@@ -158,10 +178,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     }
 
     fun chooseType(id: Int, type: VoiceType): Boolean {
-        val preferred = packId?.let { RoleVoice(it,defaultSid) }
-        val cloud = services.cloud(packId)
-        val voices = if (cloud == null) matchingVoices(installed.filter { it.kind != VoicePackKind.ZONOS || it.id == preferred?.packId },preferred,type)
-            else cloud.kind.tts!!.voices.filter { it.gender == type }.map { cloud.role(it) }
+        val voices = routes().ranked[type].orEmpty()
         val others = effectiveVoices(ids()).filterKeys { it != id }.values
         val chosen = voices.minByOrNull { v -> others.count { it == v } } ?: return false
         assignVoice(id,chosen)
@@ -199,8 +216,30 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
 
     init {
         downloads.addListener(packsChanged)
+        migratePriority()
         modelDownloads.addListener(modelListener)
         worker.start()
+    }
+
+    private fun migratePriority() {
+        if (prefs.getBoolean("priority-migrated",false)) return
+        app.preserveBookVoice()
+        val saved = app.savedVoice()
+        val engine = saved.engine
+        val id = localPackId(engine) ?: services.cloud(engine)?.engine
+        val editor = prefs.edit()
+        if (id != null) {
+            val legacy = RoleVoice(id,saved.name?.toIntOrNull() ?: 0)
+            val type = voiceChoices().entries.find { legacy in it.value }?.key
+            if (type != null) {
+                val list = priorities.order[type].orEmpty()
+                priorities = VoicePriorityList(priorities.order + (type to (list + legacy).distinct()))
+                editor.putString("voice-priority-v1",priorities.encode())
+                editor.remove("engine").remove("voice")
+            }
+        }
+        cachedRoutes = null
+        editor.putBoolean("priority-migrated",true).apply()
     }
 
     fun addListener(listener: (MultiSpeakerState) -> Unit) {
@@ -234,7 +273,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
 
     private fun statusForIdle(): String = when {
         track == null -> "等待载入视频"
-        !enabled -> "多人配音已关闭"
+        !enabled -> "角色识别已关闭，按未知性别偏好配音"
         !autoVoice -> "当前只听原声"
         !hasVoices() -> "请先配置云端语音服务或下载本地音色包"
         config.max == 1 -> "固定单人配音"
@@ -257,7 +296,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
             val label = listOfNotNull("说话人 ${id+1}",config.names[id] ?: ai.names[id],type).joinToString(" · ")
             val warning = when {
                 type == null || manual[id] == voice && voice != null -> ""
-                voice == null -> "缺少$type，暂用默认音色"
+                voice == null -> "缺少$type，使用候补音色"
                 effective.values.count { it == voice } > 1 -> "${type}不足，正在复用"
                 else -> ""
             }
@@ -520,6 +559,8 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     }
 
     fun plan(): SpeakerPlanSnapshot {
+        if (enabled && autoVoice && config.max == 1 && track != null)
+            return SpeakerPlanSnapshot(null,effectiveVoices(listOf(0)))
         if (!planActive() || ids().isEmpty() && config.mode == CastMode.LOCAL) return SpeakerPlanSnapshot(null,emptyMap())
         return SpeakerPlanSnapshot(speakerIds,effectiveVoices(ids()))
     }
@@ -631,7 +672,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
         if (acousticRevision != result.revision) {
             acousticRevision = result.revision
             val count = counts.size
-            statusText = if (count > 0) "已识别 $count 位说话人" else "未识别到说话人，使用默认音色"
+            statusText = if (count > 0) "已识别 $count 位说话人" else "未识别到说话人，按未知性别偏好配音"
             progress = null
         }
         tryPersonal()
@@ -671,6 +712,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
     }
 
     fun refreshPersonal() {
+        cachedRoutes = null
         choices = null
         installed = PersonalVoices.favorites + VoicePackCatalog.packs.filter { voiceStore.installedDir(it) != null }
         tryPersonal()
@@ -702,7 +744,7 @@ class MultiSpeakerEngine(context: Context, private val pool: Executor, private v
         }
     }
 
-    fun inUse(v:PersonalVoice) = packId == v.id || manualVoices().values.any { it.packId == v.id } ||
+    fun inUse(v:PersonalVoice) = priorities.order.values.any { list -> list.any { it.packId==v.id } } || packId == v.id || manualVoices().values.any { it.packId == v.id } ||
         locks.assigned.values.any { it.packId == v.id }
     fun protectedVoice(v:PersonalVoice) = v.favorite || inUse(v) || selectionUses(v.id,prefs.all)
 

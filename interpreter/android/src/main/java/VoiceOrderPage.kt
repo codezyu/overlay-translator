@@ -15,10 +15,23 @@ internal fun Activity.voiceOrderPage(engine: MultiSpeakerEngine) {
     val order = VoiceType.entries.associateWith { type ->
         (engine.voiceOrder()[type] ?: engine.suggestedOrder(type)).filter { it in available[type].orEmpty() }.toMutableList()
     }
+    var unknown = engine.unknownPreference
     val layout = page.content
     layout.addView(page.text("识别到男声或女声后，从上到下选用，尽量给不同角色分配不同音色。手动指定优先。",14f))
     fun draw() {
         while (layout.childCount > 1) layout.removeViewAt(1)
+        layout.addView(page.action("性别未知时 · " + (unknown?.title ?: "自动") + "  ›").apply {
+            setOnClickListener {
+                val types = listOf(null,VoiceType.M,VoiceType.F)
+                android.app.AlertDialog.Builder(this@voiceOrderPage).setTitle("性别未知时优先使用")
+                    .setSingleChoiceItems(arrayOf("自动","男声","女声"),types.indexOf(unknown)) { dialog,index ->
+                        unknown = types[index]
+                        dialog.dismiss()
+                        draw()
+                    }.show()
+            }
+        })
+        layout.addView(page.text("单人、未识别的语句和关闭角色识别时都按此偏好选音。自动优先使用自定义列表，两组都有时先用男声。",13f))
         for ((type,voices) in order) {
             val group = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -71,13 +84,13 @@ internal fun Activity.voiceOrderPage(engine: MultiSpeakerEngine) {
         layout.addView(page.text("移出列表只取消优先使用。列表用尽时自动匹配其他音色，不会删除音色包。",13f)
             .apply { setPadding(0,page.dp(18),0,0) })
         layout.addView(page.action("恢复自动匹配").apply {
-            setOnClickListener { custom.clear(); order.forEach { (type,list) -> list.clear(); list.addAll(engine.suggestedOrder(type)) }; draw() }
+            setOnClickListener { unknown=null; custom.clear(); order.forEach { (type,list) -> list.clear(); list.addAll(engine.suggestedOrder(type)) }; draw() }
         })
     }
     page.end.apply {
         visibility = View.VISIBLE
         text = "保存"
-        setOnClickListener { engine.setVoiceOrder(order.filterKeys { it in custom }); page.dialog.dismiss() }
+        setOnClickListener { engine.setVoiceOrder(order.filterKeys { it in custom },unknown); page.dialog.dismiss() }
     }
     draw()
     page.show()

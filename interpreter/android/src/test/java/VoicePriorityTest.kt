@@ -33,4 +33,29 @@ class VoicePriorityTest {
         val gone=VoicePriorityList.candidates(emptyList(),ServiceDirectory(listOf(service.copy(key=""))))
         assertTrue(VoicePriorityList.decode(json).assign(listOf(0),emptyMap(),gone) { VoiceType.M }.isEmpty())
     }
+
+    @Test fun singleAndUnknownUseTheSamePriorityAsRoles() {
+        val routes = custom.routes(available,emptyMap(),VoiceType.F)
+        assertEquals(woman,routes.unknown.first())
+        assertEquals(woman,routes.allocate(listOf(0),emptyMap()) { null }[0])
+        assertEquals(clear,routes.allocate(listOf(0),emptyMap()) { VoiceType.M }[0])
+        assertEquals(clear,custom.routes(available,emptyMap(),VoiceType.M).unknown.first())
+        assertEquals(woman,custom.routes(mapOf(VoiceType.F to listOf(woman)),emptyMap(),VoiceType.M).unknown.first())
+    }
+
+    @Test fun knownRolesAndPinsBeforeUnknownAndFailedSid() {
+        val routes = custom.routes(available,emptyMap(),VoiceType.M)
+        val result = routes.allocate(listOf(0,1,2),mapOf(2 to woman)) { if(it==0) null else VoiceType.M }
+        assertEquals(mapOf(0 to low,1 to clear,2 to woman),result)
+        assertEquals(low,routes.next(clear,setOf(clear),emptySet()))
+        assertNull(routes.next(clear,setOf(clear,low),emptySet()))
+        assertEquals(low,custom.routes(mapOf(VoiceType.M to listOf(low)),emptyMap(),null).unknown.first())
+    }
+
+    @Test fun automaticNeverSelectsUnrequestedCloudOrPersonalVoices() {
+        val candidates = mapOf(VoiceType.M to listOf(RoleVoice("personal-test",0),RoleVoice("cloud-test",0),low))
+        val routes = VoicePriorityList().routes(candidates,mapOf(VoiceType.M to listOf(low)),null)
+        assertEquals(listOf(low),routes.unknown)
+        assertNull(routes.next(low,setOf(low),emptySet()))
+    }
 }

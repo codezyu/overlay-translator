@@ -22,7 +22,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 
-// 多人配音设置与试听：模型下载、启用开关、已识别说话人列表（原声试听 / 配音试听 / 手动选音）。
+// 音色与角色设置与试听：模型下载、启用开关、已识别说话人列表（原声试听 / 配音试听 / 手动选音）。
 // 不暂停视频；试听在独立 worker 上合成，关闭窗口即释放。
 class MultiSpeakerDialog(
     private val activity: Activity,
@@ -81,7 +81,7 @@ class MultiSpeakerDialog(
     private val statusView = label("", 14f, UiColors.ink)
     private val retryButton = actionButton("重试", UiColors.accent)
     private val enableSwitch = Switch(activity).apply {
-        text = "启用多人配音"
+        text = "识别并区分说话人"
         textSize = 15f
         setTextColor(UiColors.ink)
         setMinimumHeight(dp(48))
@@ -101,7 +101,7 @@ class MultiSpeakerDialog(
     private val speakersBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val auditionHint = label("", 13f, UiColors.muted, top = 6)
 
-    private val page = PlayerPage(activity,"多人配音")
+    private val page = PlayerPage(activity,"音色与角色")
     private val content = page.content
     private val dialog = page.dialog
     private fun rounded(color: Int, radius: Int = 12) = GradientDrawable().apply {
@@ -293,9 +293,9 @@ class MultiSpeakerDialog(
         listOf(modelsTitle,modelsBox).forEach { it.visibility = if (local) View.VISIBLE else View.GONE }
         modelsAction.visibility = if (local && !state.modelsInstalled) View.VISIBLE else View.GONE
         speakersTitle.text = "配音角色  ${state.speakers.size}"
-        packHint.text = "默认音色 · "+engine.defaultVoiceLabel()+"\n"+when {
+        packHint.text = "未识别时 · "+engine.defaultVoiceLabel()+"\n"+when {
             !state.canUse -> "先在「服务配置」添加云端语音服务，或下载本地音色包。"
-            local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续用默认音色播放。"
+            local && !state.modelsInstalled -> "下载下方两个识别模型后即可开始区分说话人；视频可继续按优先级配音。"
             state.lineCount == 0 -> "打开视频后自动分析说话人。"
             else -> "声纹模式下按原声匹配男声或女声。手选后固定，点「自动」恢复匹配。"
         }
@@ -362,7 +362,7 @@ class MultiSpeakerDialog(
             engine.extractionStatus(row.id).takeIf { it.isNotEmpty() }?.let {
                 box.addView(label(it,13f,UiColors.info,6))
             }
-            val pick = actionButton((row.voice?.let(engine::voiceLabel) ?: "默认 · "+engine.defaultVoiceLabel()) + "   ›").apply {
+            val pick = actionButton((row.voice?.let(engine::voiceLabel) ?: "自动 · "+engine.defaultVoiceLabel()) + "   ›").apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 background = rounded(UiColors.canvas)
                 setPadding(dp(12),dp(10),dp(12),dp(10))
