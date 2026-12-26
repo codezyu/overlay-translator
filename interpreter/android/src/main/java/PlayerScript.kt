@@ -2,6 +2,26 @@ package app.interpreter.bili
 
 // Player DOM access stays on the allowlisted Bilibili page.
 object PlayerScript {
+    // The native player already advanced the narration clock. Synchronizing the
+    // WebView to that same position is not a user seek. Commit the counter only
+    // once the WebView has landed, after its asynchronous seeked event.
+    fun returnFromAudio(position: Long, jumps: Int, rate: Double) = """
+        if(!v.paused)v.pause();
+        delete v.dataset.hold;delete v.dataset.scriptHold;
+        delete v.dataset.manualSeek;delete v.dataset.playError;
+        delete v.dataset.restoreAttempts;delete v.dataset.restoreAt;
+        if(v.readyState<1 || v.seeking) return JSON.stringify({returning:true});
+        const at=Math.min(${position/1000.0},Number.isFinite(v.duration)?v.duration:Infinity);
+        if(Math.abs(v.currentTime-at)>0.25){
+            try{v.currentTime=at}catch(e){}
+            return JSON.stringify({returning:true});
+        }
+        if(v.playbackRate!==$rate)try{v.playbackRate=$rate}catch(e){}
+        v.dataset.jumps=String($jumps);
+        v.__interpClock={time:v.currentTime,at:now,rate:v.playbackRate,jumps:v.dataset.jumps};
+        delete v.dataset.finished;
+    """.trimIndent()
+
     const val rewind = """
         if(!manual && !window.__interpGesture){
             if(v.readyState<1 || v.seeking)return JSON.stringify({rewinding:true});

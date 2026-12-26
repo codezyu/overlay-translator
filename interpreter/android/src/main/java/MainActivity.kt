@@ -147,7 +147,8 @@ class MainActivity : Activity() {
                 (application as InterpreterApplication).pauseBook()
                 playbackState.notificationResumed()
                 wakeClock()
-                if (!backgroundAudio.active) js(PLAY_VIDEO)
+                if (returnToVideo != null) startNext = true
+                else if (!backgroundAudio.active) js(PLAY_VIDEO)
             } else {
                 scriptWaiting = false
                 startNext = false
@@ -179,6 +180,7 @@ class MainActivity : Activity() {
     private fun seekVideo(ms: Long) {
         if (!foreground || clip == null || login || playerRetry || backgroundAudio.active || !isPlayerPage(web.url)) return
         cancelHold()
+        returnToVideo = null
         scriptWaiting = false
         voice.pause()
         mediaEnded = false
@@ -194,6 +196,7 @@ class MainActivity : Activity() {
     private val partBar by lazy {
         PartBar(this,findViewById(R.id.player_parts),false) { item -> choosePart(item,false) }
     }
+    private var returnToVideo: String? = null
     private var startNext = false
     private var autoStart = AutoStart()
     private var rewindNext = false
@@ -214,6 +217,7 @@ class MainActivity : Activity() {
     }
 
     private fun resetSession(automatic: Boolean = false) {
+        returnToVideo = null
         startNext = automatic
         rewindNext = automatic
         if (!automatic) discardPrepared()
@@ -408,7 +412,7 @@ class MainActivity : Activity() {
                 playbackState.userPlayedInApp(SystemClock.elapsedRealtime())
                 wakeClock()
                 backgroundPlayback(true)
-                js(PLAY_VIDEO)
+                if (returnToVideo != null) startNext = true else js(PLAY_VIDEO)
             }
         }
         bindOriginalVolume(playerPrefs) { value ->
@@ -784,9 +788,9 @@ class MainActivity : Activity() {
 
     private fun updateScript(time: Long, running: Boolean, ended: Boolean, pausedForScript: Boolean) {
         analysisPosition = time
-        val timeline = script ?: return
-        val ready = session.scriptReady(timeline,time,currentOptions.waitAll,allowOriginal)
-        if (ready) timeline.view(time)?.let { installTrack(it) }
+        val timeline = script
+        val ready = session.scriptReady(timeline,time,currentOptions.waitAll,allowOriginal,track != null)
+        if (ready) timeline?.view(time)?.let { installTrack(it) }
         if (pausedForScript && !scriptWaiting) {
             js("delete v.dataset.scriptHold")
             return
@@ -798,7 +802,7 @@ class MainActivity : Activity() {
             js("if(v.dataset.scriptHold && v.paused && !v.seeking){delete v.dataset.scriptHold;v.play().catch(e=>v.dataset.playError=e.name)}")
             scriptWaiting = false
         }
-        if (!ready) caption.text = if (allowOriginal) "此段配音准备中 · 播放原视频" else "等待配音脚本"
+        if (!ready && timeline != null) caption.text = if (allowOriginal) "此段配音准备中 · 播放原视频" else "等待配音脚本"
     }
 
     private fun resumeHeldVideo() {
@@ -873,7 +877,7 @@ class MainActivity : Activity() {
         playerRetry = false
         retried = !fresh
         loadStarted = SystemClock.elapsedRealtime()
-        if (videoMs > 0 && resumePoint.pending == 0L && !mediaEnded) resumePoint = ResumePoint(videoMs)
+        if (returnToVideo == null && videoMs > 0 && resumePoint.pending == 0L && !mediaEnded) resumePoint = ResumePoint(videoMs)
         if (!fresh || !startNext || !promotePrepared(item)) {
             discardPrepared()
             web.stopLoading()
@@ -933,7 +937,7 @@ class MainActivity : Activity() {
         analysisPosition = time
         analysisRate = audio.rate
         val timeline = script
-        val available = session.scriptReady(timeline,time,currentOptions.waitAll,allowOriginal)
+        val available = session.scriptReady(timeline,time,currentOptions.waitAll,allowOriginal,track != null)
         if (available) timeline?.view(time)?.let { installTrack(it) }
         if (!available && enabledVoice && !allowOriginal && !audio.ended) {
             audio.play(false)
@@ -956,13 +960,17 @@ class MainActivity : Activity() {
     private fun restoreWebPlayback() {
         val audio = backgroundAudio
         if (!audio.active) return
-        val resume = !playbackState.userPaused && !audio.ended
-        val seconds = audio.position / 1000.0
-        if (loadStarted != 0L && !audio.ended) {
-            // A part loaded in the background may still be waiting for the WebView.
-            resumePoint = ResumePoint(audio.position)
-            startNext = resume
-        }
+        audio.poll()
+        videoMs = audio.position
+        videoRate = audio.rate
+        mediaEnded = audio.ended
+        startNext = !playbackState.userPaused && !audio.ended
+        rewindNext = false
+        autoStart = AutoStart()
+        resumePoint = ResumePoint(0)
+        returnToVideo = PlayerScript.returnFromAudio(videoMs,seekCount,videoRate)
+        loadStarted = SystemClock.elapsedRealtime()
+        playback.text = "同步播放进度…"
         if (audio.narrationOnly) {
             Toast.makeText(this,"后台原声音轨暂不可用，已继续中文配音",Toast.LENGTH_SHORT).show()
         }
@@ -970,15 +978,15 @@ class MainActivity : Activity() {
         session.useNativeClock(false)
         scriptWaiting = false
         voice.pause()
-        val action = if (resume) PLAY_VIDEO else "v.pause()"
-        js("delete v.dataset.scriptHold;delete v.dataset.hold;v.currentTime=$seconds;$action")
+        // The next poll also retries if the WebView was suspended or still loading.
+        wakeClock()
     }
 
     private val tick=object:Runnable{
         override fun run(){
             if (!foreground && backgroundAudio.active) {
                 if (serviceActive) backgroundTick()
-            } else if (!playerRetry && voicePicker == null && (foreground || serviceActive)) js(if (rewindNext && startNext) PlayerScript.rewind else ""){ raw ->
+            } else if (!playerRetry && voicePicker == null && (foreground || serviceActive)) js(returnToVideo ?: if (rewindNext && startNext) PlayerScript.rewind else ""){ raw ->
                 val s=JSONTokener(raw).nextValue() as? String ?: return@js
                 val data=JSONObject(s)
                 if (data.optBoolean("missing")) {
@@ -988,7 +996,7 @@ class MainActivity : Activity() {
                     voice.pause()
                     return@js
                 }
-                if (data.optBoolean("rewinding")) {
+                if (data.optBoolean("rewinding") || data.optBoolean("returning")) {
                     missingPlayer()
                     return@js
                 }
@@ -1011,6 +1019,7 @@ class MainActivity : Activity() {
                     }
                     return@js
                 }
+                returnToVideo = null
                 rewindNext = false
                 loadStarted = 0L
                 if (!data.optBoolean("seekBusy")) retried = false
@@ -1060,7 +1069,7 @@ class MainActivity : Activity() {
                 val clock = mediaTime(shownTime) + if (durationMs > 0) " / " + mediaTime(durationMs) else ""
                 val status = if (phase == "暂停" || phase == "播放") clock else "$phase  ·  $clock"
                 seekControls.update(shownTime,durationMs,status)
-                if (restoring || scriptHold || data.optBoolean("seekBusy") || !session.scriptReady(script,time,currentOptions.waitAll,allowOriginal)) voice.pause()
+                if (restoring || scriptHold || data.optBoolean("seekBusy") || !session.scriptReady(script,time,currentOptions.waitAll,allowOriginal,track != null)) voice.pause()
                 else track?.let {
                     val sync = session.synchronize(it,time,durationMs,videoRate,seekCount,ended,
                         enabledVoice,running,held,voice,multiSpeaker)
@@ -1153,9 +1162,8 @@ class MainActivity : Activity() {
         foreground=true
         tabs.resume()
         runtimePage?.resume()
-        wakeClock()
-        restoreWebPlayback()
         playbackState.enterForeground()
+        if (backgroundAudio.active) restoreWebPlayback() else wakeClock()
         refreshLoginState()
     }
 

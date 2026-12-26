@@ -385,7 +385,9 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
     // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
     fun trimModels() = synthesis.releaseSpare()
 
-    fun reset() {
+    fun reset() = clearQueue(releaseModels=true)
+
+    private fun clearQueue(releaseModels:Boolean) {
         playing = false
         completedJobs = 0
         fallbackJobs = 0
@@ -393,7 +395,7 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
         budget.reset()
         playback.clear()
         output.publish(null)
-        synthesis.releaseSpare()
+        if (releaseModels) synthesis.releaseSpare()
         if (engineReady) speech?.engine?.stop()
         cancelPending()
         cloud.clearFailures()
@@ -614,7 +616,8 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
              speed: Double, ended: Boolean) {
         if (closed || (!engineReady && speakerVoices.isEmpty() && routes?.unknown.isNullOrEmpty())) return
         if (track !== t || seeks != jumps) {
-            reset()
+            // Repositioning the same video invalidates audio, not the loaded models.
+            clearQueue(releaseModels=false)
             track = t
             jumps = seeks
             queue = SpeechQueue(t.bounds, index, ms)
@@ -654,9 +657,7 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
     fun lag(): Long {
         val q = queue ?: return 0L
         playback.lag(now, q)?.let { return it }
-        // Slow local synthesis must not let video run far ahead of the dialogue.
-        return if (q.next in ready || jobs[q.next]?.voice?.packId?.startsWith("personal-") == true)
-            q.lag(now, 0, 0) else 0L
+        return q.waitingLag(now, q.next in ready, jobs[q.next] != null)
     }
 
     fun setGain(value: Float) = playback.setGain(value)

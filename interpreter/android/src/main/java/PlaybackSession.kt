@@ -75,8 +75,10 @@ internal class PlaybackSession {
 
     class SyncResult(val line: Int, val action: VideoAction)
 
-    fun scriptReady(script: ScriptTimeline?, ms: Long, waitAll: Boolean, allowOriginal: Boolean): Boolean =
-        script == null || script.ready(ms) && (!waitAll || script.complete || allowOriginal)
+    fun scriptReady(script: ScriptTimeline?, ms: Long, waitAll: Boolean, allowOriginal: Boolean,
+                    hasTrack: Boolean = true): Boolean =
+        if (script == null) hasTrack || allowOriginal
+        else script.ready(ms) && (!waitAll || script.complete || allowOriginal)
 }
 
 // Same half-open intervals as core::active. A tick never copies the entire timeline across JNI.

@@ -46,6 +46,17 @@ class TimingTest {
 }
 
 class CatchUpTest {
+    @Test fun pendingSpeechAfterSeekHoldsUntilNarrationCatchesUp() {
+        val q = SpeechQueue(longArrayOf(0,1000,30000,35000),1,30000)
+        val sync = CatchUp()
+        assertEquals(0L,q.waitingLag(29000,false,true))
+        assertEquals(0L,q.waitingLag(32500,false,false))
+        assertEquals(VideoAction.HOLD,sync.update(q.waitingLag(32500,false,true),true,false))
+        assertEquals(VideoAction.NONE,sync.update(q.waitingLag(32500,true,false),false,true))
+        assertEquals(VideoAction.RESUME,sync.update(q.lag(32500,2000,4000),false,true))
+        assertEquals(VideoAction.NONE,sync.update(q.waitingLag(32500,false,true),false,false))
+    }
+
     @Test fun measureSpokenProgress() {
         val q=SpeechQueue(longArrayOf(1000,5000),0,1000)
         assertEquals(0L,q.lag(3000,2000,4000))

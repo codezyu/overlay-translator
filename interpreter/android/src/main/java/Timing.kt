@@ -43,6 +43,10 @@ class SpeechQueue(private var bounds: LongArray, active: Int, position: Long) {
         batch = emptyList()
     }
 
+    // Count only the current utterance. Prefetching a later line cannot stall the clock.
+    fun waitingLag(now: Long, ready: Boolean, synthesizing: Boolean): Long =
+        if (ready || synthesizing) lag(now,0,0) else 0L
+
     // Measure the spoken fraction in video time, not the age of the first word.
     fun lag(now: Long, position: Int, duration: Int): Long {
         if (!due(now)) return 0L
