@@ -46,7 +46,7 @@ class VoicePackDialog(
     private fun buildRows() {
         content.removeAllViews()
         rows.clear()
-        for (pack in VoicePackCatalog.packs) {
+        for (pack in EnglishAssist.packs + VoicePackCatalog.packs) {
             val title = TextView(activity).apply {
                 text = pack.displayTitle
                 textSize = 16f
@@ -102,9 +102,11 @@ class VoicePackDialog(
                     "下载中 $percent%（${formatBytes(state.done)} / ${formatBytes(state.total)}）"
                 }
                 state.notice != null -> state.notice
+                installed && pack in EnglishAssist.packs -> "已启用 · 自动朗读英文片段"
                 installed -> "已下载 · ${formatBytes(pack.bytes)} · 选择后移到对应优先级首位"
                 else -> "未下载 · ${formatBytes(pack.bytes)}"
             }
+            row.action.visibility = if (installed && pack in EnglishAssist.packs) View.GONE else View.VISIBLE
             when {
                 state.downloading -> {
                     row.action.text = "取消下载"

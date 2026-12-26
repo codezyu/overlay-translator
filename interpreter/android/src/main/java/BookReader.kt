@@ -178,7 +178,7 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
             id!=null -> {
                 val pack=VoicePackCatalog.byId(id)
                 if (pack==null) { done(false); return }
-                synthesis.local(pack,null,RoleVoice(id,sid),line,out,n==position,0,active={ version==epoch }) { ok,_,_ -> done(ok) }
+                synthesis.local(pack,null,RoleVoice(id,sid),line,out,n==position,0,original=lines[n],active={ version==epoch }) { ok,_,_ -> done(ok) }
             }
             service!=null -> {
                 val client=CloudSpeech()

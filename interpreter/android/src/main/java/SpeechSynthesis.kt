@@ -11,6 +11,7 @@ import java.io.File
 class SpeechSynthesis(private val app:Context) {
     private val main = Handler(Looper.getMainLooper())
     private val book = ReadingBook(app)
+    private val store = VoicePackStore(app)
     private val cache = DubbingAudioCache(app.cacheDir)
     // Each native model is loaded, used and released on its own serial worker.
     internal val workers = SpeechWorkers()
@@ -63,7 +64,7 @@ class SpeechSynthesis(private val app:Context) {
         cache.render(identity,out,generate) && SpeechOutput.prepare(out,particleLimitMs,measured)
 
     fun local(pack:VoicePack,primary:SherpaTts?,target:RoleVoice,line:String,out:File,
-              urgent:Boolean,particleLimitMs:Int,parallel:Boolean=true,active:()->Boolean,done:(Boolean,Boolean,Int)->Unit) {
+              urgent:Boolean,particleLimitMs:Int,parallel:Boolean=true,original:String=line,active:()->Boolean,done:(Boolean,Boolean,Int)->Unit) {
         val personal = pack.kind==VoicePackKind.ZONOS
         val slot = if (personal || primary != null) -1 else
             lanes.acquire(pack.id,parallel && canOverlap(),pack.bytes <= 180_000_000L && pack.kind != VoicePackKind.KOKORO)
@@ -79,6 +80,16 @@ class SpeechSynthesis(private val app:Context) {
             }
             var duration = 0
             val result = runCatching {
+                val helper = EnglishAssist.select(pack,original) { store.installedDir(it)!=null }
+                if (helper!=null) {
+                    val key = "english-v1|" + helper.id + "|" + localSpeechKey(pack,target.sid,original)
+                    val ok = runCatching {
+                        cached(key,out,{ duration=it },particleLimitMs) {
+                            (primary ?: engine(pack,slot)).mixed(original,helper,target.sid,out,active)
+                        }
+                    }.getOrDefault(false)
+                    if (ok || !active()) return@runCatching ok
+                }
                 val text = if (personal) personalReading(line) else book.render(line,pack.id)
                 val identity = localSpeechKey(pack,target.sid,text)
                 cached(identity,out,{ duration=it },particleLimitMs) {

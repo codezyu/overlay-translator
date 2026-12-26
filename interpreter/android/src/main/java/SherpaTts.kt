@@ -10,13 +10,43 @@ import java.io.File
 
 // 本地 ONNX 语音：直接用 sherpa-onnx OfflineTts。同一实例每句传不同 sid 即可换说话人。
 // 合成是同步阻塞的，只允许在 Narrator 的单线程 worker 上调用；close 也排在同一队列里。
-class SherpaTts(private val pack: VoicePack, dir: File) {
+class SherpaTts(private val pack: VoicePack, private val dir: File) {
     private val tts: OfflineTts?
     val speakers: Int
 
     init {
         tts = if (pack.kind == VoicePackKind.ZONOS) null else open(dir)
         speakers = tts?.numSpeakers() ?: 1
+    }
+
+    private var assistant: OfflineTts? = null
+    private var assistantId: String? = null
+
+    private fun english(model: VoicePack): OfflineTts {
+        if (assistantId != model.id) {
+            assistant?.release()
+            assistant = null
+            assistantId = null
+            val root = File(dir.parentFile,model.id)
+            val vits = OfflineTtsVitsModelConfig(model=File(root,model.vitsFile).absolutePath,
+                tokens=File(root,"tokens.txt").absolutePath,dataDir=File(root,"espeak-ng-data").absolutePath)
+            assistant = OfflineTts(null,OfflineTtsConfig(
+                model=OfflineTtsModelConfig(vits=vits,numThreads=2),maxNumSentences=1,silenceScale=0.12f))
+            assistantId = model.id
+        }
+        return requireNotNull(assistant)
+    }
+
+    internal fun mixed(raw:String, model:VoicePack, sid:Int, out:File, active:()->Boolean):Boolean {
+        val native = tts ?: return false
+        val rate = native.sampleRate()
+        val pcm = joinSpeech(speechPieces(raw),rate) { piece ->
+            if (!active()) return@joinSpeech VoicePcm(floatArrayOf(),rate)
+            val audio = if (piece.english) english(model).generate(piece.text,0,1f)
+                else native.generate(piece.text,sid,1f)
+            VoicePcm(audio.samples,audio.sampleRate)
+        }
+        return active() && pcm.isNotEmpty() && com.k2fsa.sherpa.onnx.GeneratedAudio(pcm,rate).save(out.absolutePath)
     }
 
     private fun open(dir: File): OfflineTts {
@@ -94,6 +124,7 @@ class SherpaTts(private val pack: VoicePack, dir: File) {
     }
 
     fun close() {
+        runCatching { assistant?.release() }
         runCatching { tts?.release() }
     }
 }

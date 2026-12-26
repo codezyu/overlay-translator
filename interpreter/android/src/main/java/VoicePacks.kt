@@ -81,7 +81,7 @@ object VoicePackCatalog {
             id = "matcha-zh-baker",
             recommended = true, vocoder = "vocos-22khz-univ.onnx",
             title = "中文女声 · Matcha Baker",
-            summary = "普通话旁白，英文使用中文读法或逐字母拼读。中英混读建议选 MeloTTS",
+            summary = "普通话旁白，下载英文辅助包后可分段朗读中英文",
             kind = VoicePackKind.MATCHA,
             speakers = 1,
             license = "开源模型，许可见 sherpa-onnx 发布页",

@@ -376,12 +376,17 @@ class VoicePicker(
                 if (call != null && cloud != null) {
                     call.render(cloud,sid,"你还读书吗？我用 ChatGPT 整理了这份报告，效率提高了百分之十。",out)
                 } else {
-                    val sample = when (pack?.id) {
-                        "melo-zh-en","matcha-zh-baker" -> ReadingBook(app).render(
-                            "我用 Python 和 ChatGPT 分析了今年的 GDP 数据。",pack.id)
-                        else -> previewText
+                    val selected = requireNotNull(pack)
+                    val raw = "我用 Python 和 ChatGPT 分析了今年的 GDP 数据。"
+                    val helper = EnglishAssist.select(selected,raw) { store.installedDir(it)!=null }
+                    val engine = requireNotNull(tts)
+                    val ok = if (helper!=null) engine.mixed(raw,helper,sid,out) { id==previewId }
+                    else {
+                        val sample = if (selected.id=="melo-zh-en" || selected.id=="matcha-zh-baker")
+                            ReadingBook(app).render(raw,selected.id) else previewText
+                        engine.synthesize(sample,sid,out) { id==previewId }
                     }
-                    if (tts?.synthesize(sample,sid,out) { id == previewId } != true) error("合成结果为空")
+                    if (!ok) error("合成结果为空")
                 }
                 out
             }

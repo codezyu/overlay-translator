@@ -554,6 +554,7 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
         val primary = local.takeIf { pack.id == localPack?.id }
         synthesis.local(pack,primary,target,line,job.file,queue?.next==job.index,job.particleLimitMs,
             parallel = local == null && !budget.memoryLimited && !videoUnderLoad,
+            original = track?.spokenGroup(job.index,ends[job.index] ?: job.index,false,bilingual=true) ?: line,
             active = { jobs.active(job) }) { ok,slow,ms ->
             job.durationMs = ms
             if (!ok && !closed && jobs.active(job)) recover(job,line,target,slow)
