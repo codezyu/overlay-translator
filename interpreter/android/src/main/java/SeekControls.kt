@@ -21,7 +21,7 @@ import android.widget.TextView
 
 // AbsSeekBar also calls onStopTrackingTouch on ACTION_CANCEL, for example
 // when switching apps mid-drag. Never mistake that event for a release.
-class VideoSeekBar(context: Context, attrs: AttributeSet) : SeekBar(context,attrs) {
+class VideoSeekBar(context: Context, attrs: AttributeSet?) : SeekBar(context,attrs) {
     internal var cancelled = false
         private set
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -35,6 +35,8 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
     private val label = host.findViewById<TextView>(R.id.playback)
     private val target = host.findViewById<View>(R.id.jump_time)
     private val hint = host.findViewById<View>(R.id.jump_hint)
+    private val back = host.findViewById<Button>(R.id.skip_back)
+    private val forward = host.findViewById<Button>(R.id.skip_forward)
     private val preview = SeekPreview()
     private var duration = 0L
     private var position = 0L
@@ -42,6 +44,8 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
     private var dialog: AlertDialog? = null
 
     init {
+        back.setOnClickListener { request((position-15000L).coerceAtLeast(0L)) }
+        forward.setOnClickListener { request((position+15000L).coerceAtMost(duration-1)) }
         target.setOnClickListener { if (duration > 0) open() }
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(s: SeekBar) { preview.begin(s.progress) }
@@ -69,6 +73,8 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
         duration = 0
         position = 0
         preview.finish(true,0)
+        back.isEnabled = false
+        forward.isEnabled = false
         bar.isEnabled = false
         target.isEnabled = false
         target.contentDescription = null
@@ -85,6 +91,8 @@ internal class SeekControls(private val host: Activity, private val jump: (Long)
 
     private fun render() {
         val available = duration > 0
+        back.isEnabled = available && position > 0
+        forward.isEnabled = available && position < duration-1
         bar.isEnabled = available
         target.isEnabled = available
         val max = lastSeekSecond(duration)

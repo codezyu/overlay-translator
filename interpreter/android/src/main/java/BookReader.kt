@@ -33,10 +33,11 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
         private set
     var message=""
         private set
-    var lastId:String?=null
+    var lastId:String?=prefs.getString("recent",null)
         private set
     private var lines=emptyList<String>()
     private var position=0
+    private var started=false
     private var voice=VoiceChoice()
     private var nextArticle: ((Article)->Article?)?=null
     private var current: Article?=null
@@ -48,14 +49,50 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
         message=""
         changed()
     }
+    fun hasProgress(id:String) = offset(id)>0 || prefs.getFloat("fraction:"+id,0f)>0f
     fun offset(id:String) = prefs.getInt(id,0)
+    // Reuse the original per-article index. A fraction also works if the user changes voice.
+    fun seek(article: Article, index: Int) {
+        if (index !in readingLines(article.body).indices) return
+        val resume = if (active == article.id) nextArticle else null
+        if (resume != null) pause()
+        prefs.edit().putInt(article.id,index).remove("fraction:"+article.id).apply()
+        if (active == null) {
+            lastId = article.id
+            prefs.edit().putString("recent",article.id).apply()
+            message = "已定位到第 ${index+1} 段"
+        }
+        if (resume != null) play(article,resume) else changed()
+    }
     fun reset(id:String) {
         if (active==id) pause()
-        prefs.edit().remove(id).apply()
-        if (lastId==id) { lastId=null; message="" }
+        prefs.edit().remove(id).remove("fraction:"+id).apply()
+        if (lastId==id) { lastId=null; message=""; prefs.edit().remove("recent").apply() }
     }
+    private val checkpoint = object : Runnable {
+        override fun run() {
+            val id = active ?: return
+            if (!started) return
+            savePosition(id)
+            main.postDelayed(this,5000L)
+        }
+    }
+
+    private fun savePosition(id: String) {
+        if (started) player?.let { mp ->
+            runCatching {
+                val duration=mp.duration
+                if (duration > 0) prefs.edit().putFloat("fraction:"+id,
+                    (mp.currentPosition.toFloat()/duration).coerceIn(0f,1f)).apply()
+            }
+        }
+    }
+
     fun pause(reason:String="已暂停") {
-        if (active==null) return
+        val id=active ?: return
+        main.removeCallbacks(checkpoint)
+        savePosition(id)
+        started=false
         epoch++
         active=null
         current=null
@@ -83,7 +120,7 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
     }
     fun play(article: Article, following: (Article)->Article?) {
         pause()
-        val parts=bookSentences(article.body).filter(::speakable)
+        val parts=readingLines(article.body)
         lastId=article.id
         if (parts.isEmpty()) { message="没有可朗读的正文"; changed(); return }
         active=article.id
@@ -91,6 +128,7 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
         nextArticle=following
         lines=parts
         position=offset(article.id).coerceIn(0,lines.lastIndex)
+        prefs.edit().putString("recent",article.id).putInt(article.id,position).apply()
         voice=choice()
         message="正在准备声音…"
         changed()
@@ -167,7 +205,7 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
         val id=active ?: return
         if (player!=null) return
         if (position>=lines.size) {
-            prefs.edit().remove(id).apply()
+            prefs.edit().remove(id).remove("fraction:"+id).apply()
             val following=nextArticle
             val article=current?.let { following?.invoke(it) }
             pause("已读完")
@@ -186,18 +224,24 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
                 if (player===mp) {
                     message="朗读中 · ${position+1} / ${lines.size}"
                     changed()
+                    val resume=resumeMillis(prefs.getFloat("fraction:"+id,0f),mp.duration)
+                    if (resume>0) mp.seekTo(resume.toLong(),MediaPlayer.SEEK_CLOSEST)
                     mp.start()
+                    started=true
+                    main.postDelayed(checkpoint,5000L)
                     prepare()
                 }
             }
             mp.setOnCompletionListener {
                 if (player===mp) {
+                    main.removeCallbacks(checkpoint)
+                    started=false
                     mp.release()
                     player=null
                     wav.delete()
                     file=null
                     position++
-                    prefs.edit().putInt(id,position).apply()
+                    if (position < lines.size) prefs.edit().putInt(id,position).remove("fraction:"+id).apply()
                     advance()
                 }
             }

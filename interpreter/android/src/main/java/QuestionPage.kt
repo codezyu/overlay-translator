@@ -165,10 +165,9 @@ internal class QuestionPage(
             flow.homeShown()
             lastRevision = flow.revision
             val current = currentVideo()
-            label(R.id.question_use_clip).apply {
-                show(current!=null)
-                text = current?.let { "使用同传中的视频  ·  ${it.second.title}" }.orEmpty()
-            }
+            view(R.id.current_question).show(current!=null)
+            label(R.id.current_question_title).text=current?.second?.title.orEmpty()
+            label(R.id.question_help).text=if (current!=null) "也可以换一个视频" else "粘贴链接，提取字幕后就能提问或生成总结。"
             val cookie = CookieManager.getInstance().getCookie("https://www.bilibili.com")
             val logged = cookie?.split(';')?.any { it.trim().startsWith("SESSDATA=") &&
                 it.substringAfter('=').isNotBlank() } == true
@@ -193,6 +192,7 @@ internal class QuestionPage(
         view(R.id.question_recent_title).show(true)
         button(R.id.question_count).text = if (flow.settings.recentLimit == 0) "不限条数 ▾" else "保留 ${flow.settings.recentLimit} 条 ▾"
         view(R.id.question_all).show(records.isNotEmpty())
+        if (records.isEmpty()) list.addView(ui.label("提问后，可以从这里继续上次的对话。",14,UiColors.muted))
         for (r in records) {
             val row = picker.row(r,true,false,{ open(r.link,r.clip,r.id) },{ forget(r) })
             list.addView(row,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { bottomMargin=ui.dp(8) })

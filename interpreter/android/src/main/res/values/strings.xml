@@ -1,14 +1,14 @@
 <resources>
     <item name="seek_input" type="id"/>
-    <string name="tab_interpret">同声传译</string>
-    <string name="tab_questions">视频问答</string>
+    <string name="tab_interpret">听译</string>
+    <string name="tab_questions">问答</string>
     <string name="question_settings">问答设置</string>
     <string name="question_extract">提取内容</string>
     <string name="question_intro">想了解哪段视频？</string>
-    <string name="question_help">优先读字幕，没有字幕时识别原声。提取和回答期间可以换视频。绿点表示有未读结果。</string>
+    <string name="question_help">优先读字幕，没有字幕时识别原声。提取和回答期间可以换视频。圆点表示有未读结果。</string>
     <string name="question_history">历史记录</string>
     <string name="question_alerts">提取或回答完成时通知我</string>
-    <string name="question_recent">最近的视频</string>
+    <string name="question_recent">最近问答</string>
     <string name="question_all">全部记录</string>
     <string name="question_new">＋ 新对话</string>
     <string name="question_mode">%1$s   ›</string>
@@ -46,7 +46,7 @@
     <string name="book_combined">全部总结</string>
     <string name="book_prompt">写作提示词</string>
     <string name="book_write">生成文章</string>
-    <string name="book_shelf">我的文章</string>
+    <string name="book_shelf">我的书架</string>
     <string name="book_next">连续朗读</string>
     <string name="book_from_qa">转听书</string>
     <string name="book_voice_label">朗读音色 · %1$s</string>

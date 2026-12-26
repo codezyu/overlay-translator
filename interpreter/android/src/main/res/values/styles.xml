@@ -56,8 +56,12 @@
     </style>
     <style name="MainTab" parent="WorkspaceTab">
         <item name="android:layout_width">wrap_content</item>
-        <item name="android:minWidth">94dp</item>
+        <item name="android:minWidth">76dp</item>
         <item name="android:paddingHorizontal">18dp</item>
         <item name="android:singleLine">true</item>
+    </style>
+    <style name="Intro" parent="Heading">
+        <item name="android:textSize">26sp</item>
+        <item name="android:lineSpacingExtra">4dp</item>
     </style>
 </resources>

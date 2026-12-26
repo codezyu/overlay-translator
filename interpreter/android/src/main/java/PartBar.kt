@@ -87,11 +87,29 @@ internal class PartBar(private val host: Activity, private val root: View, priva
     private var continueSeason = 0L
     private val auto = root.findViewById<Switch>(R.id.part_next)
     private var bound: Clip? = null
+    private fun transport(id: Int, item: Clip?) {
+        if (questions) return
+        host.findViewById<View>(id).apply {
+            isEnabled = item != null
+            alpha = if (item == null) 0.3f else 1f
+            setOnClickListener {
+                if (item != null) {
+                    continueSeason = source?.season ?: 0L
+                    select(item)
+                }
+            }
+        }
+    }
     private var following: Clip? = null
     private var source: BookSource? = null
         set(value) {
             field = value
-            following = bound?.let { value?.nextAfter(it) }
+            val current = bound
+            val parts = value?.parts.orEmpty()
+            val at = parts.indexOfFirst { it.clip.id == current?.id && it.clip.cid == current.cid }
+            following = if (at >= 0) parts.getOrNull(at+1)?.clip else null
+            transport(R.id.previous_part,parts.getOrNull(at-1)?.clip)
+            transport(R.id.next_part,following)
         }
     private var dialog: android.app.Dialog? = null
     init {

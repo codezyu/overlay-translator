@@ -49,6 +49,10 @@ class PlayerPage(val host: Activity, name: String) {
             LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         dialog.setContentView(root)
     }
+    fun scrollToTop() = (content.parent as? ScrollView)?.scrollTo(0,0)
+    fun footer(view: View) {
+        root.addView(view,MATCH_PARENT,WRAP_CONTENT)
+    }
     fun replaceBody(view: View) {
         root.removeViewAt(1)
         root.addView(view,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))

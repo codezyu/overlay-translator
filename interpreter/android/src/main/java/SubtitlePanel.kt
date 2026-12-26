@@ -24,7 +24,7 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
             val row = subtitleList.getChildAt(pending.first)
             if (row != null && row.parent === subtitleList) {
                 val maxScroll = (subtitleList.height - subtitleScroll.height).coerceAtLeast(0)
-                val target = (row.top + row.height / 2 - subtitleScroll.height / 2).coerceIn(0, maxScroll)
+                val target = (row.top + (row.height - subtitleScroll.height).coerceAtMost(0) / 2).coerceIn(0, maxScroll)
                 if (pending.second) subtitleScroll.smoothScrollTo(0, target) else subtitleScroll.scrollTo(0, target)
             }
         }
@@ -107,6 +107,11 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
     private fun applySubtitleHighlight() {
         for ((pos, row) in subtitleRows.withIndex()) {
             val on = owners.getOrNull(subtitleFocus-subtitleFirst) == pos
+            val size = if (on) 21f else 16f
+            if (row.tag != size) {
+                row.tag = size
+                row.textSize = size
+            }
             row.setTextColor(if (on) UiColors.accent else UiColors.muted)
             row.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
         }
@@ -146,8 +151,8 @@ class SubtitlePanel(private val host:Activity, private val multiSpeaker:MultiSpe
             for (idx in range) {
                 val row = TextView(host).apply {
                     text = track.lines[idx].ifBlank { "…" }
-                    textSize = 15f
-                    setLineSpacing(0f, 1.15f)
+                    textSize = 16f
+                    setLineSpacing(0f, 1.25f)
                     setPadding(0, pad, 0, pad)
                 }
                 val group = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }

@@ -88,7 +88,10 @@ class MainActivity : Activity() {
             ).joinToString("　")
     }
 
+    private lateinit var listening: ListeningLayout
+
     private fun mediaVisible(visible: Boolean) {
+        listening.media(visible,login)
         findViewById<View>(R.id.stage).visibility = if (visible || login) View.VISIBLE else View.GONE
         findViewById<View>(R.id.media_controls).visibility = if (visible && !login) View.VISIBLE else View.GONE
         findViewById<View>(R.id.empty).visibility = if (!visible && !login) View.VISIBLE else View.GONE
@@ -299,6 +302,7 @@ class MainActivity : Activity() {
         input = findViewById(R.id.link)
         titleView = findViewById(R.id.video_title)
         playback = findViewById(R.id.playback)
+        listening = ListeningLayout(this,history) { input.setText(it); load() }
         seekControls = SeekControls(this,::seekVideo)
         caption = findViewById(R.id.caption)
         multiButton = findViewById(R.id.multi_speaker)
@@ -348,6 +352,7 @@ class MainActivity : Activity() {
         }
         action(R.id.original_video) {
             allowOriginal = true
+            listening.showPicture()
             findViewById<View>(R.id.original_video).visibility = View.GONE
             if (scriptWaiting) js("if(v.dataset.scriptHold){delete v.dataset.scriptHold;v.play().catch(e=>v.dataset.playError=e.name)}")
             scriptWaiting = false
@@ -565,7 +570,7 @@ class MainActivity : Activity() {
     private fun showLogin(visible: Boolean) {
         login=visible
         findViewById<View>(R.id.back_to_player).visibility=if (visible) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.controls).visibility=if (visible) View.GONE else View.VISIBLE
+
         opening = false
         openedLink = ""
         failedLink = ""
@@ -683,6 +688,7 @@ class MainActivity : Activity() {
                     val label = if (retry == null) "重试" else "重试分析"
                     val fallback = if (script?.chinese != null) " · 继续使用本地中文字幕" else ""
                     analysisState.text = "$reason$fallback · 可点「$label」"
+                    listening.offerRetry()
                     if (script?.chinese == null) caption.text = "配音未完成，可继续原视频"
                     allowOriginal = true
                 }
@@ -1021,6 +1027,7 @@ class MainActivity : Activity() {
                 val buffering = data.optBoolean("buffering")
                 val dropping = videoHealth.dropping(SystemClock.elapsedRealtime(),data.optLong("dropped"))
                 voice.videoUnderLoad = buffering || dropping
+                if (data.optString("error").isNotEmpty() && paused) listening.showPicture()
                 val phase = when {
                     scriptHold -> "等待配音脚本"
                     held -> "等待配音"
@@ -1125,6 +1132,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     @Deprecated("Legacy back dispatch")
     override fun onBackPressed() {
+        if (findViewById<View>(R.id.screen).visibility == View.VISIBLE && listening.back()) return
         if (!tabs.back()) super.onBackPressed()
     }
 
@@ -1201,6 +1209,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy(){
         seekControls.reset()
+        listening.close()
         tabs.close()
         runtimePage?.dismiss()
         saveTime()

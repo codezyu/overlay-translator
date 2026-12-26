@@ -1,99 +1,121 @@
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/screen" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:fillViewport="true" android:scrollbars="none">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingBottom="16dp">
-        <LinearLayout style="@style/Line" android:gravity="center_vertical">
-            <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status" android:textColor="?attr/uiAccent"/>
-            <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
-            <include layout="@layout/library_actions"/>
-            <Button android:id="@+id/login" style="@style/Action.Link" android:text="登录 B 站"/>
-        </LinearLayout>
-        <LinearLayout android:id="@+id/empty" style="@style/Line" android:orientation="vertical" android:layout_marginTop="28dp" android:layout_marginBottom="8dp">
-            <TextView style="@style/Heading" android:text="打开一个视频" android:textSize="26sp"/>
-            <TextView style="@style/Line" android:layout_marginTop="6dp" android:text="粘贴链接，或从 B 站分享给同传。"/>
-        </LinearLayout>
-        <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="12dp">
-            <FrameLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="50dp"
-                android:background="@drawable/panel">
-                <EditText android:id="@+id/link" android:layout_width="match_parent" android:layout_height="match_parent"
-                    android:background="@null" android:paddingHorizontal="16dp" android:hint="@string/video_link_hint"
-                    android:textColorHint="?attr/uiMuted" android:textSize="15sp" android:singleLine="true"
-                    android:inputType="textNoSuggestions" android:importantForAutofill="no" android:imeOptions="actionGo"/>
-                <ImageButton android:id="@+id/clear_link" android:layout_width="48dp" android:layout_height="48dp"
-                    android:layout_gravity="end|center_vertical" android:src="@android:drawable/ic_menu_close_clear_cancel"
-                    android:tint="?attr/uiMuted" android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/clear_video_link" android:visibility="gone"/>
-            </FrameLayout>
-            <Button android:id="@+id/load" style="@style/Action.Primary" android:layout_width="94dp" android:layout_weight="0" android:layout_marginStart="8dp" android:text="打开视频" android:enabled="false"/>
-        </LinearLayout>
-        <LinearLayout style="@style/Line" android:gravity="center_vertical">
-            <TextView android:id="@+id/video_title" style="@style/Heading" android:layout_width="0dp" android:layout_weight="1" android:visibility="gone" android:layout_marginTop="16dp" android:layout_marginBottom="10dp" android:maxLines="2" android:ellipsize="end"/>
-            <Button android:id="@+id/video_star" style="@style/Action.Link" android:layout_width="48dp" android:layout_height="48dp" android:textSize="24sp" android:padding="0dp" android:visibility="gone"/>
-        </LinearLayout>
-        <include android:id="@+id/player_parts" layout="@layout/part_bar"/>
-        <FrameLayout android:id="@+id/stage" android:visibility="gone" android:layout_width="match_parent" android:layout_height="200dp" android:background="@drawable/panel">
-            <WebView android:id="@+id/web" android:layout_width="match_parent" android:layout_height="match_parent"/>
-        </FrameLayout>
-        <Button android:id="@+id/back_to_player" style="@style/Action.Primary" android:layout_width="match_parent" android:layout_weight="0" android:layout_marginTop="10dp" android:text="登录完成，返回播放器" android:visibility="gone"/>
-        <LinearLayout android:id="@+id/controls" style="@style/Line" android:orientation="vertical">
-            <LinearLayout android:id="@+id/media_controls" style="@style/Line" android:orientation="vertical" android:visibility="gone">
-                <app.interpreter.bili.VideoSeekBar android:id="@+id/video_seek"
-                    android:layout_width="match_parent" android:layout_height="56dp"
-                    android:contentDescription="@string/video_seek" android:saveEnabled="false"
-                    android:progressDrawable="@drawable/timeline_bar" android:thumb="@drawable/timeline_thumb"
-                    android:progressTint="@null" android:progressBackgroundTint="@null" android:thumbTint="@null"
-                    android:minHeight="10dp" android:maxHeight="10dp" android:paddingHorizontal="13dp"
-                    android:enabled="false" android:splitTrack="false"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/screen"
+    android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ScrollView android:id="@+id/listening_scroll" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true" android:scrollbars="none">
+        <LinearLayout style="@style/Line" android:orientation="vertical" android:paddingHorizontal="18dp" android:paddingBottom="18dp">
+            <LinearLayout android:id="@+id/listening_tools" style="@style/Line" android:gravity="center_vertical">
+                <Button android:id="@+id/change_source" style="@style/Action.Link" android:text="换内容" android:textColor="?attr/uiAccent"/>
+                <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+                <Button android:id="@+id/toggle_picture" style="@style/Action.Link" android:text="看画面" android:textColor="?attr/uiAccent"/>
+                <Button android:id="@+id/toggle_settings" style="@style/Action.Link" android:text="设置" android:textColor="?attr/uiAccent"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/controls" style="@style/Line" android:orientation="vertical" android:visibility="gone">
                 <LinearLayout style="@style/Line" android:gravity="center_vertical">
-                    <Button android:id="@+id/play" style="@style/Action" android:layout_width="92dp" android:layout_weight="0" android:text="播放"/>
-                    <LinearLayout android:id="@+id/jump_time" android:layout_width="match_parent"
-                        android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center_vertical"
-                        android:layout_marginStart="8dp" android:background="?android:attr/selectableItemBackground"
-                        android:focusable="true" android:clickable="true">
-                        <TextView android:id="@+id/playback" style="@style/Line" android:layout_width="0dp"
-                            android:layout_weight="1" android:gravity="end" android:textColor="?attr/uiInk" android:textSize="14sp"/>
-                        <TextView android:id="@+id/jump_hint" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:paddingHorizontal="10dp" android:text="@string/jump_time" android:textColor="?attr/uiAccent" android:textStyle="bold"/>
+                    <TextView style="@style/Heading" android:layout_width="0dp" android:layout_weight="1" android:text="声音"/>
+                    <Button android:id="@+id/runtime_status" style="@style/Action.Link" android:text="@string/runtime_status" android:textColor="?attr/uiAccent"/>
+                    <Button android:id="@+id/login" style="@style/Action.Link" android:text="登录 B 站" android:textColor="?attr/uiAccent"/>
+                </LinearLayout>
+                <LinearLayout style="@style/Section">
+                    <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="音色与试听"/>
+                    <Button android:id="@+id/personal_library" style="@style/Action.Row" android:text="个人音色库 · 原声提取"/>
+                    <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="?attr/uiMuted" android:textSize="13sp"/>
+                    <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_marginTop="8dp" android:textColor="?attr/uiInk" android:text="视频原声"/>
+                    <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="6dp">
+                        <Button android:id="@+id/volume_down" style="@style/Action" android:layout_width="48dp" android:layout_weight="0" android:text="−" android:textSize="22sp" android:contentDescription="原声降低一个百分点"/>
+                        <SeekBar android:id="@+id/volume" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:contentDescription="视频原声音量" android:saveEnabled="false"/>
+                        <Button android:id="@+id/volume_up" style="@style/Action" android:layout_width="48dp" android:layout_weight="0" android:text="+" android:textSize="22sp" android:contentDescription="原声提高一个百分点"/>
                     </LinearLayout>
                 </LinearLayout>
+                <TextView style="@style/Heading" android:layout_marginTop="24dp" android:text="偏好与服务"/>
+                <LinearLayout style="@style/Section" android:layout_marginTop="10dp">
+                    <Button android:id="@+id/appearance" style="@style/Action.Row" android:text="外观主题"/>
+                    <TextView android:id="@+id/appearance_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp" android:saveEnabled="false"/>
+                    <View style="@style/Divider"/>
+                    <Button android:id="@+id/service_settings" style="@style/Action.Row" android:text="服务配置"/>
+                    <TextView android:id="@+id/service_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
+                    <View style="@style/Divider"/>
+                    <Button android:id="@+id/ai_settings" style="@style/Action.Row" android:text="字幕与翻译选项"/>
+                    <TextView android:id="@+id/setup_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
+                    <View style="@style/Divider"/>
+                    <Button android:id="@+id/multi_speaker" style="@style/Action.Row" android:text="多人配音"/>
+                    <TextView android:id="@+id/multi_state" style="@style/Line" android:layout_marginBottom="6dp" android:textColor="?attr/uiMuted" android:textSize="12sp" android:text="多人配音"/>
+                    <View style="@style/Divider"/>
+                    <Button android:id="@+id/packs" style="@style/Action.Row" android:text="下载与管理音色包"/>
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/source_panel" style="@style/Line" android:orientation="vertical">
+                <LinearLayout android:id="@+id/empty" style="@style/Line" android:orientation="vertical" android:layout_marginTop="20dp">
+                    <TextView style="@style/Intro" android:text="今天想听什么？"/>
+                    <TextView style="@style/Line" android:layout_marginTop="8dp" android:text="粘贴视频链接，或从 B 站分享给同传。"/>
+                </LinearLayout>
+                <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="12dp">
+                    <FrameLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="50dp"
+                        android:background="@drawable/panel">
+                        <EditText android:id="@+id/link" android:layout_width="match_parent" android:layout_height="match_parent"
+                            android:background="@null" android:paddingHorizontal="16dp" android:hint="@string/video_link_hint"
+                            android:textColorHint="?attr/uiMuted" android:textSize="15sp" android:singleLine="true"
+                            android:inputType="textNoSuggestions" android:importantForAutofill="no" android:imeOptions="actionGo"/>
+                        <ImageButton android:id="@+id/clear_link" android:layout_width="48dp" android:layout_height="48dp"
+                            android:layout_gravity="end|center_vertical" android:src="@android:drawable/ic_menu_close_clear_cancel"
+                            android:tint="?attr/uiMuted" android:background="?android:attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/clear_video_link" android:visibility="gone"/>
+                    </FrameLayout>
+                    <Button android:id="@+id/load" style="@style/Action.Primary" android:layout_width="94dp" android:layout_weight="0" android:layout_marginStart="8dp" android:text="打开视频" android:enabled="false"/>
+                </LinearLayout>
+                <include layout="@layout/library_actions"/>
+                <LinearLayout android:id="@+id/recent_section" style="@style/Section" android:visibility="gone">
+                    <TextView style="@style/Heading" android:layout_marginTop="8dp" android:text="最近收听"/>
+                    <LinearLayout android:id="@+id/recent_items" style="@style/Line" android:orientation="vertical"/>
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout style="@style/Line" android:gravity="center_vertical">
+                <TextView android:id="@+id/video_title" style="@style/Heading" android:layout_width="0dp" android:layout_weight="1" android:visibility="gone" android:textSize="19sp" android:layout_marginTop="6dp" android:layout_marginBottom="10dp" android:maxLines="2" android:ellipsize="end"/>
+                <Button android:id="@+id/video_star" style="@style/Action.Link" android:layout_width="48dp" android:layout_height="48dp" android:textSize="24sp" android:padding="0dp" android:visibility="gone"/>
+            </LinearLayout>
+            <include android:id="@+id/player_parts" layout="@layout/part_bar"/>
+            <FrameLayout android:id="@+id/picture_frame" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <FrameLayout android:id="@+id/stage" android:visibility="gone" android:layout_width="match_parent" android:layout_height="200dp" android:background="@drawable/panel">
+                    <WebView android:id="@+id/web" android:layout_width="match_parent" android:layout_height="match_parent"/>
+                </FrameLayout>
+            </FrameLayout>
+            <Button android:id="@+id/back_to_player" style="@style/Action.Primary" android:layout_width="match_parent" android:layout_weight="0" android:layout_marginTop="10dp" android:text="登录完成，返回播放器" android:visibility="gone"/>
+            <LinearLayout android:id="@+id/listening_body" style="@style/Line" android:orientation="vertical" android:visibility="gone">
+                <Button android:id="@+id/original_video" style="@style/Action.Row" android:text="不等配音，继续看原视频" android:visibility="gone"/>
+                <TextView android:id="@+id/caption" style="@style/Line" android:layout_marginTop="5dp" android:textSize="13sp"/>
+                <ScrollView android:id="@+id/subtitle_scroll" android:layout_width="match_parent" android:layout_height="264dp" android:layout_marginTop="8dp" android:background="@drawable/panel" android:paddingHorizontal="16dp" android:paddingVertical="6dp" android:scrollbars="none" android:overScrollMode="never" android:visibility="gone">
+                    <LinearLayout android:id="@+id/subtitle_list" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+                </ScrollView>
                 <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="4dp">
                     <TextView android:id="@+id/analysis_state" style="@style/Line" android:layout_width="0dp" android:layout_weight="1" android:textColor="?attr/uiMuted" android:textSize="13sp"/>
                     <Button android:id="@+id/refresh_link" style="@style/Action.Link" android:layout_width="wrap_content" android:layout_weight="0" android:text="重新解析" android:textSize="13sp"/>
                 </LinearLayout>
-                <Button android:id="@+id/original_video" style="@style/Action.Row" android:text="不等配音，继续看原视频" android:visibility="gone"/>
-                <TextView android:id="@+id/caption" style="@style/Line" android:layout_marginTop="5dp" android:textSize="13sp"/>
-                <ScrollView android:id="@+id/subtitle_scroll" android:layout_width="match_parent" android:layout_height="148dp" android:layout_marginTop="8dp" android:background="@drawable/subtitle_panel" android:paddingHorizontal="12dp" android:paddingVertical="6dp" android:scrollbars="none" android:overScrollMode="never" android:visibility="gone">
-                    <LinearLayout android:id="@+id/subtitle_list" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
-                </ScrollView>
-            </LinearLayout>
-            <LinearLayout style="@style/Section">
-                <Button android:id="@+id/voice_options" style="@style/Action.Row" android:text="音色与试听"/>
-                <Button android:id="@+id/personal_library" style="@style/Action.Row" android:text="个人音色库 · 原声提取"/>
-                <TextView android:id="@+id/voice_state" style="@style/Line" android:textColor="?attr/uiMuted" android:textSize="13sp"/>
-                <TextView android:id="@+id/volume_label" style="@style/Line" android:layout_marginTop="8dp" android:textColor="?attr/uiInk" android:text="视频原声"/>
-                <LinearLayout style="@style/Line" android:gravity="center_vertical" android:layout_marginTop="6dp">
-                    <Button android:id="@+id/volume_down" style="@style/Action" android:layout_width="48dp" android:layout_weight="0" android:text="−" android:textSize="22sp" android:contentDescription="原声降低一个百分点"/>
-                    <SeekBar android:id="@+id/volume" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:contentDescription="视频原声音量" android:saveEnabled="false"/>
-                    <Button android:id="@+id/volume_up" style="@style/Action" android:layout_width="48dp" android:layout_weight="0" android:text="+" android:textSize="22sp" android:contentDescription="原声提高一个百分点"/>
-                </LinearLayout>
-            </LinearLayout>
-            <TextView style="@style/Heading" android:layout_marginTop="24dp" android:text="配音设置"/>
-            <LinearLayout style="@style/Section" android:layout_marginTop="10dp">
-                <Button android:id="@+id/appearance" style="@style/Action.Row" android:text="外观主题"/>
-                <TextView android:id="@+id/appearance_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp" android:saveEnabled="false"/>
-                <View style="@style/Divider"/>
-                <Button android:id="@+id/service_settings" style="@style/Action.Row" android:text="服务配置"/>
-                <TextView android:id="@+id/service_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
-                <View style="@style/Divider"/>
-                <Button android:id="@+id/ai_settings" style="@style/Action.Row" android:text="字幕与翻译选项"/>
-                <TextView android:id="@+id/setup_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
-                <View style="@style/Divider"/>
-                <Button android:id="@+id/multi_speaker" style="@style/Action.Row" android:text="多人配音"/>
-                <TextView android:id="@+id/multi_state" style="@style/Line" android:layout_marginBottom="6dp" android:textColor="?attr/uiMuted" android:textSize="12sp" android:text="多人配音"/>
-                <View style="@style/Divider"/>
-                <Button android:id="@+id/packs" style="@style/Action.Row" android:text="下载与管理音色包"/>
             </LinearLayout>
         </LinearLayout>
+    </ScrollView>
+    <LinearLayout android:id="@+id/media_controls" style="@style/Line" android:orientation="vertical"
+        android:background="?attr/uiPanel" android:paddingHorizontal="14dp" android:paddingBottom="10dp" android:visibility="gone">
+        <app.interpreter.bili.VideoSeekBar android:id="@+id/video_seek"
+            android:layout_width="match_parent" android:layout_height="48dp"
+            android:contentDescription="@string/video_seek" android:saveEnabled="false"
+            android:progressDrawable="@drawable/timeline_bar" android:thumb="@drawable/timeline_thumb"
+            android:progressTint="@null" android:progressBackgroundTint="@null" android:thumbTint="@null"
+            android:minHeight="10dp" android:maxHeight="10dp" android:paddingHorizontal="13dp"
+            android:enabled="false" android:splitTrack="false"/>
+        <LinearLayout android:id="@+id/jump_time" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center_vertical"
+            android:layout_marginHorizontal="12dp" android:background="?android:attr/selectableItemBackground"
+            android:focusable="true" android:clickable="true">
+            <TextView android:id="@+id/playback" style="@style/Line" android:layout_width="0dp"
+                android:layout_weight="1" android:gravity="start" android:textColor="?attr/uiInk" android:textSize="14sp"/>
+            <TextView android:id="@+id/jump_hint" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingHorizontal="10dp" android:text="@string/jump_time" android:textColor="?attr/uiAccent" android:textStyle="bold"/>
+        </LinearLayout>
+        <LinearLayout style="@style/Line" android:gravity="center_vertical">
+            <ImageButton android:id="@+id/previous_part" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/previous_part" android:contentDescription="上一集" android:enabled="false" android:alpha="0.3"/>
+            <Button android:id="@+id/skip_back" style="@style/Action" android:background="?android:attr/selectableItemBackgroundBorderless" android:paddingHorizontal="0dp" android:text="−15" android:contentDescription="快退 15 秒" android:textSize="16sp" android:enabled="false"/>
+            <Button android:id="@+id/play" style="@style/Action.Primary" android:layout_width="100dp" android:layout_weight="0" android:layout_height="60dp" android:textSize="17sp" android:text="播放"/>
+            <Button android:id="@+id/skip_forward" style="@style/Action" android:background="?android:attr/selectableItemBackgroundBorderless" android:paddingHorizontal="0dp" android:text="＋15" android:contentDescription="快进 15 秒" android:textSize="16sp" android:enabled="false"/>
+            <ImageButton android:id="@+id/next_part" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/next_part" android:contentDescription="下一集" android:enabled="false" android:alpha="0.3"/>
+        </LinearLayout>
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

@@ -30,7 +30,16 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     private var lastVoice:VoiceChoice?=null
     private var picker:VoicePicker?=null
     private var detail:PlayerPage?=null
-    private var detailId:String?=null
+    private var progress: ArticleProgress? = null
+    private var creating: Boolean? = null
+    private fun editor(show: Boolean) {
+        view(R.id.book_editor).show(show)
+        label(R.id.book_create).text = if (show) "收起" else "＋ 新建"
+        if (!show && link.hasFocus()) {
+            link.clearFocus()
+            host.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
+        }
+    }
     private var rows:List<Article>?=null
     private val buttons=mutableMapOf<String,Button>()
     private val listener:()->Unit={ render() }
@@ -39,6 +48,10 @@ internal class BookPage(private val host: Activity, private val root: View, priv
 
     init {
         library.bind(root,"听书") { receive(it,"") }
+        view(R.id.book_create).setOnClickListener {
+            creating = view(R.id.book_editor).visibility != View.VISIBLE
+            editor(creating == true)
+        }
         link.setText(flow.link)
         modes.check(if (prefs.getBoolean("separate",true)) R.id.book_separate else R.id.book_combined)
         modes.setOnCheckedChangeListener { _,id ->
@@ -88,6 +101,8 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     fun receive(input:String, emphasis:String) {
         if (input.isBlank()) return
         if (flow.running) { toast("有文章正在处理，请等待或先取消"); return }
+        creating=true
+        editor(true)
         link.setText(input.trim())
         link.clearFocus()
         host.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken,0)
@@ -163,17 +178,28 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     }
     private fun playText(item:Article) = when {
         reader.active==item.id -> "暂停"
-        reader.offset(item.id)>0 -> "继续"
+        reader.hasProgress(item.id) -> "继续"
         else -> "朗读"
     }
     private fun showArticle(item:Article) {
         val page=PlayerPage(host,"文章")
         detail=page
-        detailId=item.id
-        page.dialog.setOnDismissListener { detail=null; detailId=null }
-        page.end.apply { show(true); text=playText(item); setOnClickListener { play(item) } }
-        page.content.addView(page.text(item.title,20f,UiColors.ink))
-        page.content.addView(LinearLayout(host).apply {
+        page.dialog.setOnDismissListener { progress?.close(); progress=null; detail=null }
+        page.content.addView(page.text(item.title,22f,UiColors.ink).apply {
+            setTypeface(null,android.graphics.Typeface.BOLD)
+        })
+        val tools=LinearLayout(host).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
+        page.end.apply {
+            show(true)
+            text="更多"
+            setOnClickListener {
+                tools.show(tools.visibility!=View.VISIBLE)
+                text = if (tools.visibility==View.VISIBLE) "收起" else "更多"
+                if (tools.visibility==View.VISIBLE) page.scrollToTop()
+            }
+        }
+        page.content.addView(tools)
+        tools.addView(LinearLayout(host).apply {
             addView(page.action("复制").apply { setOnClickListener {
                 host.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(item.title,item.body))
             } })
@@ -192,20 +218,22 @@ internal class BookPage(private val host: Activity, private val root: View, priv
                 }
             })
         })
-        page.content.addView(page.action("从原视频重新生成").apply {
+        tools.addView(page.action("从原视频重新生成").apply {
             setOnClickListener {
                 if (flow.running) toast("请等待当前写作任务结束")
                 else { page.dialog.dismiss(); receive(item.source,"") }
             }
         })
-        page.content.addView(page.text(item.body,18f,UiColors.ink).apply {
-            setTextIsSelectable(true); setLineSpacing(ui.dp(8).toFloat(),1f)
+        page.content.addView(page.text("点击正文定位 · 拖动进度条选段",13f).apply {
+            setPadding(0,ui.dp(10),0,ui.dp(16))
         })
+        progress=ArticleProgress(page,reader,item) { play(item) }
         page.show()
     }
 
     fun render() {
         if (root.visibility!=View.VISIBLE) return
+        editor(creating ?: (flow.articles.isEmpty() || flow.running))
         configure()
         if (lastVoice==reader.choice()) return renderShelf()
         val choice=reader.choice()
@@ -218,12 +246,31 @@ internal class BookPage(private val host: Activity, private val root: View, priv
     }
 
     private fun renderShelf() {
-        label(R.id.book_status).text=listOf(flow.status,reader.message).filter { it.isNotBlank() }.joinToString("\n")
+        progress?.update()
+        val recent=flow.articles.firstOrNull { it.id==reader.lastId }
+            ?: flow.articles.firstOrNull { reader.hasProgress(it.id) }
+        view(R.id.book_resume).show(recent!=null)
+        if (recent!=null) {
+            label(R.id.resume_title).text=recent.title
+            label(R.id.resume_label).text=when {
+                reader.active==recent.id -> reader.message
+                reader.hasProgress(recent.id) -> "上次听到 · 第 ${reader.offset(recent.id)+1} 段"
+                else -> "最近收听"
+            }
+            label(R.id.resume_read).apply { text=playText(recent); setOnClickListener { play(recent) } }
+            view(R.id.resume_detail).setOnClickListener { showArticle(recent) }
+            view(R.id.resume_title).setOnClickListener { showArticle(recent) }
+        }
+        label(R.id.book_status).apply {
+            text=listOf(flow.status,reader.message.takeUnless { reader.active!=null && recent!=null }.orEmpty())
+                .filter { it.isNotBlank() }.joinToString("\n")
+            show(text.isNotEmpty())
+        }
         if (rows !== flow.articles) {
             rows=flow.articles
             shelf.removeAllViews()
             buttons.clear()
-            if (flow.articles.isEmpty()) shelf.addView(ui.label("文章生成后会保存在这里，点标题可阅读、编辑和复制。",14,UiColors.muted))
+            if (flow.articles.isEmpty()) shelf.addView(ui.label("文章生成后会保存在这里，点标题可阅读、选段和续听。",14,UiColors.muted))
             for (item in flow.articles) {
                 val row=LinearLayout(host).apply {
                     gravity=Gravity.CENTER_VERTICAL
@@ -246,7 +293,6 @@ internal class BookPage(private val host: Activity, private val root: View, priv
         }
         for (item in flow.articles) {
             buttons[item.id]?.text=playText(item)
-            if (detailId==item.id) detail?.end?.text=playText(item)
         }
     }
 
