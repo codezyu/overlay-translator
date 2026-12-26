@@ -1209,6 +1209,7 @@ class MainActivity : Activity() {
         super.onTrimMemory(level)
         if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             budget.memoryPressure(SystemClock.elapsedRealtime())
+            if (::voice.isInitialized) voice.trimModels()
             analysisAudio?.trim()
             tabs.trim()
         }

@@ -71,12 +71,25 @@ internal fun knownInitialPhrase(text: String): String = phrase.replace(text) {
     if (name.endsWith(" ai")) commonTerms[name] ?: it.value else it.value
 }
 
+private val mandarinTerms = mapOf(
+    "python" to "派森", "github" to "吉特哈布", "youtube" to "油管", "facebook" to "脸书",
+    "microsoft" to "微软", "apple" to "苹果", "amazon" to "亚马逊", "tesla" to "特斯拉",
+    "nvidia" to "英伟达", "android" to "安卓", "windows" to "视窗", "deepseek" to "深度求索",
+    "bitcoin" to "比特币", "blockchain" to "区块链", "internet" to "互联网",
+    "economics" to "经济学", "macroeconomics" to "宏观经济学", "microeconomics" to "微观经济学",
+    "economy" to "经济", "inflation" to "通货膨胀", "deflation" to "通货紧缩",
+    "machine learning" to "机器学习", "artificial intelligence" to "人工智能",
+    "deep learning" to "深度学习", "large language model" to "大语言模型",
+    "silicon valley" to "硅谷", "new york" to "纽约", "wall street" to "华尔街",
+    "hello" to "哈喽", "world" to "沃尔德", "pro" to "普若", "max" to "麦克斯"
+)
+
 fun englishPhrases(text: String) = phrase.findAll(text).map { it.value }
 fun readEnglish(text: String, lookup: (String) -> String?): String = phrase.replace(initialReading(text)) { m ->
     val term = m.value.normalizedTerm()
-    lookup(term) ?: commonTerms[term] ?: englishTerm.replace(m.value) { w ->
+    lookup(term) ?: commonTerms[term] ?: mandarinTerms[term] ?: englishTerm.replace(m.value) { w ->
         val key = w.value.normalizedTerm()
-        lookup(key) ?: commonTerms[key] ?: key.filter { it in 'a'..'z' }.map { letters[it-'a'] }.joinToString("")
+        lookup(key) ?: commonTerms[key] ?: mandarinTerms[key] ?: key.filter { it in 'a'..'z' }.map { letters[it-'a'] }.joinToString("")
     }
 }
 

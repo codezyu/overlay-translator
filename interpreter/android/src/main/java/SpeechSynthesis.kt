@@ -15,41 +15,68 @@ class SpeechSynthesis(private val app:Context) {
     // Each native model is loaded, used and released on its own serial worker.
     internal val workers = SpeechWorkers()
     val localWork get() = workers.local
-    // Only the synthesis thread touches the spare model. Keep the default engine
-    // warm and close the spare before loading a different pack.
-    private var spare: SherpaTts? = null
-    private var spareId: String? = null
-    fun releaseSpare() = workers.alternate.execute { closeSpare() }
+    private val lanes = LocalVoiceLanes()
+    private val engines = arrayOfNulls<SherpaTts>(2)
+    private val packs = arrayOfNulls<String>(2)
+    private val memory = app.getSystemService(android.app.ActivityManager::class.java)
+    private val capable = !memory.isLowRamDevice && Runtime.getRuntime().availableProcessors() >= 6
+    private var checkAt = 0L
+    private var headroom = false
 
-    private fun closeSpare() {
-        spare?.close()
-        spare = null
-        spareId = null
+    private fun canOverlap(): Boolean {
+        if (!capable) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now >= checkAt) {
+            val info = android.app.ActivityManager.MemoryInfo()
+            memory.getMemoryInfo(info)
+            headroom = !info.lowMemory && info.totalMem >= 5_000_000_000L &&
+                info.availMem-info.threshold >= 1_200_000_000L
+            checkAt = now+3000
+        }
+        return headroom
     }
 
-    private fun alternate(pack: VoicePack): SherpaTts {
-        if (spareId != pack.id) {
-            closeSpare()
+    private fun executor(slot:Int) = if (slot==0) workers.alternate else localWork
+    fun releaseSpare() {
+        lanes.reset()
+        for (slot in engines.indices) executor(slot).execute { release(slot) }
+    }
+
+    private fun release(slot:Int) {
+        engines[slot]?.close()
+        engines[slot] = null
+        packs[slot] = null
+    }
+
+    // Each slot is owned exclusively by its serial executor, including teardown.
+    private fun engine(pack: VoicePack, slot:Int): SherpaTts {
+        if (packs[slot] != pack.id) {
+            release(slot)
             val dir = VoicePackStore(app).installedDir(pack) ?: error("音色包不可用")
-            spare = SherpaTts(pack,dir)
-            spareId = pack.id
+            engines[slot] = SherpaTts(pack,dir)
+            packs[slot] = pack.id
         }
-        return requireNotNull(spare)
+        return requireNotNull(engines[slot])
     }
 
     fun cached(identity:String,out:File,measured:(Int)->Unit,particleLimitMs:Int=0,generate:()->Boolean) =
         cache.render(identity,out,generate) && SpeechOutput.prepare(out,particleLimitMs,measured)
 
     fun local(pack:VoicePack,primary:SherpaTts?,target:RoleVoice,line:String,out:File,
-              urgent:Boolean,particleLimitMs:Int,active:()->Boolean,done:(Boolean,Boolean,Int)->Unit) {
+              urgent:Boolean,particleLimitMs:Int,parallel:Boolean=true,active:()->Boolean,done:(Boolean,Boolean,Int)->Unit) {
         val personal = pack.kind==VoicePackKind.ZONOS
+        val slot = if (personal || primary != null) -1 else
+            lanes.acquire(pack.id,parallel && canOverlap(),pack.bytes <= 180_000_000L && pack.kind != VoicePackKind.KOKORO)
         val executor = when {
             personal -> workers.personal
             primary != null -> localWork
-            else -> workers.alternate
+            else -> executor(slot)
         }
         executor.execute {
-            if (!active()) return@execute
+            if (!active()) {
+                if (slot>=0) main.post { lanes.finish(slot) }
+                return@execute
+            }
             var duration = 0
             val result = runCatching {
                 val text = if (personal) personalReading(line) else book.render(line,pack.id)
@@ -60,13 +87,14 @@ class SpeechSynthesis(private val app:Context) {
                             if (urgent) VoicePriority.CURRENT else VoicePriority.NEXT,active)
                         true
                     } else {
-                        val tts = primary ?: alternate(pack)
+                        val tts = primary ?: engine(pack,slot)
                         target.validFor(pack) && target.sid in 0 until maxOf(1,tts.speakers) &&
                             tts.synthesize(text,target.sid,out)
                     }
                 }
             }
             main.post {
+                if (slot>=0) lanes.finish(slot)
                 if (!active()) workers.discard(out)
                 else done(result.getOrDefault(false),result.exceptionOrNull() is java.util.concurrent.TimeoutException,duration)
             }
@@ -74,6 +102,7 @@ class SpeechSynthesis(private val app:Context) {
     }
 
     fun close() {
+        releaseSpare()
         workers.close()
     }
 }

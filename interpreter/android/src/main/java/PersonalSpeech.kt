@@ -51,6 +51,7 @@ internal enum class PersonalSpeech {
 internal fun localSpeechKey(pack: VoicePack, sid: Int, text: String): String {
     val aligned = pack.kind == VoicePackKind.ZONOS && PersonalSpeech.forText(text).aligned
     val version = when {
+        pack.id == "melo-zh-en" && text.any { it in 'a'..'z' } -> "melo-mixed-1"
         aligned -> "zonos-cmn-1"
         pack.kind == VoicePackKind.ZONOS && text.zipWithNext().any { (a,b) -> a in 'A'..'Z' && b in 'A'..'Z' } -> "zonos-ipa-1"
         else -> "sherpa-1.13.8"

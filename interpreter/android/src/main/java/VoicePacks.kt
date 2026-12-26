@@ -54,11 +54,11 @@ object VoicePackCatalog {
         VoicePack(
             id = "melo-zh-en",
             title = "MeloTTS · 中英混读女声",
-            summary = "单人配音，英文单词读音取决于内置词典",
+            summary = "单人配音，支持中英混读和常见英文缩写，生词读音取决于词典",
             kind = VoicePackKind.VITS, speakers = 1, recommended = true,
             license = "MeloTTS · MIT",
             files = listOf(VoicePackFile("vits-melo-tts-zh_en.tar.bz2",
-                "$RELEASES/tts-models/vits-melo-tts-zh_en.tar.bz2", 167006755L, true)),
+                "$RELEASES/tts-models/vits-melo-tts-zh_en.tar.bz2", 167218472L, true)),
             required = listOf("model.onnx", "lexicon.txt", "tokens.txt", "date.fst", "number.fst"),
         ),
         VoicePack(
@@ -81,7 +81,7 @@ object VoicePackCatalog {
             id = "matcha-zh-baker",
             recommended = true, vocoder = "vocos-22khz-univ.onnx",
             title = "中文女声 · Matcha Baker",
-            summary = "单个中文女声，韵律自然，适合旁白",
+            summary = "普通话旁白，英文使用中文读法或逐字母拼读。中英混读建议选 MeloTTS",
             kind = VoicePackKind.MATCHA,
             speakers = 1,
             license = "开源模型，许可见 sherpa-onnx 发布页",

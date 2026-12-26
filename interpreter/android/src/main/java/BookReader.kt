@@ -11,7 +11,7 @@ import android.speech.tts.UtteranceProgressListener
 import java.io.File
 import java.util.UUID
 
-// One playing clip and one look-ahead. No video clock or subtitle alignment.
+// Only the current index can start playback, regardless of synthesis completion order.
 internal class BookReader(private val app:Context, private val changed:()->Unit) {
     private val prefs=app.getSharedPreferences("book-reader",0)
     private val main=Handler(Looper.getMainLooper())
@@ -24,10 +24,9 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
     private var cloud: CloudSpeech?=null
     private var player: MediaPlayer?=null
     private var file: File?=null
-    private var next: File?=null
-    private var preparing=false
-    private var pending: File?=null
-    private var synthesisError=false
+    private val ready = mutableMapOf<Int,File>()
+    private val pending = mutableMapOf<Int,File>()
+    private val failed = mutableSetOf<Int>()
     @Volatile private var epoch=0L
     var active: String?=null
         private set
@@ -104,14 +103,13 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
         cloud=null
         speech?.close()
         speech=null
-        pending?.delete()
-        pending=null
-        synthesisError=false
+        pending.values.forEach { it.delete() }
+        pending.clear()
+        ready.values.forEach { it.delete() }
+        ready.clear()
+        failed.clear()
         file?.delete()
-        next?.delete()
         file=null
-        next=null
-        preparing=false
         synthesis.releaseSpare()
         audio.abandonAudioFocusRequest(focus)
         BookService.playback(app,false)
@@ -140,39 +138,47 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
     }
 
     private fun prepare() {
-        if (active==null || preparing || next!=null) return
-        val n=position+if (player!=null) 1 else 0
-        if (n !in lines.indices) return
-        preparing=true
+        if (active==null || failed.isNotEmpty()) return
+        val local = localPackId(voice.engine)
+        val parallel = local != null && !local.startsWith("personal-")
+        val first = position + if (player == null) 0 else 1
+        val depth = if (local != null) 3 else 1
+        for (n in first until minOf(lines.size,first+depth)) {
+            if (pending.size >= (if (parallel) 2 else 1) || active == null || failed.isNotEmpty()) break
+            if (n !in ready && n !in pending) submit(n)
+        }
+    }
+
+    private fun submit(n:Int) {
         val version=epoch
         val out=File(app.cacheDir,"read-${UUID.randomUUID()}.wav")
-        pending=out
-        val line=if (localPackId(voice.engine)?.startsWith("personal-")==true) personalReading(lines[n])
-            else percentReading(medicalReading(playbackTerms(lines[n],lines[n])))
+        pending[n]=out
+        val id=localPackId(voice.engine)
+        val line=when {
+            id?.startsWith("personal-")==true -> personalReading(lines[n])
+            bilingualPack(id.orEmpty()) || CloudProvider.from(voice.engine)!=null -> bilingualText(lines[n])
+            else -> percentReading(medicalReading(playbackTerms(lines[n],lines[n])))
+        }
         var delivered=false
         fun done(ok:Boolean) {
             if (delivered) return
             delivered=true
             if (version!=epoch) { out.delete(); return }
-            preparing=false
-            pending=null
+            pending.remove(n)
             if (!ok) {
                 out.delete()
-                synthesisError=true
-                if (player==null) advance()
-                return
-            }
-            next=out
+                failed.add(n)
+            } else ready[n]=out
             advance()
+            if (version==epoch && ok && localPackId(voice.engine)!=null) prepare()
         }
-        val id=localPackId(voice.engine)
         val service=if (id==null) app.servicesOrEmpty().cloud(voice.engine) else null
         val sid=voice.name?.toIntOrNull() ?: 0
         when {
             id!=null -> {
                 val pack=VoicePackCatalog.byId(id)
                 if (pack==null) { done(false); return }
-                synthesis.local(pack,null,RoleVoice(id,sid),line,out,n==position,0,{ version==epoch }) { ok,_,_ -> done(ok) }
+                synthesis.local(pack,null,RoleVoice(id,sid),line,out,n==position,0,active={ version==epoch }) { ok,_,_ -> done(ok) }
             }
             service!=null -> {
                 val client=CloudSpeech()
@@ -212,9 +218,8 @@ internal class BookReader(private val app:Context, private val changed:()->Unit)
             if (article!=null && following!=null) play(article,following)
             return
         }
-        if (synthesisError) { pause("合成失败，请检查音色或切换朗读声音"); return }
-        val wav=next ?: return
-        next=null
+        if (position in failed) { pause("合成失败，请检查音色或切换朗读声音"); return }
+        val wav=ready.remove(position) ?: return
         file=wav
         val mp=MediaPlayer()
         player=mp

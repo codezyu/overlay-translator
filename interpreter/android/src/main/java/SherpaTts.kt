@@ -42,7 +42,8 @@ class SherpaTts(private val pack: VoicePack, dir: File) {
             VoicePackKind.VITS -> OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
                     model = File(dir, pack.vitsFile).absolutePath,
-                    lexicon = File(dir, "lexicon.txt").absolutePath,
+                    lexicon = (if (pack.id=="melo-zh-en") runCatching { MeloLexicon.file(dir) }
+                        .getOrElse { File(dir,"lexicon.txt") } else File(dir,"lexicon.txt")).absolutePath,
                     tokens = File(dir, "tokens.txt").absolutePath,
                 ),
                 numThreads = 2,

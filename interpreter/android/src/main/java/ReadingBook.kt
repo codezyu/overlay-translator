@@ -14,7 +14,8 @@ class ReadingBook(context: Context) {
 
     fun render(text: String, pack: String): String = when (pack) {
         "matcha-zh-baker","fanchen-wnj","vits-zh-ll","vits-aishell3" -> readEnglish(text) { prefs.getString(it,null) }
-        else -> mixedReading(text) { prefs.getString(it,null) }
+        "melo-zh-en" -> MeloLexicon.text(text)
+        else -> if (bilingualPack(pack)) bilingualText(text) else mixedReading(text) { prefs.getString(it,null) }
     }
 
     @Synchronized fun offer(lines: List<Cue>, api: DubbingApi, model: String, cancelled: () -> Boolean) {

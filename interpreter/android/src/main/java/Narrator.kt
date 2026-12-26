@@ -383,6 +383,8 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
     }
 
     // 会话号/跳转代次/音色包变化由 reset() 清空合成队列，但保留说话人归属与选音映射。
+    fun trimModels() = synthesis.releaseSpare()
+
     fun reset() {
         playing = false
         completedJobs = 0
@@ -504,7 +506,9 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
         scheduler.discard(job.file)
         if (other != null) {
             if (queue?.next == job.index) status("$reason，改用${other.playbackLabel(services)}")
-            synthesize(replacement,line,other)
+            val fallbackText = track?.spokenGroup(job.index,ends[job.index] ?: job.index,
+                CloudProvider.from(other.packId)!=null,other.packId.startsWith("personal-"),bilingualPack(other.packId))
+            synthesize(replacement,fallbackText ?: line,other)
             return
         }
         status("优先音色暂不可用，尝试系统中文语音")
@@ -549,6 +553,7 @@ class Narrator(context: Context, private val budget: ResourceScheduler, private 
         }
         val primary = local.takeIf { pack.id == localPack?.id }
         synthesis.local(pack,primary,target,line,job.file,queue?.next==job.index,job.particleLimitMs,
+            parallel = local == null && !budget.memoryLimited && !videoUnderLoad,
             active = { jobs.active(job) }) { ok,slow,ms ->
             job.durationMs = ms
             if (!ok && !closed && jobs.active(job)) recover(job,line,target,slow)
