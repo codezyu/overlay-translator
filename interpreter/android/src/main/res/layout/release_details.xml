@@ -1,0 +1,17 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout style="@style/Line" android:orientation="vertical"
+        android:paddingHorizontal="24dp" android:paddingTop="12dp">
+        <TextView android:id="@+id/version_pair" style="@style/Line" android:textSize="15sp"/>
+        <TextView style="@style/Heading" android:text="更新内容" android:layout_marginTop="16dp"/>
+        <TextView android:id="@+id/release_changes" style="@style/Line" android:textColor="?attr/uiInk"
+            android:textSize="15sp" android:layout_marginTop="6dp" android:lineSpacingExtra="5dp"/>
+        <LinearLayout android:id="@+id/download_options" style="@style/Line" android:orientation="vertical"
+            android:layout_marginTop="18dp" android:visibility="gone">
+            <Button android:id="@+id/download_fast" style="@style/Action.Primary" android:layout_width="match_parent"
+                android:layout_weight="0" android:text="加速下载（gh-proxy.com）"/>
+            <Button android:id="@+id/download_direct" style="@style/Action.Link" android:layout_width="match_parent"
+                android:text="GitHub 原始下载"/>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

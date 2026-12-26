@@ -41,6 +41,25 @@ class ReleaseLinkTest {
         assertFalse(release.hasApk)
     }
 
+    @Test fun onlyNewerVersionsWithUploadedApksOfferDownloads() {
+        val release = requireNotNull(latestRelease(JSONArray("""[{
+            "tag_name":"interpreter-0.26.17","body":"显示版本号\n\n[加速下载](https://example.org)",
+            "assets":[{"name":"Interpreter-v4.apk","state":"uploaded"}]}]""")))
+        assertEquals("显示版本号",release.changes)
+        fun allowed(version:String) = release.canDownload(requireNotNull(ReleaseVersion.parse(version)))
+        assertTrue(allowed("0.26.9"))
+        assertTrue(allowed("0.25.99"))
+        assertFalse(allowed("0.26.17"))
+        assertFalse(allowed("0.26.18"))
+        assertFalse(allowed("1.0.0"))
+    }
+
+    @Test fun missingAssetAndNotes() {
+        val release = requireNotNull(latestRelease(JSONArray("""[{"tag_name":"interpreter-1.0.0","body":null}]""")))
+        assertTrue(release.changes.isEmpty())
+        assertFalse(release.canDownload(ReleaseVersion(0,26,17)))
+    }
+
     @Test fun ignoresUnexpectedTagPaths() {
         assertNull(latestRelease(JSONArray("""[{"tag_name":"interpreter-9.9.9/extra"}]""")))
     }
