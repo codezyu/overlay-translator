@@ -90,7 +90,7 @@ class SpeechJobsTest {
 
     @Test fun assignedDefaultAndFallbackAreDistinctAndDoNotStealTheOtherRole() {
         val selected = PlayingVoice(0,0,first,first,first,assigned=true)
-        assertTrue(selected.describe { "甲" }.contains("与默认相同"))
+        assertEquals("角色音色（与自动选音相同） · 甲",selected.describe { "甲" })
         val backup = selected.copy(rendered=second,reason="合成超时")
         assertEquals("合成超时 · 备用音色 · 乙",backup.describe { "乙" })
         val men = VoicePackCatalog.packs.filter { it.voiceType() == VoiceType.M }

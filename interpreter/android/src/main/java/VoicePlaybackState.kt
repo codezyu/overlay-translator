@@ -15,7 +15,7 @@ data class PlayingVoice(val index:Int,val role:Int?,val requested:RoleVoice,val 
         val source = when {
             requested!=rendered && rendered==default -> "回退到候补"
             requested!=rendered -> "备用音色"
-            assigned && rendered==default -> "角色音色"
+            assigned && rendered==default -> "角色音色（与自动选音相同）"
             rendered==default -> "自动配音"
             else -> "角色音色"
         }
