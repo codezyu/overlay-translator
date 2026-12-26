@@ -43,6 +43,9 @@
                     <TextView android:id="@+id/setup_summary" style="@style/Line" android:textSize="13sp" android:layout_marginBottom="12dp"/>
                     <View style="@style/Divider"/>
                     <Button android:id="@+id/packs" style="@style/Action.Row" android:text="下载与管理音色包"/>
+                    <View style="@style/Divider"/>
+                    <Button android:id="@+id/release_link" style="@style/Action.Row" android:text="@string/release_link"
+                        android:contentDescription="@string/release_description"/>
                 </LinearLayout>
             </LinearLayout>
             <LinearLayout android:id="@+id/source_panel" style="@style/Line" android:orientation="vertical">
