@@ -54,6 +54,33 @@ class CommentSummaryTest {
         VideoComment(it+1L,0,0,"匿名","第${it+1}条",0,0,emptyList(),"BV",false)
     })
 
+    @Test fun savedCommentTurnRetainsSourcesBeyondVideoQuoteLimits() {
+        val rows=summary(113).rows.toMutableList()
+        rows[0]=rows[0].copy(pinned=true,text="长评论".repeat(350))
+        rows[112]=rows[112].copy(parent=2,root=1,pictures=listOf("https://example.org/1.jpg"))
+        val report=CommentReport(rows,listOf(CommentPoint(0,"观点",(1..112).toList()),CommentPoint(2,"质疑",listOf(113))))
+        val turn=QuestionTurn("评论总结",report.answer("113 条"))
+        val restored=QuestionCodec.decode(JSONObject(QuestionCodec.encode(turn)))
+        assertEquals(turn,restored)
+        assertTrue(restored.answer.text.contains("#113"))
+        assertEquals(2,restored.answer.comments!!.groups().size)
+        assertTrue(restored.answer.quotes.isEmpty())
+    }
+
+    @Test fun incompleteCommentPagesNeverBecomeAnAnswer() {
+        val options=QuestionOptions(null,"","",Recognition.OFF,null,QuestionContext(32000))
+        val clip=Clip("BVtest",10,"课程")
+        val e=assertThrows(IllegalStateException::class.java) {
+            commentAnswer(clip,options,{false},{ _,path ->
+                if ("view" in path) view(2) else page(0,row(1,"第一条"))
+            },{})
+        }
+        assertTrue(e.message!!.contains("1 / 2"))
+        assertThrows(TaskCancelled::class.java) {
+            commentAnswer(clip,options,{true},{ _,_ -> error("取消后不应读取") },{})
+        }
+    }
+
     @Test fun batchesHaveNoSampleLimitOrTruncation() {
         val s=summary(101)
         val output=s.summarize(7168) { _,_,_,raw ->

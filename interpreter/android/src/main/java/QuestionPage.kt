@@ -46,13 +46,13 @@ internal class QuestionPage(
     private val link = root.findViewById<EditText>(R.id.link)
     private val draft = root.findViewById<EditText>(R.id.question_input)
     private val messages = root.findViewById<ListView>(R.id.question_messages)
-    private var comments: CommentPage? = null
+    private val comments = CommentPage(host)
     private val picker = ConversationPicker(host)
     private val sources = QuestionSources(host) { loginChanged(); refresh() }
     private val partBar by lazy {
         PartBar(host,view(R.id.question_parts),true) { open(favoriteLink(it,""),it) }
     }
-    private val adapter = QuestionMessages(host,{ toBook(flow.state.link,it) }) { q -> flow.state.clip?.let { sources.preview(it,q) } }
+    private val adapter = QuestionMessages(host,comments,{ toBook(flow.state.link,it) }) { q -> flow.state.clip?.let { sources.preview(it,q) } }
     private var visible = false
     private var resumed = false
     private var target: Pair<String,Int>? = null
@@ -64,6 +64,7 @@ internal class QuestionPage(
             if (!visible || !resumed || !s.busy) return
             val elapsed = (SystemClock.elapsedRealtime()-s.started)/1000
             label(R.id.question_thinking).text = when {
+                s.commentJob -> "${s.commentProgress} · $elapsed 秒"
                 s.waiting && s.waitForComplete -> "提取完成后自动发送总结要点"
                 s.waiting -> "等待第一段文字，提取后自动发送"
                 s.deep -> "正在深度思考 · $elapsed 秒"
@@ -107,9 +108,15 @@ internal class QuestionPage(
             val typed=link.text.toString().trim()
             val current=if (typed.isEmpty()) currentVideo() else null
             if (typed.isEmpty() && current==null) toast("请先粘贴视频链接")
-            else showComments(typed,current?.second)
+            else if (commentServiceReady()) {
+                val url=current?.first ?: typed
+                hideKeyboard()
+                draft.text.clear()
+                link.setText(url)
+                flow.open(url,current?.second,comments=true)
+            }
         }
-        on(R.id.comment_from_chat) { flow.state.clip?.let { showComments(flow.state.link,it) } }
+        on(R.id.comment_from_chat) { summarizeComments() }
         on(R.id.question_new) { newChat() }
         on(R.id.question_switch) { chats() }
         on(R.id.question_login) { sources.login() }
@@ -132,11 +139,14 @@ internal class QuestionPage(
             if (clip != null && text != null) sources.original(clip,text)
         }
         on(R.id.question_send) { send(draft.text.toString()) }
+        on(R.id.comment_preview) { flow.state.commentPreview?.let { comments.originals(it,null) } }
         on(R.id.question_reask) {
             val s = flow.state
             if (s.busy) {
                 flow.stopAnswer()
-                if (draft.text.isBlank()) draft.setText(s.asking)
+                if (!s.commentJob && draft.text.isBlank()) draft.setText(s.asking)
+            } else if (s.commentJob) {
+                summarizeComments()
             } else {
                 if (!s.ready && !s.extracting) flow.retryInput()
                 send(s.asking,s.waitForComplete)
@@ -160,11 +170,17 @@ internal class QuestionPage(
         }
     }
 
-    private fun showComments(text:String, clip:Clip?) {
+    private fun commentServiceReady(): Boolean {
+        if (flow.settings.options().service != TextService.OFF) return true
+        toast("请先选择问答服务")
+        setup()
+        return false
+    }
+
+    private fun summarizeComments() {
+        if (!flow.state.canSummarizeComments || !commentServiceReady()) return
         hideKeyboard()
-        val page = CommentPage(host,flow.settings)
-        comments=page
-        page.show(text,clip) { if (comments===page) comments=null }
+        flow.askComments()
     }
 
     fun show(value: Boolean) {
@@ -356,7 +372,7 @@ internal class QuestionPage(
         host.questionSettings(flow.settings,manage) {
             val now = flow.settings.read()
             val s = flow.state
-            if (s.clip != null && (before.recognition!=now.recognition || before.speechId!=now.speechId ||
+            if (s.clip != null && !s.deferredInput && (before.recognition!=now.recognition || before.speechId!=now.speechId ||
                 s.status.contains("请先下载") || s.status.contains("设置")) && s.text?.complete!=true) {
                 if (s.extracting) flow.stopInput()
                 flow.retryInput()
@@ -384,9 +400,11 @@ internal class QuestionPage(
     private fun updateSend(s: QuestionState) {
         button(R.id.question_send).isEnabled = s.canAsk && draft.text.isNotBlank()
         val extracting = s.extracting || s.text?.complete != true
-        view(R.id.question_auto_summary).show(extracting)
-        view(R.id.question_suggestions).show(s.canAsk && draft.text.isBlank() &&
-            (s.conversation.turns.isEmpty() || extracting) && s.asking.isEmpty())
+        view(R.id.question_auto_summary).show(s.canAsk && extracting)
+        view(R.id.question_summary).show(s.canAsk)
+        view(R.id.question_chapters).show(s.canAsk)
+        view(R.id.question_examples).show(s.canAsk)
+        view(R.id.question_suggestions).show(s.canSummarizeComments && draft.text.isBlank() && s.asking.isEmpty())
     }
 
     private fun render(s: QuestionState) {
@@ -414,6 +432,7 @@ internal class QuestionPage(
                 s.extracting -> "暂停"
                 s.status.contains("登录") -> "登录"
                 s.status.contains("设置") || s.status.contains("请先下载") -> "设置"
+                s.deferredInput -> "提取内容"
                 s.status.startsWith("已暂停") || s.status.endsWith("已暂停") -> "继续"
                 else -> "重试"
             }
@@ -442,6 +461,7 @@ internal class QuestionPage(
         view(R.id.question_intro).show(adapter.count==0 && s.clip!=null && s.canAsk)
         messages.show(adapter.count>0)
         view(R.id.question_notice).show(s.asking.isNotEmpty() || s.error.isNotEmpty())
+        button(R.id.comment_preview).show(s.commentPreview!=null)
         button(R.id.question_reask).show(s.asking.isNotEmpty())
         label(R.id.question_reask).text = if (s.busy) "停止" else "重试"
         if (s.busy) timer.run() else {
@@ -490,5 +510,5 @@ internal class QuestionPage(
     fun resume() { resumed=true; if (visible) refresh() }
     fun pause() { resumed=false; root.removeCallbacks(timer); sources.pause() }
     fun trim() = flow.trim()
-    fun close() { pause(); comments?.close(); picker.dismiss(); sources.close(); flow.detach(observer) }
+    fun close() { pause(); comments.close(); picker.dismiss(); sources.close(); flow.detach(observer) }
 }

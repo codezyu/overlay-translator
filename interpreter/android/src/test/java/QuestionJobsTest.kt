@@ -9,6 +9,33 @@ class QuestionJobsTest {
     private fun job(c: Conversation = chat, waiting: Boolean = false) =
         QuestionJob(c,"概括 ${c.id}",options,123,waiting)
 
+    @Test fun commentsDoNotWaitForVideoAndStayWithTheirConversation() {
+        val jobs=QuestionJobs()
+        val state=QuestionState(clip=Clip("BVtest",10,"课程"),conversation=chat)
+        assertFalse(state.canAsk)
+        assertTrue(state.canSummarizeComments)
+        val task=QuestionJob(chat,"评论总结",options,100,false,comments=true)
+        jobs.start(task)
+        task.progress="正在分类 2/3"
+        val pending=jobs.project(state)
+        assertTrue(pending.commentJob && pending.busy)
+        assertFalse(pending.canSummarizeComments)
+        assertEquals(task.progress,pending.commentProgress)
+        assertFalse(jobs.project(state.copy(conversation=Conversation("second"))).commentJob)
+        jobs.cancelWaiting()
+        assertEquals(1,jobs.active)
+        assertTrue(jobs.current(task))
+        task.error="需要重试"
+        val failure=jobs.project(state)
+        assertTrue(failure.commentJob && failure.canSummarizeComments)
+        val retry=QuestionJob(chat,"评论总结",options,200,false,comments=true)
+        jobs.start(retry)
+        assertTrue(task.cancelled)
+        jobs.cancel(chat.id)
+        assertFalse(jobs.current(retry))
+        assertEquals(0,jobs.active)
+    }
+
     @Test fun switchingVideoDoesNotCancelAnEarlierReplyOrLeakItsProgress() {
         val first = QuestionJobs()
         val second = QuestionJobs()

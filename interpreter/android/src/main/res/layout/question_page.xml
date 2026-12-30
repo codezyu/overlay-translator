@@ -55,8 +55,6 @@
             <Button android:id="@+id/question_switch" style="@style/Action.Link"
                 android:layout_width="0dp" android:layout_weight="1" android:gravity="start|center_vertical"
                 android:textColor="?attr/uiInk" android:ellipsize="end" android:maxLines="1" android:drawableEnd="@drawable/next_row"/>
-            <Button android:id="@+id/comment_from_chat" style="@style/Action.Link" android:text="评论总结"
-                android:textColor="?attr/uiAccent"/>
             <Button android:id="@+id/question_new" style="@style/Action.Link" android:text="@string/question_new"
                 android:layout_marginStart="12dp" android:textColor="?attr/uiAccent"/>
         </LinearLayout>
@@ -73,6 +71,7 @@
         <LinearLayout android:id="@+id/question_notice" style="@style/Line" android:gravity="center_vertical" android:visibility="gone">
             <TextView android:id="@+id/question_thinking" style="@style/Line" android:textSize="13sp" android:layout_width="0dp"
                 android:layout_weight="1" android:paddingVertical="8dp"/>
+            <Button android:id="@+id/comment_preview" style="@style/Action.Link" android:text="已读原文" android:textColor="?attr/uiAccent" android:visibility="gone"/>
             <Button android:id="@+id/question_reask" style="@style/Action.Link" android:textColor="?attr/uiAccent"/>
         </LinearLayout>
         <HorizontalScrollView android:id="@+id/question_suggestions" android:layout_width="match_parent"
@@ -80,6 +79,7 @@
             <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content">
                 <Button android:id="@+id/question_auto_summary" style="@style/Action.Link" android:text="@string/question_auto_summary" android:textColor="?attr/uiAccent"/>
                 <Button android:id="@+id/question_summary" style="@style/Action.Link" android:text="@string/question_summarize" android:textColor="?attr/uiInfo"/>
+                <Button android:id="@+id/comment_from_chat" style="@style/Action.Link" android:text="评论总结" android:textColor="?attr/uiInfo"/>
                 <Button android:id="@+id/question_chapters" style="@style/Action.Link" android:text="@string/question_chapters" android:textColor="?attr/uiInfo"/>
                 <Button android:id="@+id/question_examples" style="@style/Action.Link" android:text="@string/question_examples" android:textColor="?attr/uiInfo"/>
             </LinearLayout>

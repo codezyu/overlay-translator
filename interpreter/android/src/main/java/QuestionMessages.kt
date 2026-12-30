@@ -53,7 +53,7 @@ internal class QuestionViews(val context: Context) {
     }
 }
 
-internal class QuestionMessages(context: Context, private val book: (String)->Unit, private val source: (SourceQuote) -> Unit) : BaseAdapter() {
+internal class QuestionMessages(context: Context, private val comments: CommentPage, private val book: (String)->Unit, private val source: (SourceQuote) -> Unit) : BaseAdapter() {
     private val ui = QuestionViews(context)
     private var history = emptyList<QuestionTurn>()
     private var pending = ""
@@ -107,7 +107,26 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
                     setTextIsSelectable(true)
                 })
             }
-            section("视频内容",answer.text,UiColors.accent)
+            val report = answer.comments
+            if (report == null || report.rows.isEmpty()) section("视频内容",answer.text,UiColors.accent)
+            else {
+                card.addView(label(answer.scope,13,UiColors.muted))
+                for ((category,items) in report.groups()) {
+                    val title = commentCategories[category]+" · "+items.sumOf { it.numbers.size }+" 条"
+                    card.addView(label(title,17,UiColors.accent).apply {
+                        setTypeface(null,Typeface.BOLD)
+                        setPadding(0,dp(16),0,dp(5))
+                    })
+                    for (item in items) {
+                        card.addView(label(item.summary,16).apply { setTextIsSelectable(true) })
+                        card.addView(label("原文  "+item.numbers.joinToString("  ") { "#$it" },14,UiColors.accent).apply {
+                            minHeight=dp(48)
+                            gravity=Gravity.CENTER_VERTICAL
+                            setOnClickListener { comments.originals(report,item.numbers) }
+                        })
+                    }
+                }
+            }
             section("模型补充 · 视频外知识",answer.extension,UiColors.warning)
             val origin = when {
                 answer.text.isEmpty() -> "仅模型补充"
@@ -115,7 +134,17 @@ internal class QuestionMessages(context: Context, private val book: (String)->Un
                 else -> "视频内容出处"
             }
             val footer = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            footer.addView(label("$origin  ·  ${answer.scope}",12,UiColors.muted).apply {
+            val info = when {
+                report == null -> "$origin  ·  ${answer.scope}"
+                report.rows.isEmpty() -> answer.scope
+                else -> "查看全部评论原文"
+            }
+            footer.addView(label(info,13,if (report==null) UiColors.muted else UiColors.accent).apply {
+                if (report!=null && report.rows.isNotEmpty()) {
+                    minHeight=dp(48)
+                    gravity=Gravity.CENTER_VERTICAL
+                    setOnClickListener { comments.originals(report,null) }
+                }
                 setPadding(0,dp(7),0,dp(5))
             },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             footer.addView(Button(context,null,0,R.style.Action_Link).apply {

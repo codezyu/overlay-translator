@@ -91,3 +91,72 @@ internal fun QuestionOptions.commentPoints(summary:CommentSummary, cancelled:()-
             payload,service==TextService.GO,goTimeout=300_000,logTag="CommentSummary")
     }
 }
+
+// A comment answer is a snapshot, so its numbers never drift when new replies arrive.
+internal data class CommentReport(val rows: List<VideoComment>, val points: List<CommentPoint>) {
+    fun groups() = points.groupBy { it.category }.toSortedMap()
+
+    fun answer(scope: String): VideoAnswer {
+        val text = buildString {
+            for ((category,items) in groups()) {
+                appendLine(commentCategories[category])
+                for (item in items) appendLine(item.summary+"  "+item.numbers.joinToString(" ") { "#$it" })
+                appendLine()
+            }
+        }.trim()
+        return VideoAnswer(text,emptyList(),scope,comments=this)
+    }
+
+    fun encode() = JSONObject().put("rows",JSONArray().also { list ->
+        for (c in rows) list.put(JSONArray().put(c.id).put(c.parent).put(c.root).put(c.author)
+            .put(c.text).put(c.time).put(c.likes).put(JSONArray(c.pictures)).put(c.video).put(c.pinned))
+    }).put("points",JSONArray().also { list ->
+        for (p in points) list.put(JSONArray().put(p.category).put(p.summary).put(JSONArray(p.numbers)))
+    })
+
+    companion object {
+        fun decode(data: JSONObject): CommentReport {
+            val rows=data.getJSONArray("rows")
+            val points=data.getJSONArray("points")
+            return CommentReport(List(rows.length()) { i ->
+                val c=rows.getJSONArray(i)
+                val images=c.getJSONArray(7)
+                VideoComment(c.getLong(0),c.getLong(1),c.getLong(2),c.getString(3),c.getString(4),
+                    c.getLong(5),c.getInt(6),List(images.length()) { images.getString(it) },c.getString(8),c.getBoolean(9))
+            },List(points.length()) { i ->
+                val p=points.getJSONArray(i)
+                val numbers=p.getJSONArray(2)
+                CommentPoint(p.getInt(0),p.getString(1),List(numbers.length()) { numbers.getInt(it) })
+            })
+        }
+    }
+}
+
+internal fun commentAnswer(clip: Clip, options: QuestionOptions, cancelled: ()->Boolean,
+                           fetch:(String,String)->JSONObject, progress:(String)->Unit, preview:(CommentReport)->Unit = {}):VideoAnswer {
+    val ids = if (clip.wholeCollection) PartCatalog.fetch(clip.id).scopeFor(clip)
+        .parts.map { it.clip.id }.distinct() else listOf(clip.id)
+    val threads = ids.mapIndexed { index,bv ->
+        var calls = 0
+        readComments(bv) { path ->
+            if (cancelled()) throw TaskCancelled()
+            if (++calls==1 || calls%5==0) progress("核对主评论和楼中楼 · 视频 ${index+1}/${ids.size} · 第 $calls 次读取")
+            fetch(bv,path)
+        }
+    }
+    val rows = threads.flatMap { it.rows }
+    val count = rows.size
+    val coverage = "$count / ${threads.sumOf { it.expected }} 条"
+    if (count>0) preview(CommentReport(rows,emptyList()))
+    check(threads.all { it.complete }) { "评论未读全（$coverage），请检查 B 站登录状态后重试" }
+    if (rows.isEmpty()) return VideoAnswer("暂无可见评论",emptyList(),"评论区",comments=CommentReport(rows,emptyList()))
+    val replies = rows.count { it.root!=0L }
+    val images = rows.sumOf { it.pictures.size }
+    val source = if (ids.size==1) "同一 BV 共用评论区" else "合集 · ${ids.size} 个视频"
+    val scope = "$source · 已核对 $coverage · 主评论 ${count-replies} · 回复 $replies" +
+        if (images>0) "\n附图 $images 张，仅总结文字，原图见评论原文。" else ""
+    val points = options.commentPoints(CommentSummary(rows),cancelled) { i,n ->
+        progress("已读取 $count 条 · 正在分类和核对编号 $i/$n")
+    }
+    return CommentReport(rows,points).answer(scope)
+}

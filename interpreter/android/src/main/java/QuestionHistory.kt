@@ -40,6 +40,7 @@ internal object QuestionCodec {
         }) }
         return JSONObject().put("q",turn.question).put("a",turn.answer.text)
             .put("scope",turn.answer.scope).put("sources",quotes).apply {
+                turn.answer.comments?.let { put("comments",it.encode()) }
                 if (turn.answer.extension.isNotBlank()) put("extension",turn.answer.extension)
                 turn.answer.usage?.let { u ->
                     put("usage",JSONArray().put(u.input).put(u.output).put(u.reasoning).put(u.cached))
@@ -60,7 +61,8 @@ internal object QuestionCodec {
         val usage = t.optJSONArray("usage")?.takeIf { it.optInt(0,-1) >= 0 }?.let {
             ModelUsage(it.getInt(0),it.optInt(1,-1),it.optInt(2,-1),it.optInt(3,-1))
         }
-        return QuestionTurn(t.getString("q"),VideoAnswer(t.getString("a"),quotes,t.optString("scope"),usage,t.optString("extension")))
+        return QuestionTurn(t.getString("q"),VideoAnswer(t.getString("a"),quotes,t.optString("scope"),usage,t.optString("extension"),
+            t.optJSONObject("comments")?.let(CommentReport::decode)))
     }
 }
 
@@ -180,8 +182,13 @@ internal class QuestionHistory(private val app: Context) :
             return@transaction fresh
         }
         db.execSQL("UPDATE chats SET touched=(SELECT MAX(touched)+1 FROM chats) WHERE session=?",arrayOf(selection.id))
-        val turns = db.rawQuery("SELECT data FROM messages WHERE session=? ORDER BY n",arrayOf(selection.id)).use { c ->
-            buildList { while (c.moveToNext()) add(QuestionCodec.decode(JSONObject(c.getString(0)))) }
+        // A comment snapshot can exceed the Android CursorWindow row limit.
+        val turns = db.compileStatement("SELECT data FROM messages WHERE session=? AND n=?").use { query ->
+            query.bindString(1,selection.id)
+            List(selection.count) { index ->
+                query.bindLong(2,index.toLong())
+                QuestionCodec.decode(JSONObject(query.simpleQueryForString()))
+            }
         }
         Conversation(selection.id,turns,selection.name)
     }

@@ -44,8 +44,6 @@ object Bili {
     internal fun commentData(bv:String, path: String, cookie: String?) =
         json(api+path,cookie,"https://www.bilibili.com/video/$bv/")
 
-    internal fun commentVideo(input:String) = videoLink(input).first
-
     private fun videoLink(input: String): Pair<String,Int> {
         val token = short.find(input)?.groupValues?.get(1)
         val text = if (token == null) input else {

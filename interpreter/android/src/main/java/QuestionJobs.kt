@@ -4,7 +4,9 @@ package app.interpreter.bili
 // own request. A replacement in the same session must never revive an old job.
 internal class QuestionJob(val chat: Conversation, val question: String, val options: QuestionOptions,
                           var started: Long, var waiting: Boolean, val expanded: Boolean = false,
-                          val waitForComplete: Boolean = false) {
+                          val waitForComplete: Boolean = false, val comments: Boolean = false) {
+    var preview: CommentReport? = null
+    var progress = if (comments) "正在读取评论" else ""
     val token = Any()
     @Volatile var cancelled = false
     var error = ""
@@ -29,6 +31,7 @@ internal class QuestionJobs {
     fun project(state: QuestionState): QuestionState {
         val job = jobs[state.conversation.id]
         return state.copy(asking=job?.question.orEmpty(),waiting=job?.waiting == true,
+            commentJob=job?.comments==true,commentProgress=job?.progress.orEmpty(),commentPreview=job?.preview,
             waitForComplete=job?.waitForComplete == true,started=job?.started ?: 0L,error=job?.error.orEmpty(),
             deep=job?.options?.effort in setOf("high","max","xhigh"))
     }

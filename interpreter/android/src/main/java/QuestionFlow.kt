@@ -28,11 +28,14 @@ internal data class QuestionState(
     val extracting: Boolean = false, val status: String = "", val inputInterrupted: Boolean = false,
     val conversation: Conversation = Conversation(), val asking: String = "",
     val waiting: Boolean = false, val waitForComplete: Boolean = false, val error: String = "", val started: Long = 0L,
+    val commentJob: Boolean = false, val commentProgress: String = "",
+    val commentPreview: CommentReport? = null, val deferredInput: Boolean = false,
     val deep: Boolean = false, val changingChat: Boolean = false, val records: List<QuestionRecord> = emptyList()
 ) {
     val busy get() = asking.isNotEmpty() && error.isEmpty()
     val ready get() = text?.rows?.isNotEmpty() == true
-    val canAsk get() = clip != null && !changingChat && !busy && (ready || extracting)
+    val canSummarizeComments get() = clip != null && !changingChat && !busy
+    val canAsk get() = canSummarizeComments && (ready || extracting || deferredInput)
     val sourceLine get() = when {
         inputInterrupted -> if (ready && !status.startsWith("已暂停")) "$status · 已有 ${text?.rows?.size} 条" else status
         extracting && (clip?.allParts == true || text?.complete == true) -> status
@@ -99,6 +102,7 @@ internal class QuestionFlow(private val app: Context) {
         val extractor = VideoTextExtractor(app,budget)
         var target: String? = null
         var inputToken = Any()
+        var requestComments = false
         val active get() = s.extracting || jobs.active > 0 || s.changingChat
         fun update(next: QuestionState = s) {
             s = jobs.project(next)
@@ -172,6 +176,7 @@ internal class QuestionFlow(private val app: Context) {
             for (job in v.jobs.all) {
                 val phase = when {
                     job.error.isNotEmpty() -> "待重试"
+                    job.comments -> job.progress
                     job.waiting && job.waitForComplete -> "等提取完自动总结"
                     job.waiting -> "等待原文"
                     else -> "回答中"
@@ -209,7 +214,7 @@ internal class QuestionFlow(private val app: Context) {
         if (v.s.clip != null && target != null && target != v.s.conversation.id) changeChat(ChatAction.SWITCH,target)
     }
 
-    fun open(link: String, known: Clip? = null, session: String? = null, restoring: Boolean = false) {
+    fun open(link: String, known: Clip? = null, session: String? = null, restoring: Boolean = false, comments: Boolean = false) {
         if (link.isBlank()) return
         navigation++
         val key = if (known?.allParts == true) known.questionKey else resolutionKey(link)
@@ -218,9 +223,11 @@ internal class QuestionFlow(private val app: Context) {
         }
         if (existing != null) {
             select(existing,session)
+            if (comments) requestComments(existing)
             return
         }
         val v = Video(link.trim(),key)
+        v.requestComments = comments
         select(v,session)
         start(v,known,false,!restoring)
     }
@@ -228,7 +235,7 @@ internal class QuestionFlow(private val app: Context) {
     fun retryInput(refreshSubtitles: Boolean = false) {
         val v = selected ?: return
         if (v.s.extracting) return
-        v.update(v.s.copy(extracting=true,inputInterrupted=false,
+        v.update(v.s.copy(extracting=true,inputInterrupted=false,deferredInput=false,
             status=if (refreshSubtitles) "正在刷新字幕…" else "正在读取已有内容…"))
         start(v,v.s.clip,refreshSubtitles,true)
     }
@@ -310,6 +317,7 @@ internal class QuestionFlow(private val app: Context) {
                 videos.remove(v)
                 v.cancel()
                 if (selected === v) select(other,v.target) else changed()
+                if (v.requestComments) requestComments(other)
                 return
             }
             v.resolved = clip
@@ -322,11 +330,21 @@ internal class QuestionFlow(private val app: Context) {
                     val records = history.list(clip.questionKey)
                     post {
                         revision++
-                        v.update(v.s.copy(clip=clip,conversation=chat,records=records,status="正在读取字幕…"))
+                        val comments = v.requestComments
+                        v.requestComments = false
+                        val deferred = comments || (v.target!=null && chat.turns.isNotEmpty() &&
+                            chat.turns.all { it.answer.comments!=null })
+                        val state = v.s.copy(clip=clip,conversation=chat,records=records,deferredInput=deferred,
+                            extracting=!deferred,status=if (deferred) "未提取视频原文" else "正在读取字幕…")
+                        if (comments) {
+                            // Attach the job before releasing input protection, even if the page was left.
+                            v.s = state
+                            requestComments(v)
+                        } else v.update(state)
                         prune()
                         if (selected === v && v.target != null && v.target != chat.id)
                             changeChat(ChatAction.SWITCH,v.target)
-                        read(clip)
+                        if (!deferred) read(clip)
                     }
                 } catch (e: Exception) { failed(e) }
             }
@@ -343,17 +361,36 @@ internal class QuestionFlow(private val app: Context) {
 
     fun stopInput() { selected?.let(::stop) }
     private fun stop(v: Video) {
+        v.requestComments = false
         v.epochs.nextInput()
         v.update(v.s.copy(extracting=false,inputInterrupted=true,
             status=v.s.text?.let { "已暂停 · ${it.scope()}" } ?: "提取已暂停"))
         v.jobs.all.filter { it.waiting }.forEach { fail(v,it,"提取已暂停，可继续提取后重试") }
     }
 
+    fun askComments() { selected?.let(::requestComments) }
+
+    private fun requestComments(v: Video) {
+        if (v.s.clip == null) {
+            v.requestComments = true
+            if (!v.s.extracting) {
+                v.update(v.s.copy(extracting=true,inputInterrupted=false,status="正在打开视频…"))
+                start(v,null,false,false)
+            }
+            return
+        }
+        if (!v.s.canSummarizeComments) return
+        val job = QuestionJob(v.s.conversation,"评论总结",settings.options(),
+            SystemClock.elapsedRealtime(),waiting=false,comments=true)
+        v.jobs.start(job)
+        send(v,job)
+    }
+
     fun ask(question: String, expanded: Boolean, waitForComplete: Boolean = false) {
         val v = selected ?: return
         val q = question.trim()
         if (q.isEmpty() || !v.s.canAsk) return
-        if (waitForComplete && !v.s.extracting && v.s.text?.complete != true) retryInput()
+        if (v.s.deferredInput || waitForComplete && !v.s.extracting && v.s.text?.complete != true) retryInput()
         val waiting = !v.s.ready || waitForComplete && (v.s.extracting || v.s.text?.complete != true)
         val job = QuestionJob(v.s.conversation,q,settings.options(),SystemClock.elapsedRealtime(),waiting,expanded,waitForComplete)
         v.jobs.start(job)
@@ -362,22 +399,45 @@ internal class QuestionFlow(private val app: Context) {
 
     private fun send(v: Video, job: QuestionJob) {
         val clip = v.s.clip ?: return
-        val text = v.s.text ?: return
+        val text = v.s.text
         val chat = job.chat
+        val cookie = if (job.comments) CookieManager.getInstance().getCookie(Bili.api+"/x/v2/reply/main") else null
         job.waiting = false
         job.started = SystemClock.elapsedRealtime()
         v.update()
         model.execute {
             if (job.cancelled) return@execute
             try {
-                val prompt = if (clip.allParts && text.complete && (job.waitForComplete ||
-                    Regex("总结|概括|归纳|综述|summari",RegexOption.IGNORE_CASE).containsMatchIn(job.question))) {
-                    combinedSummary(clip.title,text,job.question,chat.turns,job.options.context,job.expanded) { body,room ->
-                        job.options.writer(chat.id) { job.cancelled }.shrink(body,room)
-                    }
-                } else QuestionPrompt.make(clip.title,text,job.question,chat.turns,job.options.context,job.expanded)
+                val reply = if (job.comments) {
+                    commentAnswer(clip,job.options,{ job.cancelled },
+                        { bv,path -> Bili.commentData(bv,path,cookie) },preview={ report ->
+                            main.post {
+                                if (v.jobs.current(job)) {
+                                    job.preview = report
+                                    v.update()
+                                }
+                            }
+                        },progress={ progress ->
+                            main.post {
+                                if (v.jobs.current(job) && job.error.isEmpty()) {
+                                    job.progress = progress
+                                    v.update()
+                                }
+                            }
+                        })
+                } else {
+                    checkNotNull(text)
+                    val videoHistory = chat.turns.filterNot { it.answer.comments != null }
+                    val prompt = if (clip.allParts && text.complete && (job.waitForComplete ||
+                        Regex("总结|概括|归纳|综述|summari",RegexOption.IGNORE_CASE).containsMatchIn(job.question))) {
+                        combinedSummary(clip.title,text,job.question,videoHistory,job.options.context,job.expanded) { body,room ->
+                            job.options.writer(chat.id) { job.cancelled }.shrink(body,room)
+                        }
+                    } else QuestionPrompt.make(clip.title,text,job.question,videoHistory,job.options.context,job.expanded)
+                    if (job.cancelled) return@execute
+                    job.options.answer(prompt,chat.id) { job.cancelled }
+                }
                 if (job.cancelled) return@execute
-                val reply = job.options.answer(prompt,chat.id) { job.cancelled }
                 val turn = QuestionTurn(job.question,reply)
                 val records = storage.submit<List<QuestionRecord>> {
                     if (job.cancelled) throw TaskCancelled()

@@ -10,7 +10,8 @@ internal data class SourceQuote(val start: Long, val end: Long, val text: String
     fun local() = if (part == null) this else copy(start=start-part.offset,end=end-part.offset,part=null)
 }
 internal data class VideoAnswer(val text: String, val quotes: List<SourceQuote>, val scope: String,
-                                val usage: ModelUsage? = null, val extension: String = "") {
+                                val usage: ModelUsage? = null, val extension: String = "",
+                                val comments: CommentReport? = null) {
     fun copyText() = if (extension.isBlank()) text else buildString {
         if (text.isNotBlank()) append("视频内容\n").append(text).append("\n\n")
         append("模型补充\n").append(extension)
