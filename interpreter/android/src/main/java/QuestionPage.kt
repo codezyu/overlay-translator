@@ -46,6 +46,7 @@ internal class QuestionPage(
     private val link = root.findViewById<EditText>(R.id.link)
     private val draft = root.findViewById<EditText>(R.id.question_input)
     private val messages = root.findViewById<ListView>(R.id.question_messages)
+    private var comments: CommentPage? = null
     private val picker = ConversationPicker(host)
     private val sources = QuestionSources(host) { loginChanged(); refresh() }
     private val partBar by lazy {
@@ -102,6 +103,13 @@ internal class QuestionPage(
                 if (visible && flow.state.link.isBlank()) picker.show(records,open={ open(it.link,it.clip,it.id) },remove=::forget)
             }
         }
+        on(R.id.comment_from_link) {
+            val typed=link.text.toString().trim()
+            val current=if (typed.isEmpty()) currentVideo() else null
+            if (typed.isEmpty() && current==null) toast("请先粘贴视频链接")
+            else showComments(typed,current?.second)
+        }
+        on(R.id.comment_from_chat) { flow.state.clip?.let { showComments(flow.state.link,it) } }
         on(R.id.question_new) { newChat() }
         on(R.id.question_switch) { chats() }
         on(R.id.question_login) { sources.login() }
@@ -150,6 +158,13 @@ internal class QuestionPage(
                 true
             } else false
         }
+    }
+
+    private fun showComments(text:String, clip:Clip?) {
+        hideKeyboard()
+        val page = CommentPage(host,flow.settings)
+        comments=page
+        page.show(text,clip) { if (comments===page) comments=null }
     }
 
     fun show(value: Boolean) {
@@ -475,5 +490,5 @@ internal class QuestionPage(
     fun resume() { resumed=true; if (visible) refresh() }
     fun pause() { resumed=false; root.removeCallbacks(timer); sources.pause() }
     fun trim() = flow.trim()
-    fun close() { pause(); picker.dismiss(); sources.close(); flow.detach(observer) }
+    fun close() { pause(); comments?.close(); picker.dismiss(); sources.close(); flow.detach(observer) }
 }
